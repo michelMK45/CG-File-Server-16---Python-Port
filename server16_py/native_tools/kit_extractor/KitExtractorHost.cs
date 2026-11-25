@@ -43,6 +43,13 @@
 // from <this exe's folder>\Templates\data\db\fifa_ng_db.db (+ meta.xml), so
 // that Templates folder (sourced from Creation Master 16's own install,
 // bin/Templates/ in this repo) must sit next to KitExtractorHost.exe.
+// The template sub-path inside Templates\ differs between FifaLibrary16
+// builds: the one shipped in bin/ since 2026-11-25 (official release plus
+// t3db v9 support for the Expanded World Career Mode DB) copies from
+// Templates\db\, the one shipped before it from Templates\data\db\. So this host copies
+// the template itself from Templates\data\db\ first; ExtractMainDatabase()
+// skips its own copy when the file already exists (checked in its IL) and
+// still does the archive-hiding bookkeeping.
 // ExtractMainDatabase() also returns false even when the copy succeeded (it
 // does extra archive bookkeeping afterward that can fail independently), so
 // success is checked by re-testing File.Exists(dbPath) rather than trusting
@@ -274,6 +281,25 @@ internal static class Program
                     return 1;
                 }
                 Emit("{\"t\":\"extracting_db\"}");
+                // Copy the template ourselves (see the header comment: the
+                // DLL's own template sub-path is build-specific). Never
+                // overwrites — only runs when the database is missing.
+                string templateDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Path.Combine("Templates", Path.Combine("data", "db")));
+                string dbDir = Path.GetDirectoryName(dbPath);
+                string xmlPath = Path.Combine(dbDir, "fifa_ng_db-meta.xml");
+                try
+                {
+                    if (!Directory.Exists(dbDir)) Directory.CreateDirectory(dbDir);
+                    string templateDb = Path.Combine(templateDir, "fifa_ng_db.db");
+                    string templateXml = Path.Combine(templateDir, "fifa_ng_db-meta.xml");
+                    if (File.Exists(templateDb) && !File.Exists(dbPath)) File.Copy(templateDb, dbPath);
+                    if (File.Exists(templateXml) && !File.Exists(xmlPath)) File.Copy(templateXml, xmlPath);
+                }
+                catch (Exception exCopy)
+                {
+                    Emit("{\"t\":\"error\",\"msg\":\"Copying the template database failed: " + JsonEscape(exCopy.Message) + "\"}");
+                    return 1;
+                }
                 // ExtractMainDatabase() copies a bundled template db (see
                 // bin/Templates/data/db/) into place and then does some
                 // additional archive bookkeeping (hiding the packed entry so
