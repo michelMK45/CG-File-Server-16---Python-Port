@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from server16_py.plugin_ini import BACKUP_SUFFIX, IniChangedOnDisk, IniDocument, load, save
+from server16_py.plugin_ini import BACKUP_SUFFIX, IniChangedOnDisk, IniDocument, IniGap, IniNote, load, save
 
 ADBOARDS = (
     "; adboards.ini\r\n"
@@ -167,3 +167,83 @@ def test_save_refuses_when_file_changed_on_disk(tmp_path):
     with pytest.raises(IniChangedOnDisk):
         save(path, doc, raw)
     assert path.read_bytes() == b"[x]\nchanged=1\n"
+
+
+PLAYER_INDICATOR = (
+    "; PlayerIndicator - arrow over the controlled player\r\n"
+    "; restart FIFA after changing anything.\r\n"
+    "\r\n"
+    "[Indicator]\r\n"
+    "; 1 = on, 0 = off\r\n"
+    "Enabled=1\r\n"
+    "; Arrow side in pixels.\r\n"
+    "Size=150\r\n"
+    "SizeHighRes=60\r\n"
+    "; 1 = solid colour. FIFA 16 fades it as the player\r\n"
+    ";     gets tired.\r\n"
+    "; 0 = original behaviour.\r\n"
+    "SolidWhenTired=1\r\n"
+    "\r\n"
+    "[Controllers]\r\n"
+    "; Empty = the game's colour:\r\n"
+    ";   Controller1 8C0000 dark red\r\n"
+    "Controller1=cf0af2\r\n"
+    "Keyboard=dbf20a\r\n"
+    "\r\n"
+)
+
+
+def _shape(doc: IniDocument) -> list[tuple[str, str, str]]:
+    out = []
+    for item in doc.layout():
+        if isinstance(item, IniNote):
+            out.append(("note", item.section, item.text))
+        elif isinstance(item, IniGap):
+            out.append(("gap", item.section, ""))
+        else:
+            out.append(("field", item.section, item.key))
+    return out
+
+
+def test_layout_keeps_comments_where_the_file_has_them():
+    # The form used to draw each comment block under the previous key (e.g. "Arrow side" between
+    # Size and SizeHighRes); layout() keeps file order, so it sits above Size.
+    assert _shape(IniDocument.from_bytes(PLAYER_INDICATOR.encode())) == [
+        ("note", "", "PlayerIndicator - arrow over the controlled player\nrestart FIFA after changing anything."),
+        ("note", "Indicator", "1 = on, 0 = off"),
+        ("field", "Indicator", "Enabled"),
+        ("note", "Indicator", "Arrow side in pixels."),
+        ("field", "Indicator", "Size"),
+        ("field", "Indicator", "SizeHighRes"),
+        ("note", "Indicator",
+         "1 = solid colour. FIFA 16 fades it as the player\n    gets tired.\n0 = original behaviour."),
+        ("field", "Indicator", "SolidWhenTired"),
+        ("note", "Controllers", "Empty = the game's colour:\n  Controller1 8C0000 dark red"),
+        ("field", "Controllers", "Controller1"),
+        ("field", "Controllers", "Keyboard"),
+    ]
+
+
+def test_layout_gaps_only_inside_a_section_and_detached_notes_kept():
+    raw = b"[s]\n\na=1\n\n; about b\n\nb=2\n; trailing note\n\n[t]\nc=3\n"
+    assert _shape(IniDocument.from_bytes(raw)) == [
+        ("field", "s", "a"),
+        ("gap", "s", ""),
+        ("note", "s", "about b"),
+        ("gap", "s", ""),
+        ("field", "s", "b"),
+        ("note", "s", "trailing note"),
+        ("field", "t", "c"),
+    ]
+
+
+def test_layout_leaves_commented_out_entries_to_the_text_tab():
+    items = IniDocument.from_bytes(ADBOARDS.encode()).layout()
+    assert _shape(IniDocument.from_bytes(ADBOARDS.encode())) == [
+        ("note", "", "adboards.ini"),
+        ("note", "adboard club", "carteles del club"),
+        ("field", "adboard club", "activo"),
+        ("field", "adboard competition", "148"),
+        ("field", "adboard competition", "148"),
+    ]
+    assert items[3].comment == "UEFA Champions League (copa 223)"

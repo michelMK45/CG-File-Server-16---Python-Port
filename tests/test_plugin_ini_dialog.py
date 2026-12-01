@@ -156,3 +156,23 @@ class PluginIniDialogTests(unittest.TestCase):
         self.dialog._confirm = lambda key: self.fail("should not ask")
         self.dialog.cancel()
         assert not self.dialog.winfo_exists()
+
+    def test_form_draws_comments_above_the_keys_they_describe(self):
+        self.ini.write_bytes(
+            b"; top of file\r\n\r\n[Indicator]\r\n; 1 = on\r\nEnabled=1\r\n"
+            b"; Arrow side in pixels.\r\nSize=150\r\nSizeHighRes=60\r\n")
+        dialog = PluginIniDialog(self.root, "PlayerIndicator", self.ini)
+        top = [w for w in dialog._form_body.winfo_children() if isinstance(w, tk.Label)]
+        assert [w.cget("text") for w in top] == ["top of file"]
+        group = next(w for w in dialog._form_body.winfo_children() if isinstance(w, tk.LabelFrame))
+        rows: dict[str, int] = {}
+        for widget in group.winfo_children():
+            if isinstance(widget, tk.Label):
+                rows[widget.cget("text")] = int(widget.grid_info()["row"])
+        assert rows["1 = on"] < rows["Enabled"] < rows["Arrow side in pixels."] < rows["Size"] < rows["SizeHighRes"]
+
+    def test_inline_comment_is_shown_beside_its_value(self):
+        group = [w for w in self.dialog._form_body.winfo_children() if isinstance(w, tk.LabelFrame)][1]
+        comment = next(w for w in group.winfo_children()
+                       if isinstance(w, tk.Label) and w.cget("text") == "UEFA Champions League")
+        assert comment.grid_info()["column"] == 2

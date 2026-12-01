@@ -1828,34 +1828,54 @@ class PluginIniDialog(BaseDialog):
             tk.Label(self._form_body, text=self.tr("dialog.plugins.ini.no_fields"), bg=self.bg,
                      fg=self.muted, font=("Bahnschrift", 10)).pack(anchor="w", padx=6, pady=6)
             return
-        group = None
+        # Items in file order (plugin_ini.layout): a comment sits where the file has it, above the
+        # keys it describes. Notes keep their line breaks/indentation, so they use a fixed font.
+        sectionless_fields = any(field.section == "" for field in fields)
+        group: tk.Misc | None = None
         current_section = None
         row = 0
-        for field in fields:
-            if group is None or field.section != current_section:
-                current_section = field.section
-                title = field.section or self.tr("dialog.plugins.ini.no_section")
-                group = tk.LabelFrame(self._form_body, text=title, bg=self.card, fg=self.fg,
-                                      font=("Bahnschrift", 10, "bold"), bd=1, relief="solid")
-                group.pack(fill="x", padx=6, pady=(0, 8))
-                group.grid_columnconfigure(1, weight=1)
+        for item in self.doc.layout():
+            if group is None or item.section != current_section:
+                current_section = item.section
+                if item.section == "" and not sectionless_fields:
+                    group = self._form_body   # file description above the first section
+                    bg = self.bg
+                else:
+                    title = item.section or self.tr("dialog.plugins.ini.no_section")
+                    group = tk.LabelFrame(self._form_body, text=title, bg=self.card, fg=self.fg,
+                                          font=("Bahnschrift", 10, "bold"), bd=1, relief="solid")
+                    group.pack(fill="x", padx=6, pady=(0, 8))
+                    group.grid_columnconfigure(1, weight=1)
+                    bg = self.card
                 row = 0
-            tk.Label(group, text=field.key, bg=self.card, fg=self.fg, font=("Bahnschrift", 10),
-                     anchor="w").grid(row=row, column=0, sticky="w", padx=(8, 10), pady=(4, 0))
-            var = tk.StringVar(value=field.value)
-            tk.Entry(group, textvariable=var, bg=self.panel, fg=self.fg, insertbackground=self.fg,
-                     relief="flat", font=("Consolas", 10)).grid(row=row, column=1, sticky="ew",
-                                                               padx=(0, 8), pady=(4, 0))
-            self.entries[field.line_index] = var
-            self._form_values[field.line_index] = field.value
-            self._form_keys[field.line_index] = field.key
+            if isinstance(item, plugin_ini.IniGap):
+                tk.Frame(group, bg=bg, height=8).grid(row=row, column=0, columnspan=3)
+            elif isinstance(item, plugin_ini.IniNote):
+                note = tk.Label(group, text=item.text, bg=bg, fg=self.muted, font=("Consolas", 9),
+                                anchor="w", justify="left", wraplength=800)
+                if group is self._form_body:
+                    note.pack(anchor="w", padx=8, pady=(0, 8))
+                else:
+                    note.grid(row=row, column=0, columnspan=3, sticky="w", padx=8, pady=(4, 0))
+            else:
+                self._add_form_field(group, row, item)
             row += 1
-            if field.help:
-                tk.Label(group, text=field.help, bg=self.card, fg=self.muted, font=("Bahnschrift", 9),
-                         anchor="w", justify="left", wraplength=640).grid(
-                    row=row, column=0, columnspan=2, sticky="w", padx=8)
-                row += 1
         self._form_canvas.yview_moveto(0)
+
+    def _add_form_field(self, group: tk.Misc, row: int, field: plugin_ini.IniField) -> None:
+        tk.Label(group, text=field.key, bg=self.card, fg=self.fg, font=("Bahnschrift", 10),
+                 anchor="w").grid(row=row, column=0, sticky="w", padx=(8, 10), pady=(4, 0))
+        var = tk.StringVar(value=field.value)
+        tk.Entry(group, textvariable=var, bg=self.panel, fg=self.fg, insertbackground=self.fg,
+                 relief="flat", font=("Consolas", 10)).grid(row=row, column=1, sticky="ew",
+                                                           padx=(0, 8), pady=(4, 0))
+        if field.comment:   # the line's own inline comment, beside its value as in the file
+            tk.Label(group, text=field.comment, bg=self.card, fg=self.muted, font=("Bahnschrift", 9),
+                     anchor="w", justify="left", wraplength=300).grid(
+                row=row, column=2, sticky="w", padx=(0, 8), pady=(4, 0))
+        self.entries[field.line_index] = var
+        self._form_values[field.line_index] = field.value
+        self._form_keys[field.line_index] = field.key
 
     def _fill_text(self) -> None:
         self.text.delete("1.0", "end")

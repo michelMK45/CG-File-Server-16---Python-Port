@@ -15,7 +15,10 @@ Rules:
   of the value — so ``color=#ff0000`` and ``abc;1`` stay whole values;
 - help text of a field: the contiguous comment lines right above it, plus its inline comment; a
   commented-out entry with its own inline comment (``; 435 = 1   ; League One``) is not help and
-  ends the block.
+  ends the block;
+- ``layout()`` is what the ⚙ form shows: comment blocks (notes), fields and blank-line gaps in file
+  order, so a comment is drawn where the file has it (above the keys it describes), not under the
+  previous key.
 
 See docs/superpowers/specs/2026-11-20-plugins-tab-design.md §6.2.
 """
@@ -45,6 +48,23 @@ class IniField:
     key: str
     value: str
     help: str
+    comment: str = ""   # inline comment text only (also included in ``help``)
+
+
+@dataclass(frozen=True)
+class IniNote:
+    """A block of descriptive comment lines, markers stripped and the block's common indentation
+    removed (relative indentation and line breaks kept, so hanging indents and tables survive)."""
+    section: str
+    text: str
+
+
+@dataclass(frozen=True)
+class IniGap:
+    """One or more blank lines between two items of the same section."""
+    section: str
+
+
 
 
 @dataclass(frozen=True)
@@ -71,6 +91,22 @@ def _comment_text(comment: str) -> str:
         if text.startswith(marker):
             return text[len(marker):].strip()
     return text
+
+
+def _note_line(body: str) -> str:
+    """Comment line without its marker; indentation after the marker is kept (see _dedent)."""
+    text = body.strip()
+    for marker in ("//", ";", "#"):
+        if text.startswith(marker):
+            text = text[len(marker):]
+            break
+    return text.rstrip().expandtabs(4)
+
+
+def _dedent(lines: list[str]) -> str:
+    indents = [len(line) - len(line.lstrip(" ")) for line in lines if line.strip()]
+    cut = min(indents) if indents else 0
+    return "\n".join(line[cut:] for line in lines)
 
 
 def _value_span(line: str) -> _ValueSpan | None:
@@ -188,10 +224,55 @@ class IniDocument:
             help_lines = list(pending_help)
             if span.comment:
                 help_lines.append(_comment_text(span.comment))
+            comment = _comment_text(span.comment) if span.comment else ""
             result.append(IniField(index, section, span.prefix.split("=", 1)[0].strip(), span.value,
-                                   "\n".join(help_lines)))
+                                   "\n".join(help_lines), comment))
             pending_help = []
         return result
+
+    def layout(self) -> list:
+        """Fields, notes and gaps in file order (see the module docstring). Commented-out entries
+        (``; 435 = 1 ; League One``) are left to the Text tab and split a note in two; gaps are only
+        reported between two items of the same section, never at its start or end."""
+        fields = {field.line_index: field for field in self.fields()}
+        items: list = []
+        section = ""
+        note: list[str] = []
+        gap = False
+
+        def emit(item) -> None:
+            nonlocal gap
+            if gap and items and items[-1].section == item.section and not isinstance(items[-1], IniGap):
+                items.append(IniGap(item.section))
+            gap = False
+            items.append(item)
+
+        def flush_note() -> None:
+            if any(line.strip() for line in note):
+                emit(IniNote(section, _dedent(note).strip("\n")))
+            note.clear()
+
+        for index, line in enumerate(self._lines):
+            body, _ = _split_ending(line)
+            header = _SECTION_RE.match(body)
+            if header and not _is_comment(body):
+                flush_note()
+                section = header.group(1).strip()
+                gap = False
+                continue
+            if _is_comment(body):
+                if _is_commented_out_entry(_comment_text(body)):
+                    flush_note()
+                else:
+                    note.append(_note_line(body))
+                continue
+            flush_note()
+            if index in fields:
+                emit(fields[index])
+            elif not body.strip():
+                gap = True
+        flush_note()
+        return items
 
     def set_value(self, line_index: int, value: str) -> None:
         """Replace the value of one ``key = value`` line (surrounding spaces of ``value`` are
