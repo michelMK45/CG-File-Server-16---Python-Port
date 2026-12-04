@@ -1812,9 +1812,15 @@ class UIMixin:
             self.log("Extender detection failed", exc, exc_info=sys.exc_info())
             status = l9_extender.ExtenderStatus(False, None, False, None)
         self._extender_status = status
-        new_mode = status.l9_installed and not self.settings.legacy_features
+        new_mode = (status.l9_installed or status.subs_plugin_installed) and not self.settings.legacy_features
         if new_mode != self._l9_mode:
-            self.log(f"Substitutions: {'dinput8 L9 ini' if new_mode else 'legacy code hook'} mode")
+            if not new_mode:
+                kind = "legacy code hook"
+            elif status.subs_plugin_installed:
+                kind = "SERVER16_Subs plugin ini"
+            else:
+                kind = "dinput8 L9 ini"
+            self.log(f"Substitutions: {kind} mode")
         self._l9_mode = new_mode
         self._sync_extender_indicator()
         legacy_frame, l9_frame = self._substitution_legacy_frame, self._substitution_l9_frame
@@ -1842,7 +1848,10 @@ class UIMixin:
         if label is None or status is None:
             return
         lines = []
-        if status.l9_installed:
+        if status.l9_installed and status.l9_path is not None and status.l9_path.parent != self._extender_game_dir():
+            lines.append(self.tr("extender.l9.installed_plugin", version=status.l9_version or "?",
+                                 file=status.l9_path.name))
+        elif status.l9_installed:
             lines.append(self.tr("extender.l9.installed", version=status.l9_version or "?"))
         else:
             lines.append(self.tr("extender.l9.missing"))
@@ -1850,25 +1859,86 @@ class UIMixin:
             lines.append(self.tr("extender.gameplay.installed", version=status.gameplay_extender_version or "?"))
         else:
             lines.append(self.tr("extender.gameplay.missing"))
-        if status.l9_installed:
-            mode_key = "extender.mode.legacy" if self.settings.legacy_features else "extender.mode.l9"
+        if status.world_career_installed:
+            lines.append(self.tr("extender.wc.installed", version=status.world_career_version or "?"))
+        if status.subs_plugin_installed:
+            lines.append(self.tr("extender.subs_plugin.installed", version=status.subs_plugin_version or "?"))
+        bench_owner = self._bench_owner()
+        if not (status.l9_installed or status.subs_plugin_installed):
+            lines.append(self.tr("extender.mode.legacy_no_l9"))
+        elif self.settings.legacy_features:
+            lines.append(self.tr("extender.mode.legacy"))
+        elif status.subs_plugin_installed and bench_owner is None:
+            lines.append(self.tr("extender.mode.subs_plugin_no_bench"))
+        elif status.subs_plugin_installed:
+            lines.append(self.tr("extender.mode.subs_plugin", bench_by=self._owner_label(bench_owner)))
         else:
-            mode_key = "extender.mode.legacy_no_l9"
-        lines.append(self.tr(mode_key))
+            lines.append(self.tr("extender.mode.l9_wc" if status.world_career_installed else "extender.mode.l9"))
         try:
             label.configure(text="\n".join(lines))
         except tk.TclError:
             pass
 
-    def _load_l9_values(self) -> None:
+    def _l9_dir(self) -> Path | None:
+        """Folder of L9's dll, ini and log: the game folder, or plugins\\ when L9 is an .asi."""
+        status = self._extender_status
+        return status.l9_dir if status is not None else None
+
+    def _wc_ini_path(self) -> Path | None:
+        """fifa16_fixes.ini when Expanded World Career's dinput8.dll owns the bench, else None."""
+        status = self._extender_status
         game_dir = self._extender_game_dir()
-        if game_dir is None or self.l9_subs_var is None or self.l9_bench_var is None:
+        if status is None or game_dir is None or not status.world_career_installed:
+            return None
+        return game_dir / l9_extender.WC_INI_NAME
+
+    def _subs_plugin_ini(self) -> Path | None:
+        """plugins\\SERVER16_Subs.ini when our plugin is installed (enabled); it then owns the
+        substitutions and L9's [Wechsel] is switched off on Confirm."""
+        status = self._extender_status
+        if status is None or status.subs_plugin_path is None:
+            return None
+        return status.subs_plugin_path.parent / l9_extender.SUBS_PLUGIN_INI_NAME
+
+    def _bench_owner(self) -> str | None:
+        """Who sets the bench: "wc" (fifa16_fixes.ini), "l9" ([Ersatzbank]) or None (FIFA's 7)."""
+        status = self._extender_status
+        if self._wc_ini_path() is not None:
+            return "wc"
+        if status is not None and status.l9_installed:
+            return "l9"
+        return None
+
+    @staticmethod
+    def _owner_label(owner: str) -> str:
+        return {"wc": "World Career (fifa16_fixes.ini)", "l9": "dinput8 L9",
+                "plugin": "SERVER16_Subs"}.get(owner, owner)
+
+    def _load_l9_values(self) -> None:
+        if self.l9_subs_var is None or self.l9_bench_var is None:
             return
-        values = l9_extender.read_values(game_dir / l9_extender.L9_INI_NAME)
-        if values is None:
+        l9_dir = self._l9_dir()
+        values = l9_extender.read_values(l9_dir / l9_extender.L9_INI_NAME) if l9_dir is not None else None
+        plugin_ini = self._subs_plugin_ini()
+        if plugin_ini is not None:
+            plugin = l9_extender.read_subs_plugin_values(plugin_ini)
+            if plugin is None:   # created by the plugin at the first FIFA start, with Count=5
+                subs = l9_extender.SUBS_PLUGIN_DEFAULT_COUNT
+            else:
+                subs = plugin.count if plugin.enabled and plugin.count else 3
+            self.l9_subs_var.set(str(subs))
+        elif values is None:
             return
-        self.l9_subs_var.set(str(values.subs_count) if values.subs_active and values.subs_count else "3")
-        bench = values.bench_count if values.bench_active and values.bench_count else l9_extender.L9_BENCH_MIN
+        else:
+            self.l9_subs_var.set(str(values.subs_count) if values.subs_active and values.subs_count else "3")
+        owner = self._bench_owner()
+        wc_ini = self._wc_ini_path()
+        if owner == "wc" and wc_ini is not None:
+            bench = l9_extender.read_wc_bench(wc_ini) or l9_extender.L9_BENCH_MIN
+        elif owner == "l9" and values is not None:
+            bench = values.bench_count if values.bench_active and values.bench_count else l9_extender.L9_BENCH_MIN
+        else:
+            bench = l9_extender.L9_BENCH_MIN
         self.l9_bench_var.set(str(bench))
 
     def _sync_l9_controls(self) -> None:
@@ -1876,21 +1946,31 @@ class UIMixin:
         state = ["disabled"] if self._l9_game_running else ["!disabled"]
         for widget in (self.l9_subs_entry, self.l9_bench_entry, self.l9_confirm_button):
             if widget is not None:
+                widget_state = state
+                if widget is self.l9_bench_entry and self._bench_owner() is None:
+                    widget_state = ["disabled"]   # nobody installed can change the bench
                 try:
-                    widget.state(state)
+                    widget.state(widget_state)
                 except tk.TclError:
                     pass
         self._set_display("l9_status", self._l9_status_text())
 
     def _l9_status_text(self) -> str:
-        game_dir = self._extender_game_dir()
+        l9_dir = self._l9_dir()
         parts = []
         if self._l9_game_running:
             parts.append(self.tr("substitutions.l9.locked"))
         elif self._l9_save_message:
             parts.append(self._l9_save_message)
-        applied = l9_extender.read_applied(game_dir) if game_dir is not None else None
-        if applied is not None and (applied.subs is not None or applied.bench is not None
+        plugin_ini = self._subs_plugin_ini()
+        if plugin_ini is not None:
+            parts.extend(self._subs_plugin_status_parts(plugin_ini))
+            return "\n".join(parts)
+        applied = l9_extender.read_applied(l9_dir) if l9_dir is not None else None
+        wc_ini = self._wc_ini_path()
+        if wc_ini is not None:
+            parts.extend(self._l9_wc_status_parts(applied, wc_ini))
+        elif applied is not None and (applied.subs is not None or applied.bench is not None
                                     or applied.bench_requested_not_set is not None):
             bench = applied.bench if applied.bench is not None else l9_extender.L9_BENCH_MIN
             subs = applied.subs if applied.subs is not None else "?"
@@ -1903,14 +1983,100 @@ class UIMixin:
             parts.append(self.tr("substitutions.l9.pending"))
         return "\n".join(parts)
 
+    def _l9_wc_status_parts(self, applied: "l9_extender.L9Applied | None", wc_ini: Path) -> list[str]:
+        """Substitutions from L9's log, bench from fifa16_fixes.log (its fix 52)."""
+        wc = l9_extender.read_wc_applied(wc_ini.parent)
+        subs = applied.subs if applied is not None else None
+        bench = wc.bench if wc is not None else None
+        parts = []
+        if subs is None and bench is None:
+            if not self._l9_game_running:
+                parts.append(self.tr("substitutions.l9wc.pending"))
+            return parts
+        parts.append(self.tr("substitutions.l9wc.applied", subs=subs if subs is not None else "?",
+                             bench=bench if bench is not None else "?"))
+        if wc is not None and wc.failed:
+            parts.append(self.tr("substitutions.wc.bench_failed"))
+        requested = l9_extender.read_wc_bench(wc_ini)
+        if wc is not None and wc.cbac_seats is not None and requested is not None and requested > wc.cbac_seats:
+            parts.append(self.tr("substitutions.l9.cbac_missing"))
+        stale = (applied is not None and applied.stale) or (wc is not None and wc.stale)
+        if stale and not self._l9_game_running:
+            parts.append(self.tr("substitutions.l9wc.pending"))
+        return parts
+
+    def _subs_plugin_status_parts(self, plugin_ini: Path) -> list[str]:
+        """Substitutions from SERVER16_Subs.log, bench from whoever owns it (fifa16_fixes / L9)."""
+        applied = l9_extender.read_subs_plugin_applied(plugin_ini.parent)
+        owner = self._bench_owner()
+        files = [l9_extender.SUBS_PLUGIN_INI_NAME]
+        bench = None
+        bench_failed = cbac_missing = False
+        stale = applied is not None and applied.stale
+        wc_ini = self._wc_ini_path()
+        l9_dir = self._l9_dir()
+        if owner == "wc" and wc_ini is not None:
+            files.append(l9_extender.WC_INI_NAME)
+            wc = l9_extender.read_wc_applied(wc_ini.parent)
+            if wc is not None:
+                bench, bench_failed, stale = wc.bench, wc.failed, stale or wc.stale
+                requested = l9_extender.read_wc_bench(wc_ini)
+                cbac_missing = wc.cbac_seats is not None and requested is not None and requested > wc.cbac_seats
+        elif owner == "l9" and l9_dir is not None:
+            files.append(l9_extender.L9_INI_NAME)
+            l9_applied = l9_extender.read_applied(l9_dir)
+            if l9_applied is not None:
+                if l9_applied.bench is not None or l9_applied.bench_requested_not_set is not None:
+                    bench = l9_applied.bench if l9_applied.bench is not None else l9_extender.L9_BENCH_MIN
+                cbac_missing = l9_applied.bench_requested_not_set is not None or l9_applied.cbac_ok is False
+                stale = stale or l9_applied.stale
+        parts = []
+        if self._l9_wechsel_active():
+            parts.append(self.tr("substitutions.plugin.l9_wechsel_on"))
+        subs = applied.subs if applied is not None else None
+        pending = self.tr("substitutions.extender.pending", files=", ".join(files))
+        if applied is not None and applied.failed:
+            parts.append(self.tr("substitutions.plugin.failed"))
+        if subs is None and bench is None:
+            if not self._l9_game_running and not (applied is not None and applied.failed):
+                parts.append(pending)
+            return parts
+        subs_text = subs if subs is not None else "?"
+        if owner is None:
+            parts.append(self.tr("substitutions.plugin.applied", subs=subs_text))
+        else:
+            parts.append(self.tr("substitutions.extender.applied", subs=subs_text,
+                                 subs_by=self._owner_label("plugin"),
+                                 bench=bench if bench is not None else "?", bench_by=self._owner_label(owner)))
+        if bench_failed:
+            parts.append(self.tr("substitutions.wc.bench_failed"))
+        if cbac_missing:
+            parts.append(self.tr("substitutions.l9.cbac_missing"))
+        if stale and not self._l9_game_running:
+            parts.append(pending)
+        return parts
+
+    def _l9_wechsel_active(self) -> bool:
+        """L9 is installed and its own [Wechsel] is on (it would patch the same spot as SERVER16_Subs)."""
+        status = self._extender_status
+        l9_dir = self._l9_dir()
+        if status is None or not status.l9_installed or l9_dir is None:
+            return False
+        values = l9_extender.read_values(l9_dir / l9_extender.L9_INI_NAME)
+        return values is not None and values.subs_active
+
     def _confirm_l9_values(self) -> None:
         if self._l9_game_running:
             self._sync_l9_controls()
             return
-        game_dir = self._extender_game_dir()
+        if self._subs_plugin_ini() is not None:
+            self._confirm_subs_plugin_values()
+            return
+        l9_dir = self._l9_dir()
+        wc_ini = self._wc_ini_path()
         subs_raw = (self.l9_subs_var.get() if self.l9_subs_var else "").strip()
         bench_raw = (self.l9_bench_var.get() if self.l9_bench_var else "").strip()
-        if game_dir is None or not subs_raw.isdigit() or not bench_raw.isdigit():
+        if l9_dir is None or not subs_raw.isdigit() or not bench_raw.isdigit():
             self._l9_save_message = self.tr("substitutions.l9.error.subs_range")
             self._sync_l9_controls()
             return
@@ -1921,27 +2087,99 @@ class UIMixin:
             self._sync_l9_controls()
             return
         try:
-            l9_extender.write_values(game_dir / l9_extender.L9_INI_NAME, subs, bench)
+            l9_extender.write_values(l9_dir / l9_extender.L9_INI_NAME, subs, bench, l9_bench=wc_ini is None)
         except OSError as exc:
             self.log("Could not save dinput8_L9.ini", exc, exc_info=sys.exc_info())
             self._l9_save_message = self.tr("substitutions.l9.error.write", error=exc)
             self._sync_l9_controls()
             return
-        self.log(f"dinput8_L9.ini saved: [Wechsel] Anzahl={subs}, [Ersatzbank] Bank={bench}")
+        if wc_ini is not None:
+            try:
+                l9_extender.write_wc_bench(wc_ini, bench)
+            except OSError as exc:
+                self.log("Could not save fifa16_fixes.ini", exc, exc_info=sys.exc_info())
+                self._l9_save_message = self.tr("substitutions.wc.error.write", error=exc)
+                self._sync_l9_controls()
+                return
+            self.log(f"dinput8_L9.ini saved: [Wechsel] Anzahl={subs}, [Ersatzbank] Aktiv=0; "
+                     f"fifa16_fixes.ini saved: [bench] size={bench}")
+        else:
+            self.log(f"dinput8_L9.ini saved: [Wechsel] Anzahl={subs}, [Ersatzbank] Bank={bench}")
         message = self.tr("substitutions.l9.saved", subs=subs, bench=bench)
         if bench > l9_extender.L9_BENCH_COMFORT_MAX:
             message += "\n" + self.tr("substitutions.l9.bench_high")
         self._l9_save_message = message
         self._sync_l9_controls()
 
+    def _confirm_subs_plugin_values(self) -> None:
+        """SERVER16_Subs owns the substitutions: Count goes to its ini, L9's [Wechsel] is switched
+        off (only one patch at exe+4B89094), the bench goes to fifa16_fixes.ini or L9's [Ersatzbank]."""
+        plugin_ini = self._subs_plugin_ini()
+        owner = self._bench_owner()
+        l9_dir = self._l9_dir()
+        wc_ini = self._wc_ini_path()
+        subs_raw = (self.l9_subs_var.get() if self.l9_subs_var else "").strip()
+        bench_raw = (self.l9_bench_var.get() if self.l9_bench_var else "").strip()
+        if owner is None:
+            bench_raw = str(l9_extender.L9_BENCH_MIN)
+        if plugin_ini is None or not subs_raw.isdigit() or not bench_raw.isdigit():
+            self._l9_save_message = self.tr("substitutions.l9.error.subs_range")
+            self._sync_l9_controls()
+            return
+        subs, bench = int(subs_raw), int(bench_raw)
+        error = l9_extender.validate(subs, bench)
+        if error is not None:
+            self._l9_save_message = self.tr(f"substitutions.l9.error.{error}", bench=bench)
+            self._sync_l9_controls()
+            return
+        saved = []
+        try:
+            l9_extender.write_subs_plugin(plugin_ini, subs)
+            saved.append(f"SERVER16_Subs.ini [Substitutions] Count={subs}")
+        except OSError as exc:
+            self.log("Could not save SERVER16_Subs.ini", exc, exc_info=sys.exc_info())
+            self._l9_save_message = self.tr("substitutions.plugin.error.write", error=exc)
+            self._sync_l9_controls()
+            return
+        if l9_dir is not None:
+            try:
+                l9_extender.write_values(l9_dir / l9_extender.L9_INI_NAME, subs, bench,
+                                         l9_bench=owner == "l9", l9_subs=False)
+                saved.append("dinput8_L9.ini [Wechsel] Aktiv=0, [Ersatzbank] "
+                             + (f"Bank={bench}" if owner == "l9" else "Aktiv=0"))
+            except OSError as exc:
+                self.log("Could not save dinput8_L9.ini", exc, exc_info=sys.exc_info())
+                self._l9_save_message = self.tr("substitutions.l9.error.write", error=exc)
+                self._sync_l9_controls()
+                return
+        if owner == "wc" and wc_ini is not None:
+            try:
+                l9_extender.write_wc_bench(wc_ini, bench)
+                saved.append(f"fifa16_fixes.ini [bench] size={bench}")
+            except OSError as exc:
+                self.log("Could not save fifa16_fixes.ini", exc, exc_info=sys.exc_info())
+                self._l9_save_message = self.tr("substitutions.wc.error.write", error=exc)
+                self._sync_l9_controls()
+                return
+        self.log("Saved: " + "; ".join(saved))
+        if owner is None:
+            message = self.tr("substitutions.plugin.saved", subs=subs)
+        else:
+            message = self.tr("substitutions.l9.saved", subs=subs, bench=bench)
+            if bench > l9_extender.L9_BENCH_COMFORT_MAX:
+                message += "\n" + self.tr("substitutions.l9.bench_high")
+        self._l9_save_message = message
+        self._sync_l9_controls()
+
     def _warn_legacy_l9_conflict(self) -> None:
         """Legacy mode with L9's own [Wechsel] active: both set the substitutions."""
-        status = self._extender_status
-        game_dir = self._extender_game_dir()
-        if status is None or not status.l9_installed or game_dir is None:
-            return
-        values = l9_extender.read_values(game_dir / l9_extender.L9_INI_NAME)
-        if values is not None and values.subs_active:
+        plugin_ini = self._subs_plugin_ini()
+        if plugin_ini is not None:
+            plugin = l9_extender.read_subs_plugin_values(plugin_ini)
+            if plugin is None or plugin.enabled:
+                self._set_display("substitution_status", self.tr("substitutions.plugin.legacy_conflict"))
+                return
+        if self._l9_wechsel_active():
             self._set_display("substitution_status", self.tr("substitutions.l9.legacy_conflict"))
 
     def on_extender_game_running(self, running: bool) -> None:

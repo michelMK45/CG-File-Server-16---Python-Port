@@ -176,6 +176,15 @@ if errorlevel 1 (
 )
 echo [OK] SERVER16_Ropes.asi
 echo.
+
+echo Compiling SERVER16_Subs.asi (FIFA Plugin Loader plugin, substitutions per match) ...
+call "server16_py\subs_plugin\build.bat"
+if errorlevel 1 (
+  call :fail "SERVER16_Subs.asi compilation or selftest failed."
+  exit /b 1
+)
+echo [OK] SERVER16_Subs.asi
+echo.
 exit /b 0
 
 :skip_cpp_build

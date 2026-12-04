@@ -108,6 +108,7 @@ chronology is in `docs/history/<same name>.md` — grep it for `**Part N` only w
 | in-game CGFS16 menu (FIFA's own UI), `ingame_*` modules, continuing its work (sibling `cgfs-ingame` project) | `docs/ingame-menu.md` (§0 first) |
 | Plugins tab, FIFA Plugin Loader (`winmm.dll`, `plugins\*.asi`), plugin inis | `docs/plugins-tab.md` |
 | goal-net ropes plugin (`server16_py/ropes_plugin/`, `SERVER16_Ropes.asi`) | `docs/ropes-plugin.md` |
+| substitutions plugin (`server16_py/subs_plugin/`, `SERVER16_Subs.asi`) | `docs/substitution-hook.md` (last section) |
 | goal-net physics presets (`net_physics.py`, attribdb soccernet records) | `docs/net-physics.md` |
 | roadmap, open items, `legacy/` map | `docs/roadmap-legacy.md` |
 
