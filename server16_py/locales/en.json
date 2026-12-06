@@ -75,6 +75,8 @@
   "button.plugins.on": "ON",
   "button.plugins.off": "OFF",
   "status.plugins.loader_missing": "The FIFA Plugin Loader is not installed in the FIFA folder: plugins won't load until you install it.",
+  "status.plugins.other_loader": "Plugins are loaded by {name} in the FIFA folder (another ASI loader, e.g. from your patch). You don't need the FIFA Plugin Loader.",
+  "status.plugins.loaded_without_loader": "The FIFA Plugin Loader isn't installed, but FIFA has loaded plugins from the plugins folder: another loader is doing it. You don't need to install it.",
   "status.plugins.no_game_dir": "Set the FIFA folder in Set Up first.",
   "status.plugins.empty": "No plugins found in {path}",
   "warning.plugins.second_loader": "Possible conflict: {path} is in the FIFA folder next to the Plugin Loader (winmm.dll). Mods that ship a second ASI loader as d3d11.dll make FIFA crash or hang every time it starts. Delete or rename d3d11.dll: the mod's plugins in the plugins folder keep loading through winmm.dll.",

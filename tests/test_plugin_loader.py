@@ -8,8 +8,10 @@ import pytest
 from server16_py.plugin_loader import (
     LOADER_THREAD_URL,
     PluginEntry,
+    asi_loader_installed,
     is_loader_installed,
     loaded_states,
+    other_asi_loader,
     plugins_dir,
     scan,
     second_loader_conflict,
@@ -110,6 +112,48 @@ def test_is_loader_installed(tmp_path):
     assert is_loader_installed(tmp_path) is False
     _touch(tmp_path / "winmm.dll", b"MZ\x00\x00" + "FIFA Plugin Loader".encode("utf-16-le") + b"\x00\x00")
     assert is_loader_installed(tmp_path) is True
+
+
+# What a minimal chained ASI loader looks like to the scan: FIFA Friends' 5 KB dinput8.dll has
+# "plugins\\" and imports FindFirstFileA / LoadLibraryA ("*.asi" is built on the stack, not a string).
+CHAIN_LOADER_BYTES = b"MZ..dinput8_chain.lo\x00plugin\x00plugins\\\x00..FindFirstFileA\x00FindNextFileA\x00LoadLibraryA\x00"
+
+
+def test_other_asi_loader_finds_a_chained_dinput8(tmp_path):
+    assert other_asi_loader(tmp_path) is None
+    _touch(tmp_path / "dinput8.dll", CHAIN_LOADER_BYTES)
+    found = other_asi_loader(tmp_path)
+    assert found is not None and found.name.lower() == "dinput8.dll"
+    assert asi_loader_installed(tmp_path) is True
+    assert is_loader_installed(tmp_path) is False  # still not *the* FIFA Plugin Loader
+
+
+def test_other_asi_loader_finds_wide_plugins_string(tmp_path):
+    _touch(tmp_path / "version.dll", b"MZ" + "\\plugins\\".encode("utf-16-le") + b"FindFirstFileW\x00LoadLibraryW\x00")
+    assert other_asi_loader(tmp_path) == tmp_path / "version.dll"
+
+
+def test_patchers_are_not_asi_loaders(tmp_path):
+    # CompData Patcher winmm.dll, Expanded World Career / FIFA Friends dinput8 patchers: no "plugins".
+    _touch(tmp_path / "winmm.dll", b"MZ FIFA 16 CompData Patcher v1.0 LoadLibraryA FindFirstFileA")
+    _touch(tmp_path / "dinput8.dll", b"MZ dinput8_patch.ini FindFirstFileW LoadLibraryW")
+    # "plugins" alone (no directory scan) is not enough either.
+    _touch(tmp_path / "xinput9_1_0.dll", b"MZ plugins LoadLibraryA")
+    assert other_asi_loader(tmp_path) is None
+    assert asi_loader_installed(tmp_path) is False
+
+
+def test_other_asi_loader_only_looks_at_proxy_names(tmp_path):
+    _touch(tmp_path / "CardsDLLzf.dll", CHAIN_LOADER_BYTES)  # a FIFA dll, not loaded as a proxy
+    _touch(tmp_path / "dinput8.dll.bak", CHAIN_LOADER_BYTES)
+    (tmp_path / "dsound.dll").mkdir()
+    assert other_asi_loader(tmp_path) is None
+
+
+def test_other_asi_loader_skips_the_plugin_loader(tmp_path):
+    _touch(tmp_path / "winmm.dll", b"MZ" + "FIFA Plugin Loader".encode("utf-16-le") + b"plugins\\ FindFirstFileW LoadLibraryW")
+    assert other_asi_loader(tmp_path) is None
+    assert asi_loader_installed(tmp_path) is True
 
 
 def test_second_loader_conflict_needs_both_dlls(tmp_path):

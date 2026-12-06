@@ -126,6 +126,52 @@ def test_loader_missing_flag(tmp_path):
     assert FakeApp(_game(tmp_path, loader=False))._plugins_view_model().loader_installed is False
 
 
+CHAIN_LOADER_BYTES = b"MZ plugins\\ FindFirstFileA FindNextFileA LoadLibraryA"
+
+
+def test_loader_kind_plugin_loader(tmp_path):
+    view = FakeApp(_game(tmp_path))._plugins_view_model()
+    assert view.loader_kind == "plugin_loader" and view.other_loader is None
+
+
+def test_loader_kind_missing(tmp_path):
+    view = FakeApp(_game(tmp_path, loader=False))._plugins_view_model()
+    assert view.loader_kind == "missing" and view.other_loader is None
+
+
+def test_loader_kind_other_loader_on_disk(tmp_path):
+    # FIFA Friends: CompData Patcher as winmm.dll + a chained dinput8.dll that loads plugins\*.asi.
+    game = _game(tmp_path, loader=False)
+    (game / "winmm.dll").write_bytes(b"MZ FIFA 16 CompData Patcher v1.0")
+    (game / "dinput8.dll").write_bytes(CHAIN_LOADER_BYTES)
+    view = FakeApp(game)._plugins_view_model()
+    assert view.loader_installed is False
+    assert view.loader_kind == "other" and view.other_loader == game / "dinput8.dll"
+
+
+def test_loader_kind_loaded_live_when_fifa_loaded_plugins(tmp_path):
+    # No loader recognised on disk, but FIFA has the .asi files loaded: something loads them.
+    game = _game(tmp_path, loader=False)
+    app = FakeApp(game)
+    app._plugins_game_running = True
+    app._plugins_icons_ready = True
+    app.memory.open = True
+    app.memory.modules = [str(game / "fifa16.exe"), str(plugins_dir(game) / "A.asi")]
+    assert app._plugins_view_model().loader_kind == "loaded_live"
+    app.memory.modules = [str(game / "fifa16.exe")]
+    assert app._plugins_view_model().loader_kind == "missing"
+
+
+def test_loader_status_keys_in_all_locales():
+    import json
+
+    locales = Path(__file__).resolve().parents[1] / "server16_py" / "locales"
+    for lang in ("en", "es", "pt"):
+        data = json.loads((locales / f"{lang}.json").read_text(encoding="utf-8"))
+        assert "{name}" in data["status.plugins.other_loader"]
+        assert data["status.plugins.loaded_without_loader"]
+
+
 def test_second_loader_warning_in_view_model(tmp_path):
     game = _game(tmp_path)
     assert FakeApp(game)._plugins_view_model().second_loader is None

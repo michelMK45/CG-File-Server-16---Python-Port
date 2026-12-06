@@ -37,7 +37,7 @@ STATE_INSTALLED = "installed"
 STATE_OUTDATED = "outdated"    # differs from the copy bundled with this Server
 STATE_DISABLED = "disabled"    # only plugins/SERVER16_Ropes.asi.disabled (switched off in the Plugins tab)
 STATE_MISSING = "missing"
-STATE_NO_LOADER = "no_loader"  # FIFA Plugin Loader (winmm.dll) not installed: no .asi can load
+STATE_NO_LOADER = "no_loader"  # no ASI loader (FIFA Plugin Loader winmm.dll or another) installed: no .asi can load
 
 ROPE_FIELD = 5  # index of the rope level in the comma-separated net value
 ROPE_LEVELS = (0, 1, 2, 3)
@@ -141,7 +141,8 @@ def _same_file(a: Path, b: Path) -> bool:
 
 def plugin_state(game_dir: Path, bundled: Path | None) -> str:
     """One of the STATE_* values. A missing loader comes first: without it no plugin loads."""
-    if not plugin_loader.is_loader_installed(game_dir):
+    # Any ASI loader will do (FIFA Friends loads plugins through its own chained dinput8.dll).
+    if not plugin_loader.asi_loader_installed(game_dir):
         return STATE_NO_LOADER
     found = installed_plugin(game_dir)
     legacy = legacy_plugins(game_dir)

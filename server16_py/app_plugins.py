@@ -43,6 +43,10 @@ class PluginsView:
     folder: Path | None
     rows: list[PluginRow] = field(default_factory=list)
     second_loader: Path | None = None   # d3d11.dll next to winmm.dll -> FIFA crashes at startup
+    # Who loads the plugins: "plugin_loader" (winmm.dll), "other" (another ASI loader on disk,
+    # other_loader), "loaded_live" (none recognised, but FIFA has plugins loaded), "missing".
+    loader_kind: str = "missing"
+    other_loader: Path | None = None
 
 
 class PluginsTabMixin:
@@ -78,12 +82,25 @@ class PluginsTabMixin:
             )
             for entry in entries
         ]
+        loader_installed = plugin_loader.is_loader_installed(game_dir)
+        other_loader = None if loader_installed else plugin_loader.other_asi_loader(game_dir)
+        if loader_installed:
+            loader_kind = "plugin_loader"
+        elif other_loader is not None:
+            loader_kind = "other"
+        elif any(row.loaded is True for row in rows):
+            # Not recognised on disk, but FIFA has plugins\*.asi loaded: some loader does the job.
+            loader_kind = "loaded_live"
+        else:
+            loader_kind = "missing"
         return PluginsView(
             state="ok",
-            loader_installed=plugin_loader.is_loader_installed(game_dir),
+            loader_installed=loader_installed,
             folder=plugin_loader.plugins_dir(game_dir),
             rows=rows,
             second_loader=plugin_loader.second_loader_conflict(game_dir),
+            loader_kind=loader_kind,
+            other_loader=other_loader,
         )
 
     def on_plugins_game_running(self, running: bool) -> None:
@@ -258,13 +275,17 @@ class PluginsTabMixin:
         for child in rows_frame.winfo_children():
             child.destroy()
 
-        status = ""
+        status, status_colour = "", self.gold
         if view.state == "no_game_dir":
             status = self.tr("status.plugins.no_game_dir")
-        elif not view.loader_installed:
+        elif view.loader_kind == "other" and view.other_loader is not None:
+            status, status_colour = self.tr("status.plugins.other_loader", name=view.other_loader.name), self.fg
+        elif view.loader_kind == "loaded_live":
+            status, status_colour = self.tr("status.plugins.loaded_without_loader"), self.fg
+        elif view.loader_kind == "missing":
             status = self.tr("status.plugins.loader_missing")
         if status:
-            self._plugins_status_label.configure(text=status)
+            self._plugins_status_label.configure(text=status, fg=status_colour)
             self._plugins_status_label.pack(fill="x", pady=(0, 6), before=self._plugins_note_label)
         else:
             self._plugins_status_label.pack_forget()
@@ -274,7 +295,7 @@ class PluginsTabMixin:
             self._plugins_warning_label.pack(fill="x", pady=(0, 6), before=self._plugins_note_label)
         else:
             self._plugins_warning_label.pack_forget()
-        accent =view.state == "ok" and not view.loader_installed
+        accent = view.state == "ok" and view.loader_kind == "missing"
         self._plugins_download_button.configure(style="Server16.PluginAccent.TButton" if accent else "TButton")
         self._plugins_folder_button.state(["disabled"] if view.state == "no_game_dir" else ["!disabled"])
 

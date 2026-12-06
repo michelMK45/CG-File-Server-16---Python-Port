@@ -94,6 +94,11 @@ class PluginFileTests(unittest.TestCase):
         self.assertEqual(net_ropes.plugin_state(no_loader_game, bundled), net_ropes.STATE_NO_LOADER)
         game = _make_game(self.root)
         self.assertEqual(net_ropes.plugin_state(game, bundled), net_ropes.STATE_MISSING)
+        # Another ASI loader (FIFA Friends' chained dinput8.dll) loads the plugin just as well.
+        (self.root / "friends").mkdir()
+        friends = _make_game(self.root / "friends", loader=False)
+        (friends / "dinput8.dll").write_bytes(b"MZ plugins\\ FindFirstFileA LoadLibraryA")
+        self.assertEqual(net_ropes.plugin_state(friends, bundled), net_ropes.STATE_MISSING)
         (game / "plugins").mkdir()
         (game / "plugins" / "SERVER16_Ropes.asi.disabled").write_bytes(b"MZ ropes v2")
         self.assertEqual(net_ropes.plugin_state(game, bundled), net_ropes.STATE_DISABLED)

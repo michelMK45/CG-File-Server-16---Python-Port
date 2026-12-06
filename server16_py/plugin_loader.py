@@ -41,10 +41,58 @@ def plugins_dir(game_dir: Path) -> Path:
 
 
 def is_loader_installed(game_dir: Path) -> bool:
+    """True when the game-root winmm.dll is the FIFA Plugin Loader itself."""
     try:
         return _LOADER_MARKER in (Path(game_dir) / LOADER_DLL_NAME).read_bytes()
     except OSError:
         return False
+
+
+# Other ASI loaders also load plugins\*.asi, from a proxy DLL in the game root (FIFA picks DLLs from
+# its own folder before System32). Example: FIFA Friends ships "FIFA 16 CompData Patcher" as winmm.dll
+# (not a loader) plus a 5 KB chained dinput8.dll that loads dinput8FF.dll (its patcher), then
+# FindFirstFileA("plugins\*.asi") -> LoadLibraryA, then forwards DirectInput8Create to System32's
+# dinput8 (strings/bytes checked 2026-12-06; "*.asi" is built on the stack, so no ".asi" string).
+# Heuristic: a proxy name + a "plugins" string + a directory scan + LoadLibrary. Patchers that are no
+# loaders (CompData Patcher, Expanded World Career / FIFA Friends dinput8, Entrance version.dll,
+# Gameplay Extender XInput9_1_0.dll) have no "plugins" string (FIP test install checked 2026-12-06).
+_PROXY_DLL_NAMES = (
+    "winmm.dll", "dinput8.dll", "version.dll", "d3d11.dll", "dsound.dll", "xinput1_3.dll",
+    "xinput9_1_0.dll", "dbghelp.dll", "winhttp.dll",
+)
+_PROXY_MAX_BYTES = 32 * 1024 * 1024
+_PLUGINS_ASCII = b"plugins"
+_PLUGINS_WIDE = "plugins".encode("utf-16-le")
+
+
+def _looks_like_asi_loader(data: bytes) -> bool:
+    lower = data.lower()
+    has_plugins = _PLUGINS_ASCII in lower or _PLUGINS_WIDE in lower
+    return has_plugins and b"FindFirstFile" in data and b"LoadLibrary" in data
+
+
+def other_asi_loader(game_dir: Path) -> Path | None:
+    """A game-root proxy DLL, other than the FIFA Plugin Loader, that looks like an ASI loader
+    (loads plugins\\*.asi), else None. File content only; nothing is loaded or executed."""
+    plugin_loader_present = is_loader_installed(game_dir)
+    for name in _PROXY_DLL_NAMES:
+        if name == LOADER_DLL_NAME and plugin_loader_present:
+            continue
+        path = Path(game_dir) / name
+        try:
+            if not path.is_file() or path.stat().st_size > _PROXY_MAX_BYTES:
+                continue
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if _looks_like_asi_loader(data):
+            return path
+    return None
+
+
+def asi_loader_installed(game_dir: Path) -> bool:
+    """True when something in the game root loads plugins\\*.asi: the FIFA Plugin Loader or another loader."""
+    return is_loader_installed(game_dir) or other_asi_loader(game_dir) is not None
 
 
 # Graphics mods ship Ultimate ASI Loader renamed to d3d11.dll in the game root. Next to winmm.dll it is

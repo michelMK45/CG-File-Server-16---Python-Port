@@ -75,6 +75,8 @@
   "button.plugins.on": "ON",
   "button.plugins.off": "OFF",
   "status.plugins.loader_missing": "O FIFA Plugin Loader não está instalado na pasta do FIFA: os plugins não serão carregados até você instalá-lo.",
+  "status.plugins.other_loader": "Os plugins são carregados por {name} na pasta do FIFA (outro carregador de ASI, por exemplo o do seu patch). Você não precisa do FIFA Plugin Loader.",
+  "status.plugins.loaded_without_loader": "O FIFA Plugin Loader não está instalado, mas o FIFA carregou plugins da pasta plugins: outro carregador está fazendo isso. Não é preciso instalá-lo.",
   "status.plugins.no_game_dir": "Primeiro configure a pasta do FIFA em Set Up.",
   "status.plugins.empty": "Nenhum plugin encontrado em {path}",
   "warning.plugins.second_loader": "Possível conflito: {path} está na pasta do FIFA junto com o Plugin Loader (winmm.dll). Mods que trazem um segundo carregador de ASI como d3d11.dll fazem o FIFA travar ou fechar toda vez que inicia. Apague ou renomeie o d3d11.dll: os plugins do mod na pasta plugins continuam sendo carregados pelo winmm.dll.",
