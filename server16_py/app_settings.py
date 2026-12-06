@@ -527,20 +527,26 @@ class SettingsMixin:
         if getattr(self, "_fifa_launch_pending", False):   # a second click while the menu check runs
             return
         from .ingame_menu_install import status as ingame_menu_status
+        from .safe_loading import load_manifest as safe_loading_manifest
 
         try:
             menu_installed = ingame_menu_status(self.exedir).installed is not None
         except Exception:  # noqa: BLE001
             menu_installed = False
-        if not menu_installed:
+        try:
+            safe_installed = bool(safe_loading_manifest(self.exedir))
+        except Exception:  # noqa: BLE001
+            safe_installed = False
+        if not menu_installed and not safe_installed:
             self._start_fifa_process()
             return
-        # A FIFA theme switched since the last start drops the in-game menu's R3 entry: put it back
-        # (FIFA closed, ~0.1 s; a repair writes a few files) before FIFA reads them.
+        # A FIFA theme switched since the last start drops the in-game menu's R3 entry and Safe Loading (both
+        # hook the KickOffHub): put them back (FIFA closed, ~0.1 s; a repair writes a few files) before FIFA
+        # reads them.
         self._fifa_launch_pending = True
 
         def work() -> None:
-            self._repair_ingame_menu_blocking("before launching FIFA")
+            self._repair_kickoffhub_hooks_blocking("before launching FIFA")
             self.after(0, self._start_fifa_process)
 
         threading.Thread(target=work, daemon=True).start()

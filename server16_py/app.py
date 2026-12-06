@@ -25,6 +25,7 @@ from .file_tools import checkdirs, checkver, copy, copy_if_exists, extra_setup
 from .gamepad_bridge_runtime import VGAMEPAD_IMPORT_ERROR, GamepadBridgeRuntime
 from .hidhide_runtime import HidHideRuntime
 from .ingame_menu_runtime import InGameMenuRuntime
+from .safe_loading_runtime import SafeLoadingRuntime
 from .kit_classic import KitClassicRuntime
 from .kit_mixer import KitMixRuntime
 from .match_string_patcher import MatchStringPatchCoordinator, StadiumDbNamePatchCoordinator
@@ -633,6 +634,9 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
         self.substitution_runtime = SubstitutionRuntime(self)
         # The CGFS16 menu inside FIFA's own UI (cgfs-ingame): data.big for it, its saves read back.
         self.ingame_menu = InGameMenuRuntime(self)
+        # SERVER 16 Safe Loading: the state files the KickOffHub hook reads while the stadium copies.
+        self.safe_loading = SafeLoadingRuntime(self)
+        self.safe_loading.start()
         discord_rpc_config = self.settings.data.get("discord_rpc", {})
         client_id = discord_rpc_config.get("client_id", "1495719449700077630")
         self.discord_rpc = DiscordRPCRuntime(client_id, logger=None)
@@ -1124,6 +1128,10 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
 
     def on_close(self) -> None:
         self._closing = True
+        try:
+            self.safe_loading.shutdown()   # never leave "busy" behind for the hook
+        except Exception:
+            pass
         self._dismiss_launch_splash()
         closing_splash = self._show_closing_splash()
         self._chants_stop.set()

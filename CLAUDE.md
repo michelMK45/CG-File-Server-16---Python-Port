@@ -106,6 +106,7 @@ chronology is in `docs/history/<same name>.md` — grep it for `**Part N` only w
 | older/misc fixes (RAR5, goal songs, Discord, context-read spam, practice arena, SkillGamePause) | `docs/bugs-misc.md` |
 | deps, build, native binaries | `docs/dependencies-build.md` |
 | in-game CGFS16 menu (FIFA's own UI), `ingame_*` modules, continuing its work (sibling `cgfs-ingame` project) | `docs/ingame-menu.md` (§0 first) |
+| Safe Loading (Play Match greyed while the stadium copies; `safe_loading*.py`) | `docs/safe-loading.md` |
 | Plugins tab, FIFA Plugin Loader (`winmm.dll`, `plugins\*.asi`), plugin inis | `docs/plugins-tab.md` |
 | goal-net ropes plugin (`server16_py/ropes_plugin/`, `SERVER16_Ropes.asi`) | `docs/ropes-plugin.md` |
 | substitutions plugin (`server16_py/subs_plugin/`, `SERVER16_Subs.asi`) | `docs/substitution-hook.md` (last section) |

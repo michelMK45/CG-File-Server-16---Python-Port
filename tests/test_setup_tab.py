@@ -116,7 +116,8 @@ class SetupGeneralTabTests(unittest.TestCase):
 
         self.assertEqual(section_titles(left), [
             "setup.section.prerequisites", "setup.section.fsw_sources", "setup.section.ingame_menu",
-            "setup.section.ropes_plugin", "setup.section.extra_assets", "setup.section.extra_revmod",
+            "setup.section.safe_loading", "setup.section.ropes_plugin", "setup.section.extra_assets",
+            "setup.section.extra_revmod",
         ])
         self.assertEqual(section_titles(right), ["setup.section.user_folders", "setup.section.dest_folders"])
         self.assertIn("dest_lua", self.app._setup_status_vars)
@@ -157,6 +158,20 @@ class SetupGeneralTabTests(unittest.TestCase):
         self.app.refresh_setup_tab()
         self.assertEqual(status.cget("text"), "setup.status.ingame_update")
         self.assertEqual(str(self.app._uninstall_ingame_menu_btn.cget("state")), "normal")
+
+    def test_safe_loading_row_is_optional_and_shows_its_install_state(self) -> None:
+        self.assertFalse(self.app._setup_install_vars["safe_loading"].get())
+        (self.exedir / "fifa16.exe").write_bytes(b"")
+        self.app.refresh_setup_tab()
+        _dot, status = self.app._setup_status_vars["safe_loading"]
+        self.assertEqual(status.cget("text"), "setup.status.safeload_not_installed")   # the package is in resources
+        self.assertEqual(str(self.app._uninstall_safe_loading_btn.cget("state")), "disabled")
+        manifest = self.exedir / "_server16_safeloading" / "manifest.json"
+        manifest.parent.mkdir()
+        manifest.write_text(json.dumps({"build": "old", "hub_after": "nope"}), encoding="utf-8")
+        self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.safeload_replaced")   # no hub movie: not ours
+        self.assertEqual(str(self.app._uninstall_safe_loading_btn.cget("state")), "normal")
 
     def test_ropes_plugin_row_is_optional_and_shows_its_install_state(self) -> None:
         self.assertFalse(self.app._setup_install_vars["ropes_plugin"].get())

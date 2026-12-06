@@ -5,6 +5,8 @@ The menu's files come prebuilt in the release package resources/ingame/mod (cgfs
 images, one hooked KickOffHub movie (R3 on the pre-match hub) per known original of that file, and the hook's
 assembly text: any other KickOffHub (a FIFA theme's) is hooked at install time by ingame_kickhook.py. Only a
 KickOffHub that is not FIFA's screen class gets the menu without R3 (and so without a way in).
+SERVER 16 Safe Loading (safe_loading.py) hooks the same KickOffHub on top of ours: install() and uninstall() take it
+off first and put it back on what they leave (safe_loading.suspended).
 FIFA themes replace the KickOffHub and the nav flows the menu hooks into: drift() sees it and repair() installs
 again (the theme's KickOffHub becomes the original that uninstall puts back); the app runs it at start and
 before it launches FIFA.
@@ -25,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import ingame_hubpatch, ingame_modinstall
+from . import ingame_hubpatch, ingame_modinstall, safe_loading
 from .file_tools import _bundled_resource_path
 
 PACKAGE_INFO = "ingame/mod/" + ingame_modinstall.PACKAGE_INFO
@@ -95,9 +97,10 @@ def install(exedir: str | Path, log: Callable[[str], None]) -> MenuStatus:
     game = _game(exedir)
     info, files = _package(folder)
     info["source"] = SOURCE
-    man = ingame_modinstall.install(game, files, ingame_hubpatch.PATCHES, info,
-                                    check=ingame_hubpatch.check_patched, log=lambda m: log(f"In-game menu: {m}"),
-                                    unpatch=ingame_hubpatch.UNPATCH)   # also takes out the old hub tile
+    with safe_loading.suspended(exedir, log):   # its hook rides on the KickOffHub this rewrites
+        man = ingame_modinstall.install(game, files, ingame_hubpatch.PATCHES, info,
+                                        check=ingame_hubpatch.check_patched, log=lambda m: log(f"In-game menu: {m}"),
+                                        unpatch=ingame_hubpatch.UNPATCH)   # also takes out the old hub tile
     log(f"In-game menu: installed (build {info.get('installed')}, {len(man['created'])} files, "
         f"{len(man['patched'])} patched{', no R3: unknown KickOffHub' if man.get('skipped') else ''})")
     return status(exedir)
@@ -133,8 +136,10 @@ def uninstall(exedir: str | Path, log: Callable[[str], None]) -> bool:
     """Removes the menu (also the data and previews the app wrote for it). False if it was not installed."""
     if ingame_modinstall.game_running():
         raise FifaRunning("FIFA 16 is running")
-    removed = ingame_modinstall.uninstall(_game(exedir), ingame_hubpatch.PATCHES,
-                                          log=lambda m: log(f"In-game menu: {m}"), unpatch=ingame_hubpatch.UNPATCH)
+    with safe_loading.suspended(exedir, log):   # back on the KickOffHub the menu's uninstall puts back
+        removed = ingame_modinstall.uninstall(_game(exedir), ingame_hubpatch.PATCHES,
+                                              log=lambda m: log(f"In-game menu: {m}"),
+                                              unpatch=ingame_hubpatch.UNPATCH)
     shutil.rmtree(Path(exedir) / GENERATED_DIR, ignore_errors=True)
     if removed:
         log("In-game menu: uninstalled")

@@ -1,0 +1,26 @@
+{
+ "build": "2026-12-06 00:36",
+ "hub": "data/ui/game/screens/playnow/kickoffhub.big",
+ "cls": "game.screens.playNow.KickOffHub",
+ "export": "__Packages.game.screens.server16.SafeLoading",
+ "hook": "hook.asm",
+ "template": "state_template.big",
+ "placeholder": "SERVER16_SAFELOAD_PLACEHOLDER",
+ "states": [
+  "data/ui/server16_safeloading/state1.big",
+  "data/ui/server16_safeloading/state2.big",
+  "data/ui/server16_safeloading/state3.big",
+  "data/ui/server16_safeloading/state4.big"
+ ],
+ "old_states": [
+  "data/ui/server16_safeloading/state.big"
+ ],
+ "state_dir": "_server16_safeloading",
+ "beat_wrap": 16777216,
+ "buttons": [
+  "BTN_PLAY_MATCH",
+  "BTN_CAREER_PLAY_MATCH",
+  "BTN_CAREER_PAP_PLAY_LOCKED",
+  "BTN_CAREER_PAP_PLAY_UNLOCKED"
+ ]
+}

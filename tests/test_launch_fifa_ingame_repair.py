@@ -5,7 +5,7 @@ import unittest
 import unittest.mock
 from types import SimpleNamespace
 
-from server16_py import app_settings, ingame_menu_install
+from server16_py import app_settings, ingame_menu_install, safe_loading
 from server16_py.app import Server16App
 from server16_py.app_settings import SettingsMixin
 from server16_py.app_ui import UIMixin
@@ -24,16 +24,19 @@ class SyncThread:
 class LaunchFifaRepairsTheInGameMenuTests(unittest.TestCase):
     """Launch FIFA 16 puts the in-game menu back first when a FIFA theme replaced its files (R3 gone)."""
 
-    def make_app(self, *, installed: bool, running: bool = False) -> SimpleNamespace:
+    def make_app(self, *, installed: bool, running: bool = False, safe: bool = False) -> SimpleNamespace:
         app = SimpleNamespace(fifaEXE="C:/FIFA/fifa16.exe", exedir="C:/FIFA", events=[], logs=[])
         app.setuppaths = app.apply_bootstrap_files = app.refresh_modules = lambda: None
         app._is_target_process_running = lambda: running
         app.after = lambda _ms, fn: fn()
         app.log = lambda message, *a, **k: app.logs.append(message)
-        app._repair_ingame_menu_blocking = lambda why: app.events.append(("repair", why))
+        app._repair_kickoffhub_hooks_blocking = lambda why: app.events.append(("repair", why))
         app._start_fifa_process = lambda: app.events.append(("launch",))
         status = ingame_menu_install.MenuStatus("2026-11-12 18:00" if installed else None, "2026-11-12 18:00")
         patcher = unittest.mock.patch.object(ingame_menu_install, "status", lambda exedir: status)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = unittest.mock.patch.object(safe_loading, "load_manifest", lambda exedir: {"build": "x"} if safe else None)
         patcher.start()
         self.addCleanup(patcher.stop)
         return app
@@ -44,6 +47,11 @@ class LaunchFifaRepairsTheInGameMenuTests(unittest.TestCase):
 
     def test_repairs_before_launching_when_the_menu_is_installed(self) -> None:
         app = self.make_app(installed=True)
+        self.launch(app)
+        self.assertEqual(app.events, [("repair", "before launching FIFA"), ("launch",)])
+
+    def test_repairs_before_launching_when_only_safe_loading_is_installed(self) -> None:
+        app = self.make_app(installed=False, safe=True)
         self.launch(app)
         self.assertEqual(app.events, [("repair", "before launching FIFA"), ("launch",)])
 

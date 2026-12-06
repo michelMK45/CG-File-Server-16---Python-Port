@@ -5329,6 +5329,23 @@ class UIMixin:
             font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
         ).pack(fill="x", pady=(4, 0))
 
+        # SERVER 16 Safe Loading (safe_loading.py): FIFA's Play Match greyed while the stadium copies. Its own
+        # hook in the same KickOffHub as the menu's R3, installed apart (works with or without the menu).
+        section(left_col, "setup.section.safe_loading")
+        source_row(left_col, "setup.item.safe_loading", "safe_loading")
+        self._setup_install_vars["safe_loading"].set(False)
+        _safe_row = tk.Frame(left_col, bg=self.card)
+        _safe_row.pack(fill="x", pady=(2, 0))
+        self._uninstall_safe_loading_btn = ttk.Button(
+            _safe_row, text=self.tr("button.uninstall_safe_loading"), command=self._uninstall_safe_loading,
+            state="disabled",
+        )
+        self._uninstall_safe_loading_btn.pack(side="left")
+        tk.Label(
+            left_col, text=self.tr("setup.hint.safe_loading"), bg=self.card, fg=self.muted,
+            font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
+        ).pack(fill="x", pady=(4, 0))
+
         # SERVER16_Ropes.asi (net_ropes.py): FIFA Plugin Loader plugin that hides the goal-net ropes per
         # stadium (6th net value). Optional, so unchecked; Run Setup copies bin/ -> <game>/plugins/.
         section(left_col, "setup.section.ropes_plugin")
@@ -5829,6 +5846,7 @@ class UIMixin:
             _set(key, exists, ok_text if exists else missing)
 
         self._refresh_ingame_menu_status(_set)
+        self._refresh_safe_loading_status(_set)
         self._refresh_ropes_plugin_status(_set)
 
         # Destination folders
@@ -5933,6 +5951,7 @@ class UIMixin:
         do_netmesh     = install_vars.get("fsw_netmesh",    tk.BooleanVar(value=False)).get()
         do_custom_kit_numbers = install_vars.get("custom_kit_numbers", tk.BooleanVar(value=False)).get()
         do_ingame_menu = install_vars.get("ingame_menu", tk.BooleanVar(value=False)).get()
+        do_safe_loading = install_vars.get("safe_loading", tk.BooleanVar(value=False)).get()
         do_ropes_plugin = install_vars.get("ropes_plugin", tk.BooleanVar(value=False)).get()
 
         btn = getattr(self, "_run_setup_btn", None)
@@ -5988,6 +6007,10 @@ class UIMixin:
                 if do_ingame_menu:
                     self.after(0, self._set_setup_progress, self.tr("progress.setup.ingame_menu"))
                     self._install_ingame_menu_blocking()
+
+                if do_safe_loading:   # after the menu: it hooks the KickOffHub the menu leaves
+                    self.after(0, self._set_setup_progress, self.tr("progress.setup.safe_loading"))
+                    self._install_safe_loading_blocking()
 
                 if do_ropes_plugin:
                     self._install_ropes_plugin_blocking()
@@ -6154,7 +6177,96 @@ class UIMixin:
 
     def _start_ingame_menu_repair(self) -> None:
         """At app start: the repair check in a worker (a theme may have been switched while the app was closed)."""
-        threading.Thread(target=self._repair_ingame_menu_blocking, args=("app start",), daemon=True).start()
+        threading.Thread(target=self._repair_kickoffhub_hooks_blocking, args=("app start",), daemon=True).start()
+
+    def _repair_kickoffhub_hooks_blocking(self, why: str) -> None:
+        """Both KickOffHub hooks, in order: the in-game menu (its repair takes Safe Loading off and puts it back
+        when it rewrites the movie), then Safe Loading (a theme's movie, a newer build). Worker thread."""
+        self._repair_ingame_menu_blocking(why)
+        self._repair_safe_loading_blocking(why)
+
+    # --- SERVER 16 Safe Loading (safe_loading.py) -------------------------------------------------------
+    def _refresh_safe_loading_status(self, set_status) -> None:
+        from .safe_loading import status
+
+        try:
+            st = status(self.exedir)
+        except Exception:  # noqa: BLE001 -- not a FIFA folder yet
+            st = None
+        btn = getattr(self, "_uninstall_safe_loading_btn", None)
+        if btn:
+            btn.configure(state="normal" if st and st.installed else "disabled")
+        if st is None or st.installed is None:
+            key = "setup.status.safeload_not_installed" if st and st.bundled else "setup.status.safeload_no_package"
+            set_status("safe_loading", None, self.tr(key))
+        elif st.replaced:
+            set_status("safe_loading", None, self.tr("setup.status.safeload_replaced"))
+        elif st.bundled and not st.up_to_date:
+            set_status("safe_loading", None, self.tr("setup.status.safeload_update").format(build=st.bundled))
+        else:
+            set_status("safe_loading", True, self.tr("setup.status.safeload_installed").format(build=st.installed))
+
+    def _safe_loading_fifa_running(self) -> None:
+        from tkinter import messagebox
+
+        messagebox.showwarning(self.tr("message.fifa16"), self.tr("message.safe_loading.fifa_running"))
+
+    def _safe_loading_changed(self) -> None:
+        runtime = getattr(self, "safe_loading", None)
+        if runtime is not None:
+            runtime.install_changed()
+
+    def _install_safe_loading_blocking(self) -> bool:
+        """Installs or updates Safe Loading (worker thread of Run Setup). Never raises."""
+        from .safe_loading import FifaRunning, install
+
+        with _INGAME_REPAIR_LOCK:
+            try:
+                install(self.exedir, self.log)
+            except FifaRunning:
+                self.log("Safe Loading: not installed, FIFA 16 is running (close it and run Setup again)")
+                self.after(0, self._safe_loading_fifa_running)
+                return False
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"Safe Loading: install failed: {exc}")
+                return False
+        self.after(0, self._safe_loading_changed)
+        return True
+
+    def _repair_safe_loading_blocking(self, why: str) -> bool:
+        """Installs Safe Loading again if a FIFA theme replaced the KickOffHub or this build carries a newer one.
+        Worker thread; nothing while FIFA runs. Never raises. True if it did."""
+        from .safe_loading import FifaRunning, repair
+
+        with _INGAME_REPAIR_LOCK:
+            try:
+                if not repair(self.exedir, self.log, why):
+                    return False
+            except FifaRunning:
+                self.log(f"Safe Loading: not repaired ({why}), FIFA 16 is running: close it and run Setup")
+                return False
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"Safe Loading: repair failed ({why}): {exc}")
+                return False
+        self.after(0, self._safe_loading_changed)
+        return True
+
+    def _uninstall_safe_loading(self) -> None:
+        from tkinter import messagebox
+
+        from .safe_loading import FifaRunning, uninstall
+
+        if not messagebox.askyesno(self.tr("message.fifa16"), self.tr("message.safe_loading.confirm_uninstall")):
+            return
+        try:
+            with _INGAME_REPAIR_LOCK:
+                uninstall(self.exedir, self.log)
+        except FifaRunning:
+            self._safe_loading_fifa_running()
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"Safe Loading: uninstall failed: {exc}")
+        self._safe_loading_changed()
+        self.refresh_setup_tab()
 
     def _uninstall_ingame_menu(self) -> None:
         from tkinter import messagebox
