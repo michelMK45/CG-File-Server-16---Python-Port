@@ -173,6 +173,15 @@ uint8_t* AllocateStubPages(uint64_t hook) {
     return nullptr;
 }
 
+// Every "NOT applied" exit of PatchThread ends here instead of returning: the thread sleeps for the
+// rest of the session. A thread that ends during FIFA's first seconds frees its stack while the
+// protector is still reading memory it listed a moment before, and the protector then reads freed
+// memory -> DSN.dll's crash.dmp (startup-crash bisect 2026-12-07, docs/plugins-tab.md). One idle
+// thread costs nothing; keeping it alive removes that event.
+DWORD ParkThread() {
+    for (;;) Sleep(INFINITE);
+}
+
 DWORD WINAPI PatchThread(LPVOID) {
     auto* exe = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
     uint8_t* check = exe + subs::kCheckRva;
@@ -195,7 +204,7 @@ DWORD WINAPI PatchThread(LPVOID) {
                             sizeof(subs::kOriginal) - at - subs::kHookSize) == 0) {
                 Log("NOT applied: exe+%X is already patched by another mod (dinput8 L9 with [Wechsel] Aktiv=1?)",
                     subs::kHookRva);
-                return 0;
+                return ParkThread();
             }
         }
         Sleep(kUnpackPollMs);
@@ -203,14 +212,14 @@ DWORD WINAPI PatchThread(LPVOID) {
     if (!ready) {
         Log("NOT applied: exe+%X never showed the original bytes in %lu s (other fifa16.exe build, or another mod changed it)",
             subs::kHookRva, kUnpackTimeoutMs / 1000);
-        return 0;
+        return ParkThread();
     }
     Log("game unpacked after %llu ms", GetTickCount64() - started);
 
     uint8_t* stub = AllocateStubPages(reinterpret_cast<uint64_t>(hook));
     if (!stub) {
         Log("NOT applied: no free page for the code within 2 GB of fifa16.exe");
-        return 0;
+        return ParkThread();
     }
     uint8_t* ring = stub + 0x1000;  // data page, stays PAGE_READWRITE
     std::memset(stub, 0xCC, 0x1000);
@@ -220,7 +229,7 @@ DWORD WINAPI PatchThread(LPVOID) {
     DWORD old = 0;
     if (!VirtualProtect(stub, 0x1000, PAGE_EXECUTE_READ, &old)) {
         Log("NOT applied: VirtualProtect (code page) error %lu", GetLastError());
-        return 0;
+        return ParkThread();
     }
     FlushInstructionCache(GetCurrentProcess(), stub, stub_size);
 
@@ -228,7 +237,7 @@ DWORD WINAPI PatchThread(LPVOID) {
     subs::BuildHook(patch, reinterpret_cast<uint64_t>(hook), reinterpret_cast<uint64_t>(stub));
     if (!VirtualProtect(hook, subs::kHookSize, PAGE_EXECUTE_READWRITE, &old)) {
         Log("NOT applied: VirtualProtect exe+%X error %lu", subs::kHookRva, GetLastError());
-        return 0;
+        return ParkThread();
     }
     std::memcpy(hook, patch, subs::kHookSize);
     DWORD restored = 0;
@@ -236,7 +245,7 @@ DWORD WINAPI PatchThread(LPVOID) {
     FlushInstructionCache(GetCurrentProcess(), hook, subs::kHookSize);
     if (std::memcmp(hook, patch, subs::kHookSize) != 0) {
         Log("NOT applied: read-back of exe+%X differs", subs::kHookRva);
-        return 0;
+        return ParkThread();
     }
     Log("applied: exe+%X -> %d substitutions per team and match, %s (kick-off default was 3), code at %p",
         subs::kHookRva, g_settings.count,

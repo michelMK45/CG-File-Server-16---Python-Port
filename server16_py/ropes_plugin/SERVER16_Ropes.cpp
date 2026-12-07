@@ -289,6 +289,11 @@ void SetFlag(LONG flag) {
     }
 }
 
+bool HasFlag(LONG flag) {
+    const LONG flags = g_shared ? g_shared->plugin_flags : g_local_flags;
+    return (flags & flag) != 0;
+}
+
 int EffectiveLevel() {
     if (g_shared) {
         const LONG level = g_shared->level;
@@ -815,12 +820,24 @@ HRESULT WINAPI Hook_D3D11CreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE dri
 //   A. the in-memory import directory (an exe whose header is left alone),
 //   B. the import table read from the exe file on disk, applied to the in-memory IAT slot,
 //   C. d3d11.dll's export table (every later GetProcAddress gets the hook),
-//   D. fallback: a throwaway device of our own, created right away from a thread, whose vtables
-//      FIFA's device shares; patched before FIFA creates its resources.
+//   D. fallback: a throwaway device of our own, whose vtables FIFA's device shares; created by the
+//      watcher thread kProbeDelayMs after load, and only if FIFA's own device has not come through
+//      A/B/C by then.
 // A slot is only patched while it still holds d3d11's own export (never another plugin's hook).
+//
+// Nothing here may free memory or end a thread during FIFA's first seconds. FIFA's protector reads
+// memory it listed a moment before at ~2 s after launch (~1.5-2.2 s after this plugin loads); anything
+// freed in between (a thread's stack, a released device, an unmapped file view) makes it read freed
+// memory and DSN.dll ends the game with crash.dmp. Startup-crash bisect 2026-12-07
+// (docs/plugins-tab.md): this plugin alone 2/20 failed starts, with three others 12/20. Hence: the
+// probe device (created and released, from a thread that then ended, at ~0.5 s until 2026-12-07) runs
+// late on the watcher thread, and the exe file view of B is unmapped there too.
 // ---------------------------------------------------------------------------------------------
+constexpr DWORD kProbeDelayMs = 3500;  // after load: past the protector window, before FIFA's own
+                                       // device (~4.5 s after load, live log 2026-11-23)
 void* g_real_create_device = nullptr;  // d3d11's export, read before any patch
 bool g_export_patched = false;
+const uint8_t* g_exe_view = nullptr;   // B's view of fifa16.exe on disk, unmapped by the watcher
 
 bool IsReadable(const void* address, size_t size) {
     MEMORY_BASIC_INFORMATION mbi = {};
@@ -946,7 +963,7 @@ int HookImportFromFile() {
                 }
             }
         }
-        UnmapViewOfFile(data);
+        g_exe_view = data;  // not unmapped here (DllMain, inside the protector window): the watcher does it
     }
     if (mapping) CloseHandle(mapping);
     CloseHandle(file);
@@ -1007,18 +1024,23 @@ bool HookExportTable(HMODULE d3d11) {
     return true;
 }
 
-// D. Throwaway device, created right away from a thread (never inside DllMain).
-DWORD WINAPI EarlyDeviceThread(LPVOID) {
+// D. Throwaway device, from the watcher thread kProbeDelayMs after load (never inside DllMain), and
+// only when FIFA's own device has not been hooked through A/B/C yet.
+void ProbeDeviceIfNeeded() {
+    if (HasFlag(kFlagDeviceHooked)) {
+        Log("D (probe device): not needed, FIFA's device is already hooked");
+        return;
+    }
     HMODULE d3d11 = GetModuleHandleW(L"d3d11.dll");
     if (!d3d11) {
         d3d11 = LoadLibraryW(L"d3d11.dll");
         Log("d3d11.dll was not loaded yet; loaded now: %p", static_cast<void*>(d3d11));
-        if (!d3d11) return 0;
+        if (!d3d11) return;
     }
     if (!g_real_create_device) {
         g_real_create_device = reinterpret_cast<void*>(GetProcAddress(d3d11, "D3D11CreateDevice"));
         g_orig_create_device = reinterpret_cast<PFN_CreateDevice>(g_real_create_device);
-        if (!g_real_create_device) return 0;
+        if (!g_real_create_device) return;
         g_export_patched = HookExportTable(d3d11);
     }
     ID3D11Device* device = nullptr;
@@ -1033,7 +1055,6 @@ DWORD WINAPI EarlyDeviceThread(LPVOID) {
     }
     if (context) context->Release();
     if (device) device->Release();
-    return 0;
 }
 
 void InstallCreateDeviceHooks() {
@@ -1049,13 +1070,21 @@ void InstallCreateDeviceHooks() {
         Log("Hooks: import slots %d (in-memory %d, from file %d), export %s", a + b, a, b,
             g_export_patched ? "redirected" : "not redirected");
     }
-    if (HANDLE thread = CreateThread(nullptr, 0, EarlyDeviceThread, nullptr, 0, nullptr)) CloseHandle(thread);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Watcher thread: ini Level changes and periodic counters
 // ---------------------------------------------------------------------------------------------
 DWORD WINAPI WatcherThread(LPVOID) {
+    // Startup work that frees memory waits until the protector window is over (see "Getting FIFA's
+    // D3D11CreateDevice call" above). This thread never ends, so its own stack is never freed either.
+    Sleep(kProbeDelayMs);
+    if (g_exe_view) {
+        UnmapViewOfFile(g_exe_view);
+        g_exe_view = nullptr;
+    }
+    ProbeDeviceIfNeeded();
+
     FILETIME last_write = {};
     int last_effective = -1;
     long last_draws = -1;
