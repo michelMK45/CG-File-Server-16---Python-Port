@@ -68,6 +68,15 @@ MATCH_PREP_END_PAGE_TOKENS = (
     "selectteam", "tournamentmode", "career", "training/", "arenaplayer",
 )
 
+# Pages that contain an end token above but are a side trip from KickOffHub of
+# the same fixture, so they keep the preparation. career/ProSelect: Career mode
+# goes KickOffHub -> career/ProSelect -> KickOffHub before playing; the "career"
+# token ended the preparation there and the stadium was loaded again (reported
+# by the maintainer 2026-12-06). Lower-case, matched as substrings.
+MATCH_PREP_SIDE_TRIP_PAGE_TOKENS = (
+    "career/proselect",
+)
+
 
 class GameMixin:
     """Game process polling, live context reading, and stats loop — part of Server16App via multiple inheritance."""
@@ -441,9 +450,14 @@ class GameMixin:
     @staticmethod
     def _page_ends_match_prep(page_name: str) -> bool:
         """True for a page after which the next KickOffHub is a new match (see
-        MATCH_PREP_END_PAGE_TOKENS); a blank page is FIFA loading the match."""
+        MATCH_PREP_END_PAGE_TOKENS); a blank page is FIFA loading the match.
+        Side trips in MATCH_PREP_SIDE_TRIP_PAGE_TOKENS never end it."""
         lowered = (page_name or "").lower()
-        return not lowered.strip() or any(token in lowered for token in MATCH_PREP_END_PAGE_TOKENS)
+        if not lowered.strip():
+            return True
+        if any(token in lowered for token in MATCH_PREP_SIDE_TRIP_PAGE_TOKENS):
+            return False
+        return any(token in lowered for token in MATCH_PREP_END_PAGE_TOKENS)
 
     def _match_prep_applied(self) -> bool:
         """True while the current match preparation has its runtime applied: a

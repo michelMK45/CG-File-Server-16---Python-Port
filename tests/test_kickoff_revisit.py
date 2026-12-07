@@ -174,6 +174,18 @@ class KickOffHubRevisitTests(unittest.TestCase):
         self.assertEqual(len(game.applies), 1)
         self.assertEqual(game._kickoff_generation, 1)
 
+    def test_return_from_career_pro_select_keeps_the_runtime(self) -> None:
+        # Career: KickOffHub -> career/ProSelect -> KickOffHub (maintainer,
+        # 2026-12-06) is a side trip of the same fixture, even though the page
+        # sits under career/ like the hubs that move on to the next one.
+        game = self.enter_match()
+        game.goto("game/screens/career/ProSelect")
+        game.goto(KICKOFF)
+        self.assertTrue(game._kickoff_revisit)
+        self.assertEqual(len(game.applies), 1)
+        self.assertEqual(game._kickoff_generation, 1)
+        self.assertFalse(any("Match preparation ended" in line for line in game.logs))
+
     def test_select_team_is_always_a_new_match_even_with_the_same_teams(self) -> None:
         game = self.enter_match()
         game.goto("game/screens/playNow/SideSelect")
