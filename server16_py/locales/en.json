@@ -83,6 +83,7 @@
   "label.plugins.persistent_note": "Turning a plugin OFF does not undo what it installed (database tables, assets): it only stops it from loading. Changes apply the next time FIFA starts.",
   "tooltip.plugins.settings": "Edit this plugin's ini",
   "tooltip.plugins.conflict": "Both {name}.asi and {name}.asi.disabled exist: delete one of them first.",
+  "label.plugins.duplicate": "Possible duplicate plugin",
   "error.plugins.toggle": "Could not rename the plugin file:\n{error}",
   "card.gamepads_driver.title": "Virtual Controller Driver",
   "card.gamepads_driver.subtitle": "ViGEmBus creates the virtual Xbox 360 controller FIFA reads.",

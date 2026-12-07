@@ -172,6 +172,24 @@ def test_loader_status_keys_in_all_locales():
         assert data["status.plugins.loaded_without_loader"]
 
 
+def test_duplicate_plugin_row_is_flagged(tmp_path):
+    game = _game(tmp_path)
+    (plugins_dir(game) / "B.asi.disabled").write_bytes(b"MZ")
+    rows = {row.name: row for row in FakeApp(game)._plugins_view_model().rows}
+    assert [name for name, row in rows.items() if row.conflict] == ["B"]
+    assert rows["B"].enabled is True and rows["B"].file_name == "B.asi"
+
+
+def test_duplicate_plugin_label_in_all_locales():
+    import json
+
+    locales = Path(__file__).resolve().parents[1] / "server16_py" / "locales"
+    for lang in ("en", "es", "pt"):
+        data = json.loads((locales / f"{lang}.json").read_text(encoding="utf-8"))
+        assert data["label.plugins.duplicate"]
+        assert "{name}" in data["tooltip.plugins.conflict"]
+
+
 def test_second_loader_warning_in_view_model(tmp_path):
     game = _game(tmp_path)
     assert FakeApp(game)._plugins_view_model().second_loader is None

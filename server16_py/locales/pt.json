@@ -83,6 +83,7 @@
   "label.plugins.persistent_note": "Desativar um plugin não desfaz o que ele instalou (tabelas do banco de dados, assets): só impede que ele seja carregado. As mudanças valem na próxima vez que o FIFA iniciar.",
   "tooltip.plugins.settings": "Editar o ini deste plugin",
   "tooltip.plugins.conflict": "{name}.asi e {name}.asi.disabled existem ao mesmo tempo: apague um deles primeiro.",
+  "label.plugins.duplicate": "Possível plugin duplicado",
   "error.plugins.toggle": "Não foi possível renomear o arquivo do plugin:\n{error}",
   "card.gamepads_driver.title": "Driver de controle virtual",
   "card.gamepads_driver.subtitle": "O ViGEmBus cria o controle Xbox 360 virtual que o FIFA reconhece.",

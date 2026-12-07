@@ -23,6 +23,8 @@ PLUGINS_LOADED_CHECK_DELAY_MS = 10000
 _ICON_LOADED = "✔"      # ✔
 _ICON_NOT_LOADED = "✖"  # ✖
 _ICON_SETTINGS = "⚙"    # ⚙
+# Orange for "X.asi and X.asi.disabled both exist" (distinct from the app's gold status colour).
+_DUPLICATE_COLOUR = "#ffa657"
 
 
 @dataclass(frozen=True)
@@ -317,10 +319,22 @@ class PluginsTabMixin:
                 icon, colour = _ICON_NOT_LOADED, self.error
             tk.Label(rows_frame, text=icon, width=2, bg=self.card, fg=colour,
                      font=("Segoe UI Symbol", 11, "bold")).grid(row=index, column=2, padx=(10, 4), pady=3)
-            name_label = tk.Label(rows_frame, text=row.name, bg=self.card, fg=self.fg if row.enabled else self.muted,
+            # Name + optional duplicate warning share column 3 so the warning sits right after the name.
+            name_cell = tk.Frame(rows_frame, bg=self.card)
+            name_cell.grid(row=index, column=3, sticky="w", pady=3)
+            name_fg = _DUPLICATE_COLOUR if row.conflict else (self.fg if row.enabled else self.muted)
+            name_label = tk.Label(name_cell, text=row.name, bg=self.card, fg=name_fg,
                                   font=("Bahnschrift", 11), anchor="w")
-            name_label.grid(row=index, column=3, sticky="w", pady=3)
+            name_label.pack(side="left")
             tooltip(name_label, lambda f=row.file_name: f, self.card, self.fg, "#243654")
+            if row.conflict:
+                # X.asi and X.asi.disabled both exist: the toggle shows ON but is locked (set_enabled
+                # refuses to rename onto an existing file) -> say why next to the name.
+                duplicate_label = tk.Label(name_cell, text=self.tr("label.plugins.duplicate"), bg=self.card,
+                                           fg=_DUPLICATE_COLOUR, font=("Bahnschrift", 10), anchor="w")
+                duplicate_label.pack(side="left", padx=(10, 0))
+                tooltip(duplicate_label, lambda n=row.name: self.tr("tooltip.plugins.conflict", name=n),
+                        self.card, self.fg, "#243654")
 
             toggle = ttk.Button(
                 rows_frame,

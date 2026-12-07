@@ -77,6 +77,7 @@
   "label.plugins.persistent_note": "Desactivar un plugin no deshace lo que instaló (tablas de la base de datos, assets): solo hace que no se cargue. Los cambios se aplican la próxima vez que arranque FIFA.",
   "tooltip.plugins.settings": "Editar el ini de este plugin",
   "tooltip.plugins.conflict": "Existen {name}.asi y {name}.asi.disabled a la vez: borra uno de los dos primero.",
+  "label.plugins.duplicate": "Posible plugin duplicado",
   "error.plugins.toggle": "No se pudo renombrar el archivo del plugin:\n{error}",
   "card.gamepads_driver.title": "Driver de mando virtual",
   "card.gamepads_driver.subtitle": "ViGEmBus crea el mando Xbox 360 virtual que FIFA reconoce.",
