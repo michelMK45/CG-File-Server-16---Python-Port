@@ -20,7 +20,6 @@ from .file_tools import (
     clear_previous_session_cache,
     gamepad_button_icon_dir,
     keyboard_button_icon_dir,
-    kit_ui_placeholder_path,
     resolve_stadium_preview_path,
     rmlui_content_dir,
     stadium_preview_fallback_path,
@@ -3154,8 +3153,6 @@ class UIMixin:
         card.pack(fill="both", expand=True)
 
         self._kitsimple_kit_sets: list[dict] = []
-        self._kitsimple_preview_images: dict = {}
-        self._kitsimple_preview_generation = 0
 
         # Fixed footer — packed before the scroll area so "Apply Kit" stays
         # visible even when the window is short (mirrors the advanced tab's
@@ -3229,21 +3226,10 @@ class UIMixin:
         self._kitsimple_listbox.pack(fill="both", expand=True)
         self._kitsimple_listbox.bind("<<ListboxSelect>>", self._kitsimple_on_select)
 
-        # The selected kit set drawn as a kit (kit_art_preview), beside its kit UI thumbnail.
+        # The selected kit set drawn as a kit (kit_art_preview). The old kit UI
+        # thumbnail box that sat beside it was removed: it duplicated this preview.
         self._kitsimple_art_preview = KitArtPreview(body, self, KITSIMPLE_ART_SIZE)
-        self._kitsimple_art_preview.pack(side="left", anchor="n", padx=(0, 8))
-
-        preview_frame = tk.Frame(body, bg=self.card_soft, highlightthickness=1, highlightbackground="#243654")
-        preview_frame.pack(side="left", fill="y")
-        preview_label = tk.Label(
-            preview_frame, text=self.tr("dialog.kitmix.no_changes"), bg=self.panel, fg=self.muted,
-            anchor="center", justify="center", wraplength=170, font=("Bahnschrift", 9),
-        )
-        preview_label.pack(padx=8, pady=8, ipadx=4, ipady=4)
-        preview_label.image_size = (170, 170)
-        self._kitsimple_preview_label = preview_label
-        self._kitsimple_selected_entry: dict | None = None
-        attach_zoom(self, preview_label, self._kitsimple_zoom_kitui)
+        self._kitsimple_art_preview.pack(side="left", anchor="n")
 
         numbers_warning_label = tk.Label(
             scroll_body, text="", bg=self.card, fg="#FFAA00", anchor="w", justify="left",
@@ -3451,94 +3437,16 @@ class UIMixin:
         listbox = self._kitsimple_listbox
         selection = listbox.curselection()
         self._kitsimple_sync_gk_selection()
-        generation = self._kitsimple_preview_generation + 1
-        self._kitsimple_preview_generation = generation
         if not selection or not self._kitsimple_kit_sets or selection[0] >= len(self._kitsimple_kit_sets):
-            self._kitsimple_selected_entry = None
             self._kitsimple_art_preview.show(None, placeholder=self.tr("dialog.kitmix.no_changes"))
-            self._kitsimple_show_preview_placeholder(self.tr("dialog.kitmix.no_changes"))
             self._kitsimple_update_numbers_warning(None)
             return
 
         entry = self._kitsimple_kit_sets[selection[0]]
-        self._kitsimple_selected_entry = entry
         kit_path = entry["kit_path"]
         self._kitsimple_art_preview.zoom_title = f"{kit_path.name} · {entry['tourn_id']}"
         self._kitsimple_art_preview.show((kit_path, kit_path, kit_path))
         self._kitsimple_update_numbers_warning(entry)
-        if entry["kitui_path"] is None:
-            fallback = kit_ui_placeholder_path()
-            if fallback is not None:
-                self._kitsimple_show_preview_image_path(fallback)
-            else:
-                self._kitsimple_show_preview_placeholder(self.tr("dialog.kitmix.no_changes"))
-            return
-
-        source_path = entry["kitui_path"]
-        team_id = self.kitmix_team_id.get().strip()
-        kittype_code = self._kitsimple_current_kittype_code()
-        cache_key = f"{team_id}_{kittype_code}_{entry['tourn_id']}"
-
-        self._kitsimple_show_preview_placeholder(self.tr("dialog.kitmix.loading"))
-
-        def worker() -> None:
-            try:
-                png_path = self.kit_mixer.render_preview(str(source_path), "kitui", cache_key=cache_key)
-                error = None
-            except Exception as exc:  # noqa: BLE001 - surfaced as a preview placeholder
-                png_path, error = None, exc
-            self.after(0, lambda: self._kitsimple_apply_preview_result(generation, png_path, error))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _kitsimple_zoom_kitui(self) -> None:
-        """Bigger view of the kit UI thumbnail: the .dds itself when Pillow can read
-        it, otherwise a larger render through the 32-bit bridge."""
-        entry = self._kitsimple_selected_entry
-        if not entry or entry.get("kitui_path") is None:
-            return
-        path = entry["kitui_path"]
-
-        def load():
-            try:
-                image = Image.open(path)
-                image.load()
-                return image
-            except Exception:  # noqa: BLE001 - DDS variant Pillow can't decode
-                return Image.open(self.kit_mixer.render_preview(str(path), "kitui", max_size=ZOOM_RENDER_SIZE,
-                                                                cache_key="zoom_kitui"))
-
-        ImageZoomDialog(self, load, f"{self.tr('dialog.zoom.title')} · {path.name}")
-
-    def _kitsimple_apply_preview_result(self, generation: int, png_path, error) -> None:
-        # A newer selection may have superseded this one while the worker ran.
-        if self._kitsimple_preview_generation != generation:
-            return
-        if error is not None or png_path is None:
-            self._kitsimple_show_preview_placeholder(self.tr("dialog.kitmix.preview_error"))
-            return
-        self._kitsimple_show_preview_image_path(png_path)
-
-    def _kitsimple_show_preview_placeholder(self, text: str) -> None:
-        label = self._kitsimple_preview_label
-        if not label:
-            return
-        self._kitsimple_preview_images.pop("current", None)
-        label.configure(image="", text=text, compound="center")
-
-    def _kitsimple_show_preview_image_path(self, path) -> None:
-        label = self._kitsimple_preview_label
-        if not label:
-            return
-        try:
-            image = Image.open(path).convert("RGBA")
-            image.thumbnail(getattr(label, "image_size", (170, 170)))
-            photo = ImageTk.PhotoImage(image)
-        except Exception:
-            self._kitsimple_show_preview_placeholder(self.tr("dialog.kitmix.preview_error"))
-            return
-        self._kitsimple_preview_images["current"] = photo
-        label.configure(image=photo, text="", compound="center")
 
     def _kitsimple_apply(self) -> None:
         if self.fifaEXE == "default":
