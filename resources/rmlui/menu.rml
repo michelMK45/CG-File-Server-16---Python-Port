@@ -914,6 +914,16 @@ body {
     color: #08150FFF;
 }
 #kit-editor.readonly .kit-arrow, #kit-editor.readonly .kit-save { opacity: 0.35; }
+/* Gamepad-only button glyphs (SyncKitEditor shows them in gamepad mode): LT/RT
+   in the head (focus this side; LT first, before the home crest, RT last, so
+   each sits on the outer edge of its half), LS/RS click on the goalkeeper row
+   (step this side's goalkeeper). */
+.kit-pad-hint {
+    display: none;
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+}
 </style>
 </head>
 <body>
@@ -1219,7 +1229,7 @@ body {
 <div id="kit-editor">
 <div id="kit-message"></div>
 <div id="kit-side0" class="kit-side">
-<div class="kit-head"><img id="kit0-crest" class="kit-crest"/><div id="kit0-badge" class="kit-badge"></div><div id="kit0-team" class="kit-team"></div></div>
+<div class="kit-head"><img id="kit0-side-hint" class="kit-pad-hint"/><img id="kit0-crest" class="kit-crest"/><div id="kit0-badge" class="kit-badge"></div><div id="kit0-team" class="kit-team"></div></div>
 <div class="kit-body">
 <div id="kit0-stage" class="kit-stage"><div id="kit0-figure" class="kit-figure"><img id="kit0-layer0" class="kit-layer"/><img id="kit0-layer1" class="kit-layer"/><img id="kit0-layer2" class="kit-layer"/></div><img id="kit0-gk" class="kit-gk"/></div>
 <div class="kit-rows">
@@ -1228,13 +1238,13 @@ body {
 <div id="kit0-row2" class="kit-row"><div id="kit0-left2" class="kit-arrow">‹</div><div class="kit-text"><div id="kit0-name2" class="kit-row-name"></div><div id="kit0-value2" class="kit-row-value"></div></div><div id="kit0-right2" class="kit-arrow">›</div></div>
 <div id="kit0-row3" class="kit-row"><div id="kit0-left3" class="kit-arrow">‹</div><div class="kit-text"><div id="kit0-name3" class="kit-row-name"></div><div id="kit0-value3" class="kit-row-value"></div></div><div id="kit0-right3" class="kit-arrow">›</div></div>
 <div id="kit0-row4" class="kit-row"><div id="kit0-left4" class="kit-arrow">‹</div><div class="kit-text"><div id="kit0-name4" class="kit-row-name"></div><div id="kit0-value4" class="kit-row-value"></div></div><div id="kit0-right4" class="kit-arrow">›</div></div>
-<div id="kit0-row5" class="kit-row"><div id="kit0-left5" class="kit-arrow">‹</div><div class="kit-text"><div id="kit0-name5" class="kit-row-name"></div><div id="kit0-value5" class="kit-row-value"></div></div><div id="kit0-right5" class="kit-arrow">›</div></div>
+<div id="kit0-row5" class="kit-row"><div id="kit0-left5" class="kit-arrow">‹</div><div class="kit-text"><div id="kit0-name5" class="kit-row-name"></div><div id="kit0-value5" class="kit-row-value"></div></div><img id="kit0-gk-hint" class="kit-pad-hint"/><div id="kit0-right5" class="kit-arrow">›</div></div>
 <div id="kit0-save" class="kit-save"><img id="kit0-save-icon" class="kit-save-icon"/><div id="kit0-save-label" class="kit-save-label"></div></div>
 </div>
 </div>
 </div>
 <div id="kit-side1" class="kit-side">
-<div class="kit-head"><img id="kit1-crest" class="kit-crest"/><div id="kit1-badge" class="kit-badge"></div><div id="kit1-team" class="kit-team"></div></div>
+<div class="kit-head"><img id="kit1-crest" class="kit-crest"/><div id="kit1-badge" class="kit-badge"></div><div id="kit1-team" class="kit-team"></div><img id="kit1-side-hint" class="kit-pad-hint"/></div>
 <div class="kit-body">
 <div id="kit1-stage" class="kit-stage"><div id="kit1-figure" class="kit-figure"><img id="kit1-layer0" class="kit-layer"/><img id="kit1-layer1" class="kit-layer"/><img id="kit1-layer2" class="kit-layer"/></div><img id="kit1-gk" class="kit-gk"/></div>
 <div class="kit-rows">
@@ -1243,7 +1253,7 @@ body {
 <div id="kit1-row2" class="kit-row"><div id="kit1-left2" class="kit-arrow">‹</div><div class="kit-text"><div id="kit1-name2" class="kit-row-name"></div><div id="kit1-value2" class="kit-row-value"></div></div><div id="kit1-right2" class="kit-arrow">›</div></div>
 <div id="kit1-row3" class="kit-row"><div id="kit1-left3" class="kit-arrow">‹</div><div class="kit-text"><div id="kit1-name3" class="kit-row-name"></div><div id="kit1-value3" class="kit-row-value"></div></div><div id="kit1-right3" class="kit-arrow">›</div></div>
 <div id="kit1-row4" class="kit-row"><div id="kit1-left4" class="kit-arrow">‹</div><div class="kit-text"><div id="kit1-name4" class="kit-row-name"></div><div id="kit1-value4" class="kit-row-value"></div></div><div id="kit1-right4" class="kit-arrow">›</div></div>
-<div id="kit1-row5" class="kit-row"><div id="kit1-left5" class="kit-arrow">‹</div><div class="kit-text"><div id="kit1-name5" class="kit-row-name"></div><div id="kit1-value5" class="kit-row-value"></div></div><div id="kit1-right5" class="kit-arrow">›</div></div>
+<div id="kit1-row5" class="kit-row"><div id="kit1-left5" class="kit-arrow">‹</div><div class="kit-text"><div id="kit1-name5" class="kit-row-name"></div><div id="kit1-value5" class="kit-row-value"></div></div><img id="kit1-gk-hint" class="kit-pad-hint"/><div id="kit1-right5" class="kit-arrow">›</div></div>
 <div id="kit1-save" class="kit-save"><img id="kit1-save-icon" class="kit-save-icon"/><div id="kit1-save-label" class="kit-save-label"></div></div>
 </div>
 </div>

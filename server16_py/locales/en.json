@@ -377,6 +377,8 @@
   "overlay.teamkits.row.gk": "Goalkeeper",
   "overlay.teamkits.help_rows": "Up / Down: choose a row",
   "overlay.teamkits.help_change": "Left / Right: change it  ‹ ›",
+  "overlay.teamkits.help_sides": "LT / RT: home / away panel",
+  "overlay.teamkits.help_gk": "L3 / R3: change the home / away goalkeeper",
   "overlay.teamkits.help_save": "A / Enter / Save: save the garments (amber = not saved yet)",
   "overlay.teamkits.save": "Save",
   "overlay.teamkits.help_back": "B / Esc: back",

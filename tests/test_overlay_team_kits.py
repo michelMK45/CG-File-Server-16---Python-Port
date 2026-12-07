@@ -439,6 +439,38 @@ class OverlayTeamKitsTests(_TeamKitsTestBase):
         self.app.press_button(XINPUT_GAMEPAD_RIGHT_SHOULDER)
         self.assertEqual(self.app._overlay_tab_index, 0)
 
+    def test_triggers_move_the_highlight_to_the_same_row_of_each_side(self) -> None:
+        self.enter_team_kits()
+        self.app._set_menu_selection(2)                # HOME · Shirt
+        self.app.press_button(app_overlay.GP_RIGHT_TRIGGER)
+        self.assertEqual(self.app._overlay_selected_index, 8)    # AWAY · Shirt
+        self.app.press_button(app_overlay.GP_RIGHT_TRIGGER)      # already there
+        self.assertEqual(self.app._overlay_selected_index, 8)
+        self.app.press_button(app_overlay.GP_LEFT_TRIGGER)
+        self.assertEqual(self.app._overlay_selected_index, 2)
+        self.assertEqual(self.app._overlay_tab_index, KITS)
+
+    def test_stick_clicks_step_each_sides_goalkeeper_without_moving_the_highlight(self) -> None:
+        self.enter_team_kits()
+        self.app._set_menu_selection(8)                # AWAY · Shirt
+        self.app.press_button(XINPUT_GAMEPAD_LEFT_THUMB)
+        self.assertEqual(self.row(5), "HOME · Goalkeeper:  ‹ Kit 2 ›")
+        self.assertEqual(self.runtime.load(383).gk_home, 2)      # saved at once
+        self.assertEqual(self.app._overlay_selected_index, 8)
+        self.assertEqual(self.row(11), "AWAY · Goalkeeper:  ‹ Automatic ›")
+        self.app.press_button(XINPUT_GAMEPAD_LEFT_THUMB)
+        self.assertEqual(self.row(5), "HOME · Goalkeeper:  ‹ Kit 12 ›")
+        self.app.press_button(XINPUT_GAMEPAD_RIGHT_THUMB)
+        self.assertNotEqual(self.row(11), "AWAY · Goalkeeper:  ‹ Automatic ›")
+        self.assertEqual(self.app._overlay_selected_index, 8)
+
+    def test_triggers_and_stick_clicks_do_nothing_outside_the_editor(self) -> None:
+        self.app.open_kits_tab()                       # Team / Custom chooser
+        self.app.press_button(app_overlay.GP_RIGHT_TRIGGER)
+        self.app.press_button(XINPUT_GAMEPAD_LEFT_THUMB)
+        self.assertEqual(self.app._overlay_selected_index, 0)
+        self.assertFalse(self.runtime.team_lua_path(383).exists())
+
     def test_arrow_keys_still_switch_tabs_outside_the_editor(self) -> None:
         self.app.open_kits_tab()
         self.app.press_key(VK_LEFT)

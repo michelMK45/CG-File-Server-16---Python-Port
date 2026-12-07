@@ -371,6 +371,8 @@
   "overlay.teamkits.row.gk": "Goleiro",
   "overlay.teamkits.help_rows": "Cima / Baixo: escolha uma linha",
   "overlay.teamkits.help_change": "Esquerda / Direita: mude  ‹ ›",
+  "overlay.teamkits.help_sides": "LT / RT: painel do mandante / visitante",
+  "overlay.teamkits.help_gk": "L3 / R3: troca o goleiro do mandante / visitante",
   "overlay.teamkits.help_save": "A / Enter / Salvar: salva as peças (âmbar = não salvo)",
   "overlay.teamkits.save": "Salvar",
   "overlay.teamkits.help_back": "B / Esc: voltar",

@@ -5,8 +5,8 @@ import threading
 import time
 import unittest
 
-from server16_py.app_overlay import OverlayMixin
-from server16_py.win32_types import XINPUT_STATE, XINPUT_SUCCESS
+from server16_py.app_overlay import GP_LEFT_TRIGGER, GP_RIGHT_TRIGGER, OverlayMixin
+from server16_py.win32_types import XINPUT_GAMEPAD_A, XINPUT_STATE, XINPUT_SUCCESS
 
 
 class FakeXInputDll:
@@ -21,6 +21,8 @@ class FakeXInputDll:
         self.ry = 0
         self.ly = 0
         self.lx = 0
+        self.lt = 0
+        self.rt = 0
 
     def XInputGetState(self, _index: int, state_ref) -> int:
         state: XINPUT_STATE = state_ref._obj
@@ -29,6 +31,8 @@ class FakeXInputDll:
         state.Gamepad.sThumbLY = self.ly
         state.Gamepad.sThumbRX = self.rx
         state.Gamepad.sThumbRY = self.ry
+        state.Gamepad.bLeftTrigger = self.lt
+        state.Gamepad.bRightTrigger = self.rt
         return XINPUT_SUCCESS
 
 
@@ -72,6 +76,20 @@ class GamepadLeftStickXAxisTests(unittest.TestCase):
         app = FakeOverlayApp(xinput)
         _buttons, _rx, _ry, _ly, lx = app._get_gamepad_snapshot()
         self.assertEqual(lx, 20000)
+
+    def test_snapshot_reports_pulled_triggers_as_extra_button_bits(self) -> None:
+        """LT/RT are analog bytes, not wButtons bits: past the threshold they
+        come back as GP_LEFT_TRIGGER / GP_RIGHT_TRIGGER (Team Kits editor's
+        side switch), a light touch doesn't."""
+        xinput = FakeXInputDll()
+        xinput.buttons = XINPUT_GAMEPAD_A
+        xinput.lt, xinput.rt = 255, 20
+        app = FakeOverlayApp(xinput)
+        buttons, *_axes = app._get_gamepad_snapshot()
+        self.assertEqual(buttons, XINPUT_GAMEPAD_A | GP_LEFT_TRIGGER)
+        xinput.lt, xinput.rt = 0, 200
+        buttons, *_axes = app._get_gamepad_snapshot()
+        self.assertEqual(buttons, XINPUT_GAMEPAD_A | GP_RIGHT_TRIGGER)
 
     def test_consume_gamepad_state_fallback_path_propagates_lx(self) -> None:
         """No poll thread running -- _consume_gamepad_state falls back to a

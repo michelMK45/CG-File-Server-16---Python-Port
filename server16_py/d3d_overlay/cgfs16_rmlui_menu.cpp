@@ -231,9 +231,13 @@ static bool ApplyPanelCloseAnim(Rml::Element *el) {
 // truth for these tables today) gets deleted at cutover, at which point only
 // this copy remains.
 // ---------------------------------------------------------------------------
-enum GpIcon { GP_DPAD = 0, GP_RS, GP_LB, GP_RB, GP_A, GP_B, GP_X, GP_Y, GP_ICON_COUNT };
+// GP_LT/GP_RT (triggers) and GP_LSS/GP_RSS (stick clicks, L3/R3): only the
+// Team Kits editor's side and goalkeeper hints use them (SyncKitEditor).
+enum GpIcon { GP_DPAD = 0, GP_RS, GP_LB, GP_RB, GP_A, GP_B, GP_X, GP_Y, GP_LT, GP_RT, GP_LSS, GP_RSS,
+              GP_ICON_COUNT };
 static const wchar_t * const kGpIconFiles[GP_ICON_COUNT] = {
     L"dpad.png", L"rs.png", L"lb.png", L"rb.png", L"a.png", L"b.png", L"x.png", L"y.png",
+    L"lt.png", L"rt.png", L"lss.png", L"rss.png",
 };
 struct HintDef { int icons[2]; const wchar_t *description; };
 // Tab (LB+RB) and Select (A) live beside the tab strip / hero button / row
@@ -503,6 +507,12 @@ struct KitSideUi {
     Rml::Element *row[KIT_EDITOR_ROWS] = {}, *left[KIT_EDITOR_ROWS] = {}, *right[KIT_EDITOR_ROWS] = {};
     Rml::Element *name[KIT_EDITOR_ROWS] = {}, *value[KIT_EDITOR_ROWS] = {};
     Rml::Element *save = nullptr, *saveIcon = nullptr, *saveLabel = nullptr;
+    // Gamepad-only hints: LT/RT (focus this side) in the head, LS/RS click
+    // (cycle this side's goalkeeper) on the goalkeeper row. Optional: a
+    // menu.rml without them just shows no hint.
+    Rml::Element *sideHint = nullptr, *gkHint = nullptr;
+    wchar_t sideHintLoaded[MAX_IMG] = {}, gkHintLoaded[MAX_IMG] = {};
+    int sideHintShown = -1, gkHintShown = -1;
     // Reload-on-change caches (same idea as g_rowTextCache/g_previewPathLoaded):
     // a text/src/class is only touched when what Python wrote differs.
     std::wstring badgeText, teamText, crestPath, gkPath, saveText;
@@ -809,6 +819,11 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
         ui.save = byId("save", -1);
         ui.saveIcon = byId("save-icon", -1);
         ui.saveLabel = byId("save-label", -1);
+        char hintId[24];
+        snprintf(hintId, sizeof(hintId), "kit%d-side-hint", s);
+        ui.sideHint = g_menuDoc->GetElementById(hintId);
+        snprintf(hintId, sizeof(hintId), "kit%d-gk-hint", s);
+        ui.gkHint = g_menuDoc->GetElementById(hintId);
     }
     if (g_kitEditorReady) {
         for (int s = 0; s < 2; s++) {
@@ -1095,6 +1110,16 @@ static void SyncKitEditor(bool active, float x, float y, float w, float h, long 
         if (gamepadMode) SetIconSrcCached(ui.saveIcon, ui.saveIconLoaded, MAX_IMG, gpDir, kGpIconFiles[GP_A]);
         else SetIconSrcCached(ui.saveIcon, ui.saveIconLoaded, MAX_IMG, keyDir, kKeyIconFiles[KEY_ENTER]);
         SetClassCached(ui.save, "pressed", sideFocused && activateDown, ui.savePressed);
+
+        // LT / RT moves the highlight to this side; L3 / R3 steps this side's
+        // goalkeeper (Python: the Team Kits block of _sync_d3d_menu_input).
+        // Gamepad mode only; the goalkeeper one also hides when read-only.
+        SetVisibleCached(ui.sideHint, gamepadMode, "block", ui.sideHintShown);
+        SetVisibleCached(ui.gkHint, gamepadMode && RmlOverlay_KitEditorEditable(), "block", ui.gkHintShown);
+        if (gamepadMode) {
+            SetIconSrcCached(ui.sideHint, ui.sideHintLoaded, MAX_IMG, gpDir, kGpIconFiles[s == 0 ? GP_LT : GP_RT]);
+            SetIconSrcCached(ui.gkHint, ui.gkHintLoaded, MAX_IMG, gpDir, kGpIconFiles[s == 0 ? GP_LSS : GP_RSS]);
+        }
     }
 }
 

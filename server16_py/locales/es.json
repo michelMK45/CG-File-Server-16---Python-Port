@@ -359,6 +359,8 @@
   "overlay.teamkits.row.gk": "Portero",
   "overlay.teamkits.help_rows": "Arriba / Abajo: elige una fila",
   "overlay.teamkits.help_change": "Izquierda / Derecha: cámbiala  ‹ ›",
+  "overlay.teamkits.help_sides": "LT / RT: panel local / visitante",
+  "overlay.teamkits.help_gk": "L3 / R3: cambia el portero local / visitante",
   "overlay.teamkits.help_save": "A / Enter / Guardar: guarda las prendas (ámbar = sin guardar)",
   "overlay.teamkits.save": "Guardar",
   "overlay.teamkits.help_back": "B / Esc: volver",

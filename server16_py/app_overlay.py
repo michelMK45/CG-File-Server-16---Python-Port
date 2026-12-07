@@ -25,6 +25,7 @@ from .win32_types import (
     XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_SUCCESS,
     XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_DPAD_DOWN,
     XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
+    XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_THUMB,
 )
 from .xinput_players import bind_capabilities_ex
 from .input_bindings import (
@@ -125,6 +126,16 @@ _TEAM_KIT_ROW_KEYS = {
     ROW_SOCKS: "overlay.teamkits.row.socks",
     ROW_GK: "overlay.teamkits.row.gk",
 }
+
+
+# The triggers (LT/L2, RT/R2) are analog bytes, not wButtons bits: past this
+# pull _get_gamepad_snapshot reports them as these two extra bits above the
+# 16 XInput button bits, so the poll thread's latch, the edge checks and the
+# "gamepad active" test treat them like any other button. No binding can use
+# them (input_bindings.PAD_ALL_BUTTONS stops at the real buttons).
+_GP_TRIGGER_THRESHOLD = 100
+GP_LEFT_TRIGGER = 0x10000
+GP_RIGHT_TRIGGER = 0x20000
 
 
 class OverlayMixin:
@@ -694,6 +705,17 @@ class OverlayMixin:
             elif (held_left or held_right) and now >= self._overlay_team_kit_repeat_at:
                 self._cycle_team_kit_row(-1 if held_left else 1)
                 self._overlay_team_kit_repeat_at = now + 0.15
+            # Shortcuts, one step per press: LT / RT move the highlight to the
+            # home / away panel on the same row; L3 / R3 (stick clicks) step
+            # the home / away goalkeeper wherever the highlight is.
+            for bit, action in (
+                (GP_LEFT_TRIGGER, lambda: self._focus_team_kit_side(HOME)),
+                (GP_RIGHT_TRIGGER, lambda: self._focus_team_kit_side(AWAY)),
+                (XINPUT_GAMEPAD_LEFT_THUMB, lambda: self._cycle_team_kit_gk(HOME)),
+                (XINPUT_GAMEPAD_RIGHT_THUMB, lambda: self._cycle_team_kit_gk(AWAY)),
+            ):
+                if gp_edge_buttons & bit and not prev_buttons & bit:
+                    action()
         # A kit drawing the editor was waiting for is ready (its worker thread
         # only flags it — see _team_kit_art_worker): write the screen again.
         if self._overlay_team_kit_art_dirty:
@@ -946,8 +968,13 @@ class OverlayMixin:
                 continue
             if result == XINPUT_SUCCESS:
                 self._active_gamepad_index = index
+                buttons = int(state.Gamepad.wButtons)
+                if int(state.Gamepad.bLeftTrigger) > _GP_TRIGGER_THRESHOLD:
+                    buttons |= GP_LEFT_TRIGGER
+                if int(state.Gamepad.bRightTrigger) > _GP_TRIGGER_THRESHOLD:
+                    buttons |= GP_RIGHT_TRIGGER
                 return (
-                    int(state.Gamepad.wButtons),
+                    buttons,
                     int(state.Gamepad.sThumbRX),
                     int(state.Gamepad.sThumbRY),
                     int(state.Gamepad.sThumbLY),
@@ -1907,6 +1934,27 @@ class OverlayMixin:
         side, row = self._team_kit_focus()
         if side is None:
             return
+        self._cycle_team_kit_value(side, row, direction)
+
+    def _cycle_team_kit_gk(self, side_index: int, direction: int = 1) -> None:
+        """L3 / R3: one step of that side's goalkeeper, without moving the
+        highlight (saved at once, like ‹ › on its row)."""
+        sides = self._overlay_team_kit_sides
+        if not self._overlay_team_kits_active() or sides is None:
+            return
+        self._cycle_team_kit_value(sides[side_index], ROW_GK, direction)
+
+    def _focus_team_kit_side(self, side_index: int) -> None:
+        """LT / RT: highlight the same row on the home / away panel."""
+        rows = self._overlay_team_kit_rows
+        if not self._overlay_team_kits_active() or self._overlay_team_kit_sides is None:
+            return
+        sel = self._overlay_selected_index
+        row = rows[sel][1] if 0 <= sel < len(rows) else ROW_COMBINATION
+        if (side_index, row) in rows:
+            self._set_menu_selection(rows.index((side_index, row)))
+
+    def _cycle_team_kit_value(self, side, row: int, direction: int) -> None:
         try:
             saved = side.cycle(row, direction)
         except Exception as exc:
@@ -2274,9 +2322,12 @@ class OverlayMixin:
                 f"-- {self.tr('overlay.teamkits.title').upper()} --",
                 self.tr("overlay.teamkits.help_rows"),
                 self.tr("overlay.teamkits.help_change"),
+                self.tr("overlay.teamkits.help_sides"),
+                self.tr("overlay.teamkits.help_gk"),
                 self.tr("overlay.teamkits.help_save"),
                 self.tr("overlay.teamkits.help_back"),
-                "",
+                # No blank spacer here: with the conflict line below that is
+                # 10 lines, the dashboard's limit (_MAX_DASH_ITEMS).
                 self.tr("overlay.teamkits.help_applies"),
                 self.tr("overlay.teamkits.help_menu"),
             ]
