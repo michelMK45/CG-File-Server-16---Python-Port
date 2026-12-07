@@ -121,6 +121,8 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
         self.StadName = ""
         self.ScoreboardStadName = ""
         self.stadmovie = False
+        # Set when apply_movie_runtime waits for a running stadium copy (asset_runtime.resume_deferred_movie).
+        self._movie_apply_after_stadium = False
         self.CCount = "0"
         self.injID = "176"
         self.PoliceNum = "4"
@@ -914,6 +916,8 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
             self._set_display("stadium", "Stadium Module Disable")
             self.curstad = ""
             self.ScoreboardStadName = ""
+            # No stadium this match: a stale True would keep the last stadium's movie over the assigned one.
+            self.stadmovie = False
             if self.stadium_runtime.has_assignment():
                 self.assets_runtime._show_warning_toast(self.tr("notify.warn.stadium_off"), self.tr("notify.warn.assets_skipped"), icon="stadium")
         try:

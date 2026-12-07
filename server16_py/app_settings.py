@@ -72,6 +72,12 @@ class SettingsMixin:
                 self._set_process_status(self.status_text("stadium_error"), self.error)
                 self._hide_stadium_loading_modal(delay_ms=5000)
                 self.log(message)
+                # The stadium did not load: its movie does not count; run the movie step it held back.
+                self.stadmovie = False
+                try:
+                    self.assets_runtime.resume_deferred_movie()
+                except Exception as exc:
+                    self.log("Movie runtime (stadium error) error", exc)
             elif kind == "kit_cycled":
                 _, side, team_id, kittype_code, direction, tourn_id, result, png_path = event
                 self._kit_cycle_task_running = False

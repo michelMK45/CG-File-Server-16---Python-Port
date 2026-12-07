@@ -562,6 +562,9 @@ class StadiumRuntime:
             # Clear stadium from previous match when this tournament/round is excluded
             app.curstad = ""
             app.ScoreboardStadName = ""
+            # A stale True would make apply_movie_runtime keep the previous stadium's
+            # movie on disk instead of the assigned (or default) one.
+            app.stadmovie = False
             clear_goalpost(app.exedir / "data" / "sceneassets" / "goalnet", app.exedir / "FSW" / ".goalpost_manifest", app.exedir / "FSW" / "GoalNet")
             clear_bcgameplay(app.exedir / "data" / "bcdata" / "camera", app.exedir / "FSW" / "bcdata" / "camera")
             clear_entrance_cams(app.exedir / "data" / "bcdata" / "camera")
@@ -1173,6 +1176,13 @@ class StadiumRuntime:
             app._stadium_task_signature = None
             app._stadium_task_request_key = None
             app._hide_stadium_loading_modal(delay_ms=1200)
+        # The copy job's movie files are on disk whatever happened to the memory write above:
+        # now the movie step can tell whether the stadium's own movie beats a separate one.
+        try:
+            app.stadmovie = bool(payload.get("stadmovie"))
+            app.assets_runtime.resume_deferred_movie()
+        except Exception as exc:
+            app.log("Movie runtime (stadium applied) error", exc)
         # The stadium name is known now and the match has not loaded yet: net physics preset (net_physics.py).
         try:
             app.assets_runtime.apply_net_physics_early()

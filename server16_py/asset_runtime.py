@@ -428,8 +428,35 @@ class AssetRuntime:
         if failed:
             app.log(f"Scoreboard runtime: could not apply {', '.join(failed[:10])} from FSW/{self._SCOREBOARD_DEFAULTS}")
 
+    def resume_deferred_movie(self) -> None:
+        """Runs the movie step apply_movie_runtime postponed while a stadium copy
+        was in flight. Called once that copy ends (finish_stadium_apply, or the
+        worker's "error" event)."""
+        if getattr(self.app, "_movie_apply_after_stadium", False):
+            self.app._movie_apply_after_stadium = False
+            self.apply_movie_runtime()
+
     def apply_movie_runtime(self) -> None:
         app = self.app
+        if getattr(app, "_stadium_task_running", False):
+            # The stadium copy runs on a worker thread and may install the pack's own
+            # StadiumMovie.vp8/StadiumBumper.big, which win over a separately assigned
+            # movie. Until it ends app.stadmovie still describes the PREVIOUS stadium,
+            # so choosing now copied (and toasted) the separate movie, then the worker
+            # overwrote it with the stadium's: right movie, wrong notification
+            # (report 2026-12-06). resume_deferred_movie() picks this up.
+            app._movie_apply_after_stadium = True
+            app.log("Movie runtime deferred until the stadium copy finishes")
+            return
+        awaiting_picker = getattr(app, "stadium_picker_awaiting_selection", None)
+        if callable(awaiting_picker) and awaiting_picker():
+            # Manual stadium picker open: no stadium chosen yet, so app.stadmovie is
+            # the previous stadium's. _resolve_stadium_picker runs apply_all_runtime
+            # (and so this step) again once the player picks or the picker is abandoned.
+            app._movie_apply_after_stadium = False
+            app.log("Movie runtime deferred until a stadium is picked")
+            return
+        app._movie_apply_after_stadium = False
         app._set_display("movie", "default")
         app._movie_assignment_type = ""
         if not app.module_enabled("Movies"):
@@ -465,7 +492,18 @@ class AssetRuntime:
             ],
             fallback=("0", "movies", "Default"),
         )
-        if movie:
+        if app.stadmovie:
+            # The stadium job already installed the pack's own movie: it takes priority,
+            # and the notification names it (not the separate assignment it replaces).
+            if movie:
+                app.log(f"Stadium movie takes priority over the assigned movie: {movie}")
+            stadium_movie = app.display_value("stadium_movie_current", fallback="{name} Stadium Movie", name=app.curstad)
+            app._set_display("movie", app.display_value("stadium_movie_title"))
+            app._set_display("audio_current", stadium_movie)
+            app._set_display("audio_last_action", app.display_value("stadium_movie"))
+            app.log("Applied stadium movie")
+            self._show_asset_toast(app.tr("notify.movie_loaded"), stadium_movie, icon="movie")
+        elif movie:
             movie_dir = app.Movies / movie
             if movie_dir.exists():
                 copy_if_exists(movie_dir / "bootflowoutro.vp8", app.Movdata)
@@ -478,11 +516,6 @@ class AssetRuntime:
             else:
                 app.log(f"Movie directory not found, falling back to default movie: {movie_dir}")
                 movie = ""
-        elif app.stadmovie:
-            app._set_display("movie", app.display_value("stadium_movie_title"))
-            app._set_display("audio_current", app.display_value("stadium_movie_current", fallback="{name} Stadium Movie", name=app.curstad))
-            app._set_display("audio_last_action", app.display_value("stadium_movie"))
-            app.log("Applied stadium movie")
         if not movie and not app.stadmovie:
             copy_if_exists(app.exedir / "FSW" / "Nav" / "bootflowoutro.vp8", app.Movdata)
             copy_if_exists(app.exedir / "FSW" / "Nav" / "bumper.big", app.MOVBUMP)

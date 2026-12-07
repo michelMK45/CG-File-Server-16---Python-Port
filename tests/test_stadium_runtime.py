@@ -631,6 +631,39 @@ class StadiumNameOffToastTests(unittest.TestCase):
         app.assets_runtime._show_warning_toast.assert_not_called()
         app.match_string_patcher.request.assert_called_once_with("Anfield Road")
 
+    def test_resumes_the_deferred_movie_step_after_the_copy(self) -> None:
+        # apply_movie_runtime waits for the stadium copy (test_movie_runtime.py).
+        app = self.finish({}, module_on=True)
+        self.assertFalse(app.stadmovie)
+        self.assertFalse(app._stadium_task_running)
+        app.assets_runtime.resume_deferred_movie.assert_called_once_with()
+
+
+class ApplyStadiumRuntimeExcludedTests(unittest.TestCase):
+    def test_excluded_round_drops_the_previous_stadium_movie(self) -> None:
+        # Previous match's stadium had its own movie; this round is excluded, so the
+        # movie step must not keep treating that movie as the stadium's (asset_runtime).
+        with tempfile.TemporaryDirectory() as tmp:
+            app = SimpleNamespace(
+                settings_ini=FakeSettingsIni({"exclude": {"Cup": "1"}}),
+                TOURNAME="Cup",
+                TOURROUNDID="",
+                curstad="Camp Nou",
+                ScoreboardStadName="Camp Nou",
+                stadmovie=True,
+                exedir=Path(tmp),
+                Nsource=Path(tmp),
+                Ndest=Path(tmp),
+                log=lambda *a, **k: None,
+            )
+            with mock.patch("server16_py.stadium_runtime.clear_goalpost"), \
+                    mock.patch("server16_py.stadium_runtime.clear_bcgameplay"), \
+                    mock.patch("server16_py.stadium_runtime.clear_entrance_cams"), \
+                    mock.patch("server16_py.stadium_runtime.extra_setup"):
+                StadiumRuntime(app).apply_stadium_runtime()
+            self.assertFalse(app.stadmovie)
+            self.assertEqual(app.curstad, "")
+
 
 class ApplyStadiumRuntimePickerReentryTests(unittest.TestCase):
     """Regression coverage for the manual in-game stadium picker reopening
