@@ -46,9 +46,21 @@ KIT_HOME_NEXT = "kit_home_next"
 KIT_AWAY_PREV = "kit_away_prev"
 KIT_AWAY_NEXT = "kit_away_next"
 KIT_TYPE = "kit_type"
+# The gamepad's way to the same four steps (right stick by default): switch
+# the picked side first (left / right both go to the other team, no end: two
+# presses the same way come back), then step that side's kit (up = next,
+# down = previous). The picked side lives in the app
+# (OverlayMixin._kit_hotkey_side), home until it is switched.
+KIT_SIDE_PREV = "kit_side_prev"
+KIT_SIDE_NEXT = "kit_side_next"
+KIT_PICKED_PREV = "kit_picked_prev"
+KIT_PICKED_NEXT = "kit_picked_next"
 
 MENU_ACTIONS = (OVERLAY_MENU, TEAM_KITS)
-KIT_ACTIONS = (KIT_HOME_PREV, KIT_HOME_NEXT, KIT_AWAY_PREV, KIT_AWAY_NEXT, KIT_TYPE)
+KIT_ACTIONS = (
+    KIT_HOME_PREV, KIT_HOME_NEXT, KIT_AWAY_PREV, KIT_AWAY_NEXT,
+    KIT_SIDE_PREV, KIT_SIDE_NEXT, KIT_PICKED_PREV, KIT_PICKED_NEXT, KIT_TYPE,
+)
 ACTIONS = MENU_ACTIONS + KIT_ACTIONS
 
 # What the open overlay menu navigates with; the WH_KEYBOARD_LL hook eats
@@ -99,13 +111,50 @@ _WORD_KEYS = {
 }
 _NUMPAD_SYMBOLS = {0x6A: "*", 0x6B: "+", 0x6C: ",", 0x6D: "-", 0x6E: ".", 0x6F: "/"}
 
+# Analog inputs read as buttons: past a threshold, analog_pad_bits() turns
+# them into these bits above the 16 XInput wButtons bits, so every consumer
+# of a button mask (the poll thread's latches, the edge checks, combo_held,
+# the capture dialog) treats them like any other button. The triggers drive
+# the open Team Kits editor and are not bindable; the right stick's four
+# directions are (_PAD_BUTTONS), one at a time: only the axis tilted further
+# counts, so a diagonal never presses two directions at once.
+PAD_LEFT_TRIGGER = 0x10000
+PAD_RIGHT_TRIGGER = 0x20000
+PAD_RSTICK_UP = 0x40000
+PAD_RSTICK_DOWN = 0x80000
+PAD_RSTICK_LEFT = 0x100000
+PAD_RSTICK_RIGHT = 0x200000
+TRIGGER_THRESHOLD = 100        # of 255
+# Of 32767: well past XInput's own right-stick deadzone (8689), so resting
+# drift or a sloppy R3 click doesn't count as a tilt.
+STICK_TILT_THRESHOLD = 18000
+
+
+def analog_pad_bits(left_trigger: int, right_trigger: int, thumb_rx: int, thumb_ry: int) -> int:
+    """The pseudo-button bits (PAD_*) for one XINPUT_GAMEPAD's triggers and
+    right stick."""
+    bits = 0
+    if left_trigger > TRIGGER_THRESHOLD:
+        bits |= PAD_LEFT_TRIGGER
+    if right_trigger > TRIGGER_THRESHOLD:
+        bits |= PAD_RIGHT_TRIGGER
+    if max(abs(thumb_rx), abs(thumb_ry)) > STICK_TILT_THRESHOLD:
+        if abs(thumb_rx) > abs(thumb_ry):
+            bits |= PAD_RSTICK_RIGHT if thumb_rx > 0 else PAD_RSTICK_LEFT
+        else:
+            bits |= PAD_RSTICK_UP if thumb_ry > 0 else PAD_RSTICK_DOWN
+    return bits
+
+
 # Every button a binding may use, in the order a combination is named.
 # (bit, fixed label, locale key when the name is a description)
 _PAD_BUTTONS = (
     (XINPUT_GAMEPAD_LEFT_SHOULDER, "LB", ""),
     (XINPUT_GAMEPAD_RIGHT_SHOULDER, "RB", ""),
-    (XINPUT_GAMEPAD_LEFT_THUMB, "LS", ""),
-    (XINPUT_GAMEPAD_RIGHT_THUMB, "RS", ""),
+    # Stick clicks: L3/R3, not LS/RS, which would read like the stick
+    # directions below ("RS Up").
+    (XINPUT_GAMEPAD_LEFT_THUMB, "L3", ""),
+    (XINPUT_GAMEPAD_RIGHT_THUMB, "R3", ""),
     (XINPUT_GAMEPAD_BACK, "Select", ""),
     (XINPUT_GAMEPAD_START, "Start", ""),
     (XINPUT_GAMEPAD_A, "A", ""),
@@ -116,6 +165,10 @@ _PAD_BUTTONS = (
     (XINPUT_GAMEPAD_DPAD_DOWN, "", "pad.dpad_down"),
     (XINPUT_GAMEPAD_DPAD_LEFT, "", "pad.dpad_left"),
     (XINPUT_GAMEPAD_DPAD_RIGHT, "", "pad.dpad_right"),
+    (PAD_RSTICK_UP, "", "pad.rstick_up"),
+    (PAD_RSTICK_DOWN, "", "pad.rstick_down"),
+    (PAD_RSTICK_LEFT, "", "pad.rstick_left"),
+    (PAD_RSTICK_RIGHT, "", "pad.rstick_right"),
 )
 PAD_ALL_BUTTONS = 0
 for _bit, _label, _key in _PAD_BUTTONS:
@@ -180,6 +233,15 @@ DEFAULT_KEYS = {
 DEFAULT_PADS = {
     OVERLAY_MENU: PadBinding(XINPUT_GAMEPAD_START, True),
     TEAM_KITS: PadBinding(XINPUT_GAMEPAD_BACK, True),
+    # The kit hotkeys on the right stick's tilt: the left stick moves FIFA's
+    # menus. The kit type is L3, not R3: R3 opens the in-game CGFS16 menu on
+    # the match hub. On the gamepad they only work on SelectTeam and the match
+    # hub (app_overlay._PAD_KIT_PAGES).
+    KIT_SIDE_PREV: PadBinding(PAD_RSTICK_LEFT),
+    KIT_SIDE_NEXT: PadBinding(PAD_RSTICK_RIGHT),
+    KIT_PICKED_PREV: PadBinding(PAD_RSTICK_DOWN),
+    KIT_PICKED_NEXT: PadBinding(PAD_RSTICK_UP),
+    KIT_TYPE: PadBinding(XINPUT_GAMEPAD_LEFT_THUMB),
 }
 
 
@@ -293,8 +355,17 @@ class InputBindings:
         keys = _read_bindings(
             data.get("keyboard"), DEFAULT_KEYS, _NO_KEY, "vk", lambda _action, vk: not key_problem(vk),
         )
+        raw_pads = data.get("gamepad")
+        if isinstance(raw_pads, dict) and KIT_SIDE_PREV not in raw_pads:
+            # Saved before the left-stick kit hotkeys existed: every
+            # settings.json then holds the kit type's gamepad binding as
+            # "not set" (it had no default), so that is the old default, not
+            # a choice — it takes the new one (L3).
+            entry = raw_pads.get(KIT_TYPE)
+            if isinstance(entry, dict) and entry.get("buttons") == 0:
+                raw_pads = {action: value for action, value in raw_pads.items() if action != KIT_TYPE}
         pads = _read_bindings(
-            data.get("gamepad"), DEFAULT_PADS, _NO_PAD, "buttons",
+            raw_pads, DEFAULT_PADS, _NO_PAD, "buttons",
             lambda action, buttons: not pad_problem(action, buttons),
         )
         bindings = cls(keys, pads)
@@ -355,7 +426,9 @@ def _read_bindings(raw, defaults: Mapping, empty, field: str, usable) -> dict:
 
 
 def _as_int(value) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 0xFFFF:
+    # Up to 32 bits: a gamepad combination may hold the PAD_* pseudo-buttons
+    # above the 16 wButtons bits (key_problem/pad_problem judge the value).
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 0xFFFFFFFF:
         return None
     return value
 
@@ -498,6 +571,63 @@ def overlay_help_text(bindings: InputBindings, tr: Translate) -> str:
     )
 
 
-def kit_hotkey_hint(bindings: InputBindings, tr: Translate) -> str:
-    """The kit carousel's control legend (kitsimple.hotkey_hint)."""
+# Button pictures (resources/buttons/gamepad) for the kit carousel's legend.
+# A stick direction shows its axis (both directions of a pair are one picture).
+PAD_ICON_FILES = {
+    XINPUT_GAMEPAD_A: "a.png", XINPUT_GAMEPAD_B: "b.png", XINPUT_GAMEPAD_X: "x.png", XINPUT_GAMEPAD_Y: "y.png",
+    XINPUT_GAMEPAD_LEFT_SHOULDER: "lb.png", XINPUT_GAMEPAD_RIGHT_SHOULDER: "rb.png",
+    XINPUT_GAMEPAD_START: "start.png", XINPUT_GAMEPAD_BACK: "select.png",
+    XINPUT_GAMEPAD_LEFT_THUMB: "lss.png", XINPUT_GAMEPAD_RIGHT_THUMB: "rss.png",
+    XINPUT_GAMEPAD_DPAD_UP: "dpad_u.png", XINPUT_GAMEPAD_DPAD_DOWN: "dpad_d.png",
+    XINPUT_GAMEPAD_DPAD_LEFT: "dpad_l.png", XINPUT_GAMEPAD_DPAD_RIGHT: "dpad_r.png",
+    PAD_RSTICK_UP: "rs_u.png", PAD_RSTICK_DOWN: "rs_d.png",
+    PAD_RSTICK_LEFT: "rs_l.png", PAD_RSTICK_RIGHT: "rs_r.png",
+}
+# Two opposite directions of one control shown as one picture, when an
+# entry's two actions (previous / next) are just those two directions.
+PAD_ICON_PAIRS = {
+    frozenset((PAD_RSTICK_UP, PAD_RSTICK_DOWN)): "rs_ud.png",
+    frozenset((PAD_RSTICK_LEFT, PAD_RSTICK_RIGHT)): "rs_lr.png",
+    frozenset((XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_DPAD_DOWN)): "dpad_ud.png",
+    frozenset((XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT)): "dpad_lr.png",
+}
+
+
+def _pad_hint(bindings: InputBindings, actions: tuple[str, ...], tr: Translate,
+              icon: Callable[[str], str] | None) -> str:
+    """One legend entry: each action's combination, as pictures when `icon`
+    is given and every button of it has one (and it isn't a Hold binding),
+    else its name; "/" between them, once when they look the same. Two
+    actions bound to the two opposite directions of one control (RS Left /
+    RS Right) are one pair picture."""
+    pads = [bindings.pad(action) for action in actions]
+    if icon is not None and len(pads) == 2 and not any(pad.hold for pad in pads):
+        pair = PAD_ICON_PAIRS.get(frozenset(pad.buttons for pad in pads))
+        if pair is not None:
+            return icon(pair)
+    shown = []
+    for binding in pads:
+        bits = [bit for bit, _label, _key in _PAD_BUTTONS if binding.buttons & bit]
+        if not bits:
+            shown.append("—")
+        elif icon is not None and not binding.hold and all(bit in PAD_ICON_FILES for bit in bits):
+            shown.append("+".join(dict.fromkeys(icon(PAD_ICON_FILES[bit]) for bit in bits)))
+        else:
+            shown.append(pad_binding_name(binding, tr))
+    return "/".join(dict.fromkeys(shown))
+
+
+def kit_hotkey_hint(bindings: InputBindings, tr: Translate, gamepad: bool = False,
+                    icon: Callable[[str], str] | None = None) -> str:
+    """The kit carousel's control legend: the keys (kitsimple.hotkey_hint),
+    or with `gamepad` — the last kit hotkey came from the gamepad — the
+    gamepad's switch-side way (kitsimple.hotkey_hint_pad), with `icon(file)`
+    giving the markup of a button picture (None = button names)."""
+    if gamepad:
+        return tr(
+            "kitsimple.hotkey_hint_pad",
+            side=_pad_hint(bindings, (KIT_SIDE_PREV, KIT_SIDE_NEXT), tr, icon),
+            step=_pad_hint(bindings, (KIT_PICKED_PREV, KIT_PICKED_NEXT), tr, icon),
+            kit_type=_pad_hint(bindings, (KIT_TYPE,), tr, icon),
+        )
     return tr("kitsimple.hotkey_hint", **{action: action_shortcut_name(bindings, action, tr) for action in KIT_ACTIONS})

@@ -13,17 +13,20 @@ from server16_py import app_overlay
 from server16_py.app_overlay import OverlayMixin
 from server16_py.dialogs import KeyCaptureDialog, PadCaptureDialog
 from server16_py.input_bindings import (
-    ACTIONS, CAPTURE_VKS, HOLD, KIT_AWAY_NEXT, KIT_AWAY_PREV, KIT_HOME_NEXT, KIT_HOME_PREV, KIT_TYPE,
-    NEEDS_FREE_BUTTON, OVERLAY_MENU, PRESS, RESERVED, TAP, TEAM_KITS, UNSUPPORTED, BindingTracker, InputBindings,
-    KeyBinding, PadBinding, combo_held, key_binding_name, key_name, key_problem, kit_hotkey_hint, overlay_help_text,
-    pad_binding_name, pad_name, pad_problem,
+    ACTIONS, CAPTURE_VKS, HOLD, KIT_ACTIONS, KIT_AWAY_NEXT, KIT_AWAY_PREV, KIT_HOME_NEXT, KIT_HOME_PREV,
+    KIT_SIDE_NEXT, KIT_SIDE_PREV, KIT_PICKED_NEXT, KIT_PICKED_PREV, KIT_TYPE, NEEDS_FREE_BUTTON, OVERLAY_MENU,
+    PAD_ICON_FILES, PAD_ICON_PAIRS, PAD_LEFT_TRIGGER, PAD_RSTICK_DOWN, PAD_RSTICK_LEFT, PAD_RSTICK_RIGHT, PAD_RSTICK_UP, PAD_RIGHT_TRIGGER, PRESS,
+    RESERVED, TAP, TEAM_KITS, UNSUPPORTED, BindingTracker, InputBindings, KeyBinding, PadBinding, analog_pad_bits,
+    combo_held, key_binding_name, key_name, key_problem, kit_hotkey_hint, overlay_help_text, pad_binding_name,
+    pad_name, pad_problem,
 )
 from server16_py.locales_data import LOCALE_CATALOGS
 from server16_py.settings_store import SettingsStore
 from server16_py.win32_types import (
     VK_ESCAPE, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_RETURN, VK_SPACE,
     XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_LEFT_THUMB,
-    XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_START,
+    XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_RIGHT_SHOULDER,
+    XINPUT_GAMEPAD_START,
 )
 
 EN = LOCALE_CATALOGS["en"]
@@ -31,6 +34,8 @@ VK_F5 = 0x74
 VK_K = 0x4B
 START, BACK, A = XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_A
 LB, RB, LS = XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_LEFT_THUMB
+DPAD_UP, DPAD_LEFT, DPAD_RIGHT = XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT
+GAMEPAD_ICONS = Path(__file__).resolve().parent.parent / "resources" / "buttons" / "gamepad"
 
 
 def tr(key: str, **kwargs) -> str:
@@ -43,11 +48,21 @@ class InputBindingsModelTests(unittest.TestCase):
         bindings = InputBindings.defaults()
         self.assertEqual(bindings.key(OVERLAY_MENU), KeyBinding(VK_F12))
         self.assertEqual(bindings.key(TEAM_KITS), KeyBinding(VK_F12, True))      # F12 held
-        self.assertEqual([bindings.key(a).vk for a in ACTIONS[2:]], [VK_F7, VK_F8, 0x78, VK_F10, VK_F11])
+        self.assertEqual(
+            [bindings.key(a).vk for a in KIT_ACTIONS], [VK_F7, VK_F8, 0x78, VK_F10, 0, 0, 0, 0, VK_F11],
+        )
         self.assertFalse(any(bindings.key(a).hold for a in ACTIONS[2:]))
         self.assertEqual(bindings.pad(OVERLAY_MENU), PadBinding(START, True))
         self.assertEqual(bindings.pad(TEAM_KITS), PadBinding(BACK, True))
-        self.assertFalse(bindings.kit_pads_bound)
+        # The gamepad's kit hotkeys: the right stick picks a side and steps it, L3 the type.
+        self.assertEqual(
+            [bindings.pad(a) for a in KIT_ACTIONS],
+            [PadBinding()] * 4 + [
+                PadBinding(PAD_RSTICK_LEFT), PadBinding(PAD_RSTICK_RIGHT),
+                PadBinding(PAD_RSTICK_DOWN), PadBinding(PAD_RSTICK_UP), PadBinding(LS),
+            ],
+        )
+        self.assertTrue(bindings.kit_pads_bound)
         self.assertEqual(bindings.menu_hook_vks, frozenset({VK_F12}))
         self.assertEqual(bindings.hotkey_poll_vks, (VK_F12, VK_F7, VK_F8, 0x78, VK_F10, VK_F11))
         self.assertEqual(bindings.kit_vks, frozenset({VK_F7, VK_F8, 0x78, VK_F10, VK_F11}))
@@ -106,6 +121,22 @@ class InputBindingsModelTests(unittest.TestCase):
         self.assertIsNone(pad_problem(KIT_HOME_NEXT, RB))       # the menu is closed for the kit hotkeys
         self.assertEqual(pad_problem(KIT_HOME_NEXT, 0), UNSUPPORTED)
         self.assertEqual(pad_problem(KIT_HOME_NEXT, 0x0400), UNSUPPORTED)
+        self.assertIsNone(pad_problem(KIT_HOME_NEXT, PAD_RSTICK_UP | LB))
+        self.assertEqual(pad_problem(KIT_HOME_NEXT, PAD_LEFT_TRIGGER), UNSUPPORTED)    # the Team Kits editor's
+        self.assertEqual(pad_problem(OVERLAY_MENU, PAD_RSTICK_UP), NEEDS_FREE_BUTTON)  # the menu moves with it
+
+    def test_the_triggers_and_the_right_stick_as_buttons(self) -> None:
+        self.assertEqual(analog_pad_bits(0, 0, 0, 0), 0)
+        self.assertEqual(analog_pad_bits(101, 255, 0, 0), PAD_LEFT_TRIGGER | PAD_RIGHT_TRIGGER)
+        self.assertEqual(analog_pad_bits(100, 0, 0, 0), 0)
+        self.assertEqual(analog_pad_bits(0, 0, 0, 30000), PAD_RSTICK_UP)
+        self.assertEqual(analog_pad_bits(0, 0, 0, -30000), PAD_RSTICK_DOWN)
+        self.assertEqual(analog_pad_bits(0, 0, -30000, 0), PAD_RSTICK_LEFT)
+        self.assertEqual(analog_pad_bits(0, 0, 30000, 0), PAD_RSTICK_RIGHT)
+        self.assertEqual(analog_pad_bits(0, 0, 12000, -12000), 0)                   # drift / a half tilt
+        # A diagonal is only the axis tilted further: never two directions.
+        self.assertEqual(analog_pad_bits(0, 0, -25000, 20000), PAD_RSTICK_LEFT)
+        self.assertEqual(analog_pad_bits(0, 0, 20000, 25000), PAD_RSTICK_UP)
 
     def test_capture_listens_for_the_reserved_keys_but_not_for_esc(self) -> None:
         self.assertIn(VK_RETURN, CAPTURE_VKS)
@@ -174,6 +205,24 @@ class InputBindingsStorageTests(unittest.TestCase):
             saved = json.loads(path.read_text(encoding="utf-8"))["INPUT_BINDINGS"]
             self.assertEqual(saved["keyboard"][KIT_TYPE], {"vk": VK_K, "hold": True})
             self.assertEqual(SettingsStore(path).input_bindings, changed)
+
+    def test_bindings_saved_before_the_left_stick_hotkeys_get_them(self) -> None:
+        old_gamepad = {
+            OVERLAY_MENU: {"buttons": START, "hold": True}, TEAM_KITS: {"buttons": BACK, "hold": True},
+            KIT_HOME_PREV: {"buttons": 0, "hold": False}, KIT_HOME_NEXT: {"buttons": RB, "hold": False},
+            KIT_AWAY_PREV: {"buttons": 0, "hold": False}, KIT_AWAY_NEXT: {"buttons": 0, "hold": False},
+            KIT_TYPE: {"buttons": 0, "hold": False},
+        }
+        bindings = InputBindings.from_dict({"gamepad": old_gamepad})
+        self.assertEqual(bindings.pad(KIT_TYPE), PadBinding(LS))                   # the old "not set" was no choice
+        self.assertEqual(bindings.pad(KIT_HOME_NEXT), PadBinding(RB))              # a real choice stays
+        self.assertEqual(bindings.pad(KIT_SIDE_PREV), PadBinding(PAD_RSTICK_LEFT))
+        # Saved since: "not set" is the user's.
+        bindings = InputBindings.from_dict(bindings.with_pad(KIT_TYPE, PadBinding()).to_dict())
+        self.assertEqual(bindings.pad(KIT_TYPE), PadBinding())
+        # An old binding already on L3 keeps it; the kit type is then left unset.
+        bindings = InputBindings.from_dict({"gamepad": {**old_gamepad, KIT_HOME_PREV: {"buttons": LS, "hold": False}}})
+        self.assertEqual((bindings.pad(KIT_HOME_PREV), bindings.pad(KIT_TYPE)), (PadBinding(LS), PadBinding()))
 
 
 class ComboTests(unittest.TestCase):
@@ -275,7 +324,9 @@ class NameTests(unittest.TestCase):
     def test_pad_names(self) -> None:
         self.assertEqual(pad_name(START | LB | RB, tr), "LB+RB+Start")
         self.assertEqual(pad_name(BACK, tr), "Select")
-        self.assertEqual(pad_name(LS | 0x0008, tr), "LS+D-pad Right")
+        self.assertEqual(pad_name(LS | 0x0008, tr), "L3+D-pad Right")
+        self.assertEqual(pad_name(LB | PAD_RSTICK_UP, tr), "LB+RS Up")
+        self.assertEqual(pad_name(PAD_RSTICK_LEFT, tr), "RS Left")
         self.assertEqual(pad_binding_name(PadBinding(START, True), tr), "Start (hold)")
         self.assertEqual(pad_binding_name(PadBinding(START, False), tr), "Start")
 
@@ -296,8 +347,48 @@ class NameTests(unittest.TestCase):
         )
         self.assertEqual(kit_hotkey_hint(changed, tr), "F7/F7 (hold) Home · F9/F10 Away · LB+RB Type")
         self.assertEqual(
-            kit_hotkey_hint(bindings.with_key(KIT_TYPE, KeyBinding()), tr), "F7/F8 Home · F9/F10 Away · — Type",
+            kit_hotkey_hint(bindings.with_key(KIT_TYPE, KeyBinding()), tr), "F7/F8 Home · F9/F10 Away · L3 Type",
+        )                                                                       # no key: its gamepad button
+        self.assertEqual(
+            kit_hotkey_hint(bindings.with_key(KIT_TYPE, KeyBinding()).with_pad(KIT_TYPE, PadBinding()), tr),
+            "F7/F8 Home · F9/F10 Away · — Type",
         )
+        self.assertEqual(
+            kit_hotkey_hint(bindings, tr, gamepad=True), "RS Left/RS Right Team · RS Down/RS Up Kit · L3 Type",
+        )
+        self.assertEqual(
+            kit_hotkey_hint(bindings.with_pad(KIT_SIDE_NEXT, PadBinding()), tr, gamepad=True),
+            "RS Left/— Team · RS Down/RS Up Kit · L3 Type",
+        )
+
+    def test_the_gamepad_legend_with_button_pictures(self) -> None:
+        bindings = InputBindings.defaults()
+        icon = lambda name: f"[{name}]"
+        self.assertEqual(
+            kit_hotkey_hint(bindings, tr, gamepad=True, icon=icon),
+            "[rs_lr.png] Team · [rs_ud.png] Kit · [lss.png] Type",          # each stick axis once
+        )
+        changed = (
+            bindings.with_pad(KIT_SIDE_PREV, PadBinding(LB | A)).with_pad(KIT_SIDE_NEXT, PadBinding(RB))
+            .with_pad(KIT_PICKED_NEXT, PadBinding(BACK)).with_pad(KIT_TYPE, PadBinding(LS, True))
+        )
+        self.assertEqual(
+            kit_hotkey_hint(changed, tr, gamepad=True, icon=icon),
+            # no pair picture once one of the two moves; a Hold binding: its name
+            "[lb.png]+[a.png]/[rb.png] Team · [rs_d.png]/[select.png] Kit · L3 (hold) Type",
+        )
+        dpad = (
+            bindings.with_pad(KIT_SIDE_PREV, PadBinding(DPAD_LEFT)).with_pad(KIT_SIDE_NEXT, PadBinding(DPAD_RIGHT))
+            .with_pad(KIT_PICKED_PREV, PadBinding(DPAD_UP)).with_pad(KIT_PICKED_NEXT, PadBinding(DPAD_UP))
+        )
+        self.assertEqual(
+            kit_hotkey_hint(dpad, tr, gamepad=True, icon=icon),
+            "[dpad_lr.png] Team · [dpad_u.png] Kit · [lss.png] Type",   # the same button twice: once
+        )
+        for bit, picture in PAD_ICON_FILES.items():                     # every picture is in the folder
+            self.assertTrue((GAMEPAD_ICONS / picture).is_file(), picture)
+        for picture in PAD_ICON_PAIRS.values():
+            self.assertTrue((GAMEPAD_ICONS / picture).is_file(), picture)
 
 
 class ControlsLocaleKeyTests(unittest.TestCase):
@@ -311,7 +402,9 @@ class ControlsLocaleKeyTests(unittest.TestCase):
 
     def test_every_controls_key_exists_in_every_language(self) -> None:
         package = Path(__file__).resolve().parent.parent / "server16_py"
-        used = {f"controls.action.{action}" for action in ACTIONS} | {"help.overlay_toggle", "kitsimple.hotkey_hint"}
+        used = {f"controls.action.{action}" for action in ACTIONS} | {
+            "help.overlay_toggle", "kitsimple.hotkey_hint", "kitsimple.hotkey_hint_pad",
+        }
         for name in ("input_bindings.py", "app_ui.py", "dialogs.py"):
             used |= set(self._PATTERN.findall((package / name).read_text(encoding="utf-8")))
         self.assertGreater(len(used), 40)
@@ -330,7 +423,7 @@ class FakeKitHotkeyApp(OverlayMixin):
         self.kit_hotkeys_var = SimpleNamespace(get=lambda: self.enabled)
         self._fifa_hwnd = 1
         self._d3d_menu_visible = False
-        self.lastpagename = "TeamSelect"
+        self.lastpagename = "game/screens/playNow/SelectTeam"
         self.page_ok = True
         self.foreground = True
         self._kit_hotkey_ready_at = 0.0
@@ -338,6 +431,8 @@ class FakeKitHotkeyApp(OverlayMixin):
         self._kit_pad_trackers: dict = {}
         self._kit_hotkey_pending: set[str] = set()
         self._kit_input_primed = False
+        self._kit_hotkey_side = "home"
+        self._kit_hotkey_by_pad = False
         self.hotkey_edges: set[int] = set()
         self.keys_held: set[int] = set()
         self.gp_edge = self.gp_raw = 0
@@ -372,6 +467,10 @@ class FakeKitHotkeyApp(OverlayMixin):
 
     def _cycle_kit_type(self) -> None:
         self.actions.append("type")
+
+    def _pick_kit_hotkey_side(self, side: str) -> None:
+        self._kit_hotkey_side = side
+        self.actions.append(f"pick {side}")
 
     def tick(self, at: float, buttons: int = 0, keys: tuple[int, ...] = ()) -> None:
         """One tick `at` seconds in with `buttons` and `keys` held; a key
@@ -508,6 +607,78 @@ class KitHotkeyBindingTests(unittest.TestCase):
         self.app.tick(1.7, RB)
         self.app.tick(1.8)
         self.assertEqual(self.app.actions, [("home", 1), "type"])
+
+    def test_the_right_stick_picks_a_side_and_steps_it_and_l3_cycles_the_type(self) -> None:
+        self.app.tick(0.0)                                     # primes
+        self.app.tick(0.1, PAD_RSTICK_UP)                      # home until another side is picked
+        self.app.tick(0.2)
+        self.app.tick(0.5, PAD_RSTICK_RIGHT)
+        self.app.tick(0.6)
+        self.app.tick(1.0, PAD_RSTICK_DOWN)
+        self.app.tick(1.1, PAD_RSTICK_DOWN)                    # still tilted: one step only
+        self.app.tick(1.2)
+        self.app.tick(1.5, LS)
+        self.app.tick(1.6)
+        self.app.tick(2.0, PAD_RSTICK_LEFT)
+        self.app.tick(2.1)
+        self.app.tick(2.5, PAD_RSTICK_UP)
+        self.assertEqual(
+            self.app.actions, [("home", 1), "pick away", ("away", -1), "type", "pick home", ("home", 1)],
+        )
+        # No end either way: right twice comes back, left from home goes to away.
+        for at in (3.0, 3.5, 4.0):
+            self.app.tick(at - 0.2)
+            self.app.tick(at, PAD_RSTICK_RIGHT if at < 4.0 else PAD_RSTICK_LEFT)
+        self.assertEqual(self.app.actions[-3:], ["pick away", "pick home", "pick away"])
+        self.assertTrue(self.app._kit_hotkey_by_pad)
+        self.app.tick(4.6)
+        self.app.press(5.0, VK_F9)
+        self.assertEqual(self.app.actions[-1], ("away", -1))  # the keys keep their fixed sides
+        self.assertFalse(self.app._kit_hotkey_by_pad)
+
+    def test_holding_the_picked_side_steps_repeats_them(self) -> None:
+        self.app.tick(0.0)
+        self.app.tick(0.1, PAD_RSTICK_UP)                      # the press
+        self.app.tick(0.3, PAD_RSTICK_UP)
+        self.app.tick(0.5, PAD_RSTICK_UP)                      # held 0.4 s: not yet
+        self.assertEqual(self.app.actions, [("home", 1)])
+        self.app.tick(0.6, PAD_RSTICK_UP)                      # held 0.5 s: repeats...
+        self.app.tick(0.7, PAD_RSTICK_UP)                      # ...one step per 0.25 s slot
+        self.app.tick(0.9, PAD_RSTICK_UP)
+        self.assertEqual(self.app.actions, [("home", 1)] * 3)
+        self.app.tick(1.0)                                     # let go: stops
+        self.app.tick(1.4)
+        self.assertEqual(self.app.actions, [("home", 1)] * 3)
+        # Picking a side and the kit type never repeat.
+        self.app.tick(2.0, PAD_RSTICK_RIGHT)
+        self.app.tick(3.0, PAD_RSTICK_RIGHT)
+        self.app.tick(3.1)
+        self.app.tick(4.0, LS)
+        self.app.tick(5.0, LS)
+        self.assertEqual(self.app.actions[3:], ["pick away", "type"])
+
+    def test_a_stick_already_held_when_reading_starts_does_not_repeat(self) -> None:
+        self.app.tick(0.0, PAD_RSTICK_DOWN)                    # primes while held
+        self.app.tick(1.0, PAD_RSTICK_DOWN)
+        self.app.tick(2.0, PAD_RSTICK_DOWN)
+        self.assertEqual(self.app.actions, [])
+
+    def test_the_gamepad_only_works_on_team_select_and_the_match_hub(self) -> None:
+        self.app.tick(0.0)
+        for at, page in enumerate((
+            "game/screens/playNow/SideSelect", "game/screens/squads/SquadManagement",
+            "game/screens/cgfs16/CGFS16Menu", "game/screens/playNow/KickOffHub",
+            "game/screens/playNow/SelectTeam",
+        ), start=1):
+            self.app.lastpagename = page
+            self.app.tick(at, PAD_RSTICK_UP)
+            self.app.tick(at + 0.5)
+        self.assertEqual(self.app.actions, [("home", 1), ("home", 1)])
+        # The keys still work wherever they did.
+        self.app.lastpagename = "game/screens/squads/SquadManagement"
+        self.app.press(10.0, VK_F8)
+        self.assertEqual(self.app.actions[-1:], [("home", 1)])
+        self.assertEqual(len(self.app.actions), 3)
 
 
 class _CaptureDialogTestBase(unittest.TestCase):

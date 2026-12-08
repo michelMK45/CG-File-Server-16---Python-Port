@@ -27,7 +27,8 @@ from .file_tools import (
 from .image_zoom_dialog import ImageZoomDialog
 from .input_bindings import (
     CAPTURE_VKS, KIT_ACTIONS, MENU_ACTIONS, NEEDS_FREE_BUTTON, OVERLAY_MENU, RESERVED, InputBindings, KeyBinding,
-    PadBinding, key_binding_name, key_name, key_problem, overlay_help_text, pad_binding_name, pad_name, pad_problem,
+    PadBinding, analog_pad_bits, key_binding_name, key_name, key_problem, overlay_help_text, pad_binding_name,
+    pad_name, pad_problem,
 )
 from .kit_art_preview import KitArtPreview, advanced_mix_sources, attach_zoom
 from .kit_classic_tab import KitClassicTab
@@ -4001,13 +4002,17 @@ class UIMixin:
 
     def _read_gamepad_for_capture(self) -> int | None:
         """wButtons of the pad the overlay reads — the first connected XInput
-        player, the one _get_gamepad_snapshot settles on — or None when no
-        pad is connected (PadCaptureDialog)."""
+        player, the one _get_gamepad_snapshot settles on — plus its analog
+        pseudo-buttons (right stick directions; analog_pad_bits), or None when
+        no pad is connected (PadCaptureDialog)."""
         first = self._active_gamepad_index
         for index in [first] + [i for i in range(XINPUT_USER_COUNT) if i != first]:
             gamepad = self._read_xinput_gamepad(index)
             if gamepad is not None:
-                return int(gamepad.wButtons)
+                return int(gamepad.wButtons) | analog_pad_bits(
+                    int(gamepad.bLeftTrigger), int(gamepad.bRightTrigger),
+                    int(gamepad.sThumbRX), int(gamepad.sThumbRY),
+                )
         return None
 
     def _toggle_discord_rpc(self) -> None:

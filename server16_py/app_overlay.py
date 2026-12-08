@@ -29,8 +29,9 @@ from .win32_types import (
 )
 from .xinput_players import bind_capabilities_ex
 from .input_bindings import (
-    KIT_AWAY_NEXT, KIT_AWAY_PREV, KIT_HOME_NEXT, KIT_HOME_PREV, KIT_TYPE, MENU_NAV_VKS, OVERLAY_MENU, TEAM_KITS,
-    BindingTracker, kit_hotkey_hint,
+    KIT_AWAY_NEXT, KIT_AWAY_PREV, KIT_HOME_NEXT, KIT_HOME_PREV, KIT_SIDE_NEXT, KIT_SIDE_PREV, KIT_PICKED_NEXT,
+    KIT_PICKED_PREV, KIT_TYPE, MENU_NAV_VKS, OVERLAY_MENU, PAD_LEFT_TRIGGER, PAD_RIGHT_TRIGGER, PRESS, TEAM_KITS,
+    BindingTracker, analog_pad_bits, kit_hotkey_hint,
 )
 from .file_tools import (
     asset_placeholder_path,
@@ -93,14 +94,35 @@ _PACK_WIZARD_STEPS: dict[str, tuple[tuple[str, ...], str]] = {
 }
 
 # The kit hotkeys, in the order _sync_kit_hotkeys checks them: (action,
-# side, direction); no side = cycle the shared kit type instead.
+# side, direction). _PICKED_SIDE = whichever side was picked last
+# (_kit_hotkey_side); _SWITCH_SIDE = switch the picked side to the other
+# team instead of stepping a kit; no side = cycle the shared kit type.
+_PICKED_SIDE = "picked"
+_SWITCH_SIDE = "switch"
 _KIT_HOTKEY_ACTIONS = (
     (KIT_HOME_PREV, "home", -1),
     (KIT_HOME_NEXT, "home", 1),
     (KIT_AWAY_PREV, "away", -1),
     (KIT_AWAY_NEXT, "away", 1),
+    (KIT_SIDE_PREV, _SWITCH_SIDE, -1),
+    (KIT_SIDE_NEXT, _SWITCH_SIDE, 1),
+    (KIT_PICKED_PREV, _PICKED_SIDE, -1),
+    (KIT_PICKED_NEXT, _PICKED_SIDE, 1),
     (KIT_TYPE, None, 0),
 )
+
+# Pages where a kit hotkey may come from the gamepad: the team select screen
+# (its kit choice) and the match hub, nothing else. FIFA gets the same input
+# and on other pages its menus use the sticks (squad screens...).
+# The keys keep working on every _page_can_have_match_context page.
+_PAD_KIT_PAGES = ("selectteam", "kickoffhub")
+
+# Held, the picked side's steps (right stick up / down) repeat: after
+# _KIT_REPEAT_DELAY s held the step comes again on every kit hotkey slot
+# (the 0.25 s cooldown), so the carousel keeps moving. A step whose kit is
+# still being copied is skipped (_kit_cycle_task_running), not queued.
+_KIT_REPEAT_ACTIONS = (KIT_PICKED_PREV, KIT_PICKED_NEXT)
+_KIT_REPEAT_DELAY = 0.45
 
 # F11's step after the four kit types (KIT_TYPES): F7-F10 then step the
 # teams' Kits > Team combinations. Its carousel drawings are 86x103 px
@@ -128,14 +150,29 @@ _TEAM_KIT_ROW_KEYS = {
 }
 
 
-# The triggers (LT/L2, RT/R2) are analog bytes, not wButtons bits: past this
-# pull _get_gamepad_snapshot reports them as these two extra bits above the
-# 16 XInput button bits, so the poll thread's latch, the edge checks and the
-# "gamepad active" test treat them like any other button. No binding can use
-# them (input_bindings.PAD_ALL_BUTTONS stops at the real buttons).
-_GP_TRIGGER_THRESHOLD = 100
-GP_LEFT_TRIGGER = 0x10000
-GP_RIGHT_TRIGGER = 0x20000
+# The triggers (LT/L2, RT/R2) are analog bytes, not wButtons bits:
+# _get_gamepad_snapshot reports them, and the right stick's four directions, as
+# extra bits above the 16 XInput button bits (input_bindings.analog_pad_bits),
+# so the poll thread's latch, the edge checks and the "gamepad active" test
+# treat them like any other button. The triggers drive the Team Kits editor
+# and no binding can use them; the stick directions are bindable.
+GP_LEFT_TRIGGER = PAD_LEFT_TRIGGER
+GP_RIGHT_TRIGGER = PAD_RIGHT_TRIGGER
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    """Whether two files hold the same bytes. Not filecmp: its cache keys on
+    size + mtime, and Kit Mixer can rewrite a kit file within one mtime tick."""
+    return a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
+
+
+def _rml_pad_icon(file_name: str) -> str:
+    """A gamepad button picture for the kit carousel's legend: a {gp:name}
+    token the DLL turns into an <img> of resources/buttons/gamepad/name.png
+    with an absolute path (cgfs16_rmlui.cpp ExpandGamepadIconTokens). Not the
+    <img> itself: a relative src renders as a white box there, and an
+    absolute one doesn't fit the 255-char kit_carousel_hint."""
+    return "{gp:" + file_name.removesuffix(".png") + "}"
 
 
 class OverlayMixin:
@@ -968,11 +1005,10 @@ class OverlayMixin:
                 continue
             if result == XINPUT_SUCCESS:
                 self._active_gamepad_index = index
-                buttons = int(state.Gamepad.wButtons)
-                if int(state.Gamepad.bLeftTrigger) > _GP_TRIGGER_THRESHOLD:
-                    buttons |= GP_LEFT_TRIGGER
-                if int(state.Gamepad.bRightTrigger) > _GP_TRIGGER_THRESHOLD:
-                    buttons |= GP_RIGHT_TRIGGER
+                pad = state.Gamepad
+                buttons = int(pad.wButtons) | analog_pad_bits(
+                    int(pad.bLeftTrigger), int(pad.bRightTrigger), int(pad.sThumbRX), int(pad.sThumbRY),
+                )
                 return (
                     buttons,
                     int(state.Gamepad.sThumbRX),
@@ -3594,7 +3630,12 @@ class OverlayMixin:
         both sides always cycle within whatever type it last selected,
         matching the single shared combobox Simple Mode already has. On Team
         combination, which has no kit type, they step each team's Kits > Team
-        combination instead (_trigger_team_combination_cycle).
+        combination instead (_trigger_team_combination_cycle). The gamepad
+        does the same steps with a picked side (right stick left / right
+        switches it to the other team, up / down steps it, L3 = kit type, by
+        default), and only
+        on SelectTeam and the match hub (_PAD_KIT_PAGES); held, its steps
+        repeat (_KIT_REPEAT_ACTIONS).
 
         Fires only while FIFA (or the overlay) is the foreground window,
         like the overlay key: with keys bindable to letters, a press typed
@@ -3633,7 +3674,9 @@ class OverlayMixin:
         edge_vks = {vk for vk in bindings.kit_vks if self._consume_kit_hotkey_edge(vk)}
         held_vks = {vk for vk in bindings.kit_vks if self._is_hotkey_down(vk)}
         edge_buttons, raw_buttons = self._consume_kit_gamepad_state() if bindings.kit_pads_bound else (0, 0)
+        pad_page = any(token in (self.lastpagename or "").lower() for token in _PAD_KIT_PAGES)
         pressed: set[str] = set()
+        by_pad: bool | None = None
         for action, _side, _direction in _KIT_HOTKEY_ACTIONS:
             vk = bindings.key(action).vk
             key_tracker = self._kit_key_trackers.setdefault(action, BindingTracker())
@@ -3649,9 +3692,22 @@ class OverlayMixin:
                 pad_tracker.prime(pad_held, now)
                 continue
             key_fired = key_tracker.update(bindings.key_mode(action), vk in (edge_vks | held_vks), vk in held_vks, now)
-            pad_fired = pad_tracker.update(bindings.pad_mode(action), pad_seen, pad_held, now)
+            # The gamepad's tracker is fed on every page (a hold or tap is
+            # timed from the real press); only its firing is page-limited.
+            pad_fired = pad_tracker.update(bindings.pad_mode(action), pad_seen, pad_held, now) and pad_page
             if key_fired or pad_fired:
                 pressed.add(action)
+                by_pad = pad_fired and not key_fired
+            elif action in _KIT_REPEAT_ACTIONS:
+                for tracker, mode, allowed in (
+                    (key_tracker, bindings.key_mode(action), True),
+                    (pad_tracker, bindings.pad_mode(action), pad_page),
+                ):
+                    # `spent`: held since before reading started (primed).
+                    if (allowed and mode == PRESS and tracker.down and not tracker.spent
+                            and now - tracker.pressed_at >= _KIT_REPEAT_DELAY):
+                        pressed.add(action)
+                        by_pad = tracker is pad_tracker
         self._kit_input_primed = True
 
         if (
@@ -3665,6 +3721,9 @@ class OverlayMixin:
         # A press inside the 0.25s cooldown still counts, one step later
         # (one action per step: the rest wait in _kit_hotkey_pending).
         self._kit_hotkey_pending |= pressed
+        if by_pad is not None:
+            # The carousel's legend shows the device used last.
+            self._kit_hotkey_by_pad = by_pad
         if now < self._kit_hotkey_ready_at:
             return
         for action, side, direction in _KIT_HOTKEY_ACTIONS:
@@ -3673,8 +3732,10 @@ class OverlayMixin:
             self._kit_hotkey_pending.discard(action)
             if side is None:
                 self._cycle_kit_type()
+            elif side == _SWITCH_SIDE:
+                self._switch_kit_hotkey_side(direction)
             else:
-                self._trigger_kit_cycle(side, direction)
+                self._trigger_kit_cycle(self._kit_hotkey_side if side == _PICKED_SIDE else side, direction)
             self._kit_hotkey_ready_at = now + 0.25
             break
 
@@ -3706,17 +3767,50 @@ class OverlayMixin:
         self.kitmix_kittype.set(self.kitmix_kittype_labels.get(next_key, next_key.capitalize()))
         self._show_kit_type_notification(next_key)
 
+    def _kit_hotkey_type_label(self, kittype_key: str | None = None) -> str:
+        """The kit type the kit hotkeys step (`kittype_key`, default the
+        current one), as the notifications name it."""
+        if kittype_key is None:
+            if self._kit_hotkey_team_mode:
+                kittype_key = _KIT_TYPE_TEAM
+            else:
+                code = self._kitsimple_current_kittype_code()
+                kittype_key = next((k for k, v in KIT_TYPES.items() if v == code), "home")
+        if kittype_key == _KIT_TYPE_TEAM:
+            return self.tr("kitsimple.hotkey_type_team")
+        return self.kitmix_kittype_labels.get(kittype_key, kittype_key.capitalize())
+
+    def _switch_kit_hotkey_side(self, direction: int) -> None:
+        """Right stick left / right by default: the picked side goes to the
+        other team. No end either way — with two teams each step is a
+        switch, so two presses the same way come back."""
+        sides = ("home", "away")
+        current = self._kit_hotkey_side if self._kit_hotkey_side in sides else "home"
+        self._pick_kit_hotkey_side(sides[(sides.index(current) + direction) % len(sides)])
+
+    def _pick_kit_hotkey_side(self, side: str) -> None:
+        """The side the picked-side hotkeys (right stick up / down) step
+        from now on. No panel of its own: the kit carousel shows that side
+        as it is (its crest, kit and neighbours), changing nothing —
+        _trigger_kit_cycle with direction 0."""
+        self._kit_hotkey_side = side
+        team_id = str((self.HID if side == "home" else self.AID) or "").strip()
+        self.log(f"Kit hotkey: picked the {side} side (team {team_id or '-'})")
+        self._trigger_kit_cycle(side, 0)
+
     def _show_kit_type_notification(self, kittype_key: str) -> None:
+        self._show_kit_hotkey_panel(
+            self.tr("dialog.kitmix.kit_type"), self._kit_hotkey_type_label(kittype_key),
+            self.tr("kitsimple.hotkey_panel_title"),
+        )
+
+    def _show_kit_hotkey_panel(self, title: str, detail: str, panel_title: str) -> None:
+        """The kit type's / picked side's notification, for 4 s."""
         if self._stadium_task_running:
             return
         inj = self._d3d_injector
         if inj is None or not inj.is_injected():
             return
-        title = self.tr("dialog.kitmix.kit_type")
-        if kittype_key == _KIT_TYPE_TEAM:
-            detail = self.tr("kitsimple.hotkey_type_team")
-        else:
-            detail = self.kitmix_kittype_labels.get(kittype_key, kittype_key.capitalize())
         if self._kit_type_hide_job is not None:
             try:
                 self.after_cancel(self._kit_type_hide_job)
@@ -3724,7 +3818,7 @@ class OverlayMixin:
                 pass
             self._kit_type_hide_job = None
         placeholder = kit_ui_placeholder_path()
-        inj.show(title, detail, 100.0, str(placeholder) if placeholder else "", panel_title=self.tr("kitsimple.hotkey_panel_title"))
+        inj.show(title, detail, 100.0, str(placeholder) if placeholder else "", panel_title=panel_title)
         self._kit_type_shown_at = time.monotonic()
         self._kit_type_hide_job = self.after(4000, self._hide_kit_type_notification)
 
@@ -3756,32 +3850,34 @@ class OverlayMixin:
         # a way back to vanilla even when no custom packs are configured.
         options: list[dict | None] = [None] + kit_sets
 
-        key = (team_id, kittype_code)
-        new_index = (self._kit_cycle_index.get(key, -1) + direction) % len(options)
-        self._kit_cycle_index[key] = new_index
-        entry = options[new_index]
-
         self._kit_cycle_task_running = True
 
         def worker() -> None:
             try:
-                if entry is None:
+                # Where the side really is, read from the game's kit file on
+                # every press (not remembered): a kit set applied from the Kits
+                # tab, or restored there, counts too. None = a kit no option is
+                # (an Advanced tab mix): shown as it is, the next step goes to
+                # the original kit / back to the last kit set.
+                current = self._live_kit_set_index(team_id, live_kittype, options)
+                count = len(options)
+                if direction == 0:
+                    new_index = current
+                elif current is None:
+                    new_index = 0 if direction > 0 else count - 1
+                else:
+                    new_index = (current + direction) % count
+                entry = options[new_index] if new_index is not None else None
+                tourn_id = entry["tourn_id"] if entry is not None else None
+                if direction == 0:
+                    result = {"custom": new_index is None}
+                elif entry is None:
                     restore_result = self.kit_mixer.restore_kit_type_linked(team_id, live_kittype)
-                    tourn_id = None
                     result = {"team_id": team_id, "kittype": kittype_code, "target_kittype": live_kittype, "tourn_id": None, "applied": {}, "gk": restore_result.get("gk")}
                 else:
-                    tourn_id = entry["tourn_id"]
                     result = self.kit_mixer.apply_kit_set_linked(team_id, kittype_code, tourn_id)
-
-                # Cache-first (falls back to a synchronous render on a miss) —
-                # this is the carousel's "current" slot, so it must be correct
-                # and ready by the time this posts to the queue, unlike the
-                # prev/next neighbor thumbnails (see
-                # _resolve_kit_cycle_neighbor_thumb) which are fine showing a
-                # placeholder briefly.
-                png_path = self._kit_cycle_thumb(team_id, kittype_code, entry)
-
-                self._worker_queue.put(("kit_cycled", side, team_id, kittype_code, direction, tourn_id, result, png_path))
+                images = self._kit_set_carousel_images(team_id, live_kittype, options, new_index)
+                self._worker_queue.put(("kit_cycled", side, team_id, kittype_code, direction, tourn_id, result, images))
             except Exception as exc:
                 self._worker_queue.put(("kit_cycle_error", side, team_id, str(exc)))
 
@@ -3878,106 +3974,91 @@ class OverlayMixin:
             return
         team_name = self._resolve_team_name(team_id) or team_id
         side_label = self.tr("team.a") if side == "home" else self.tr("team.b")
-        # All three drawings are final: no neighbour refresh may land on them
-        # (_push_kit_carousel_refresh, still pending for a kit set shown before).
-        self._kit_carousel_ctx = None
-        self._present_kit_carousel(f"{side_label}: {team_name}", detail, images[0], images[1], images[2], direction)
+        self._present_kit_carousel(f"{side_label}: {team_name}", detail, images[0], images[1], images[2], direction, side)
 
-    def _kit_cycle_cache_key(self, team_id: str, kittype_code: str, entry: dict | None) -> tuple[str | None, str | None]:
-        """Resolves (kitui_source_path, cache_key) for one kit-cycle carousel
-        slot's entry (None = the team's own default/original kit). cache_key
-        is prefixed ("hk_") distinctly from the F12 Kits menu tab's own
-        cache_key scheme, since both share _overlay_kit_preview_cache/
-        _overlay_kit_preview_pending (app.py) — the prefix guarantees the two
-        feature's keys can never collide in that shared dict."""
-        live_kittype = self.kit_mixer.live_kittype_for(kittype_code)
-        if entry is None:
-            live_kitui = self.kit_mixer.live_kitui_path(team_id, live_kittype)
-            kitui_path = live_kitui if live_kitui.exists() else None
-            tourn_id = None
-        else:
-            kitui_path = entry.get("kitui_path")
-            tourn_id = entry["tourn_id"]
-        if kitui_path is None:
-            return None, None
-        return str(kitui_path), f"hk_{team_id}_{kittype_code}_{tourn_id or 'default'}"
-
-    def _kit_cycle_thumb(self, team_id: str, kittype_code: str, entry: dict | None) -> str:
-        """Cache-first preview resolution that falls back to a *synchronous*
-        (blocking) render on a miss — only ever called from a background
-        thread (the kit-cycle worker above), never the Tk main thread, since
-        rendering spawns a 32-bit subprocess (KitMixRuntime.render_preview)."""
-        kitui_path, cache_key = self._kit_cycle_cache_key(team_id, kittype_code, entry)
-        if kitui_path is None:
-            return str(kit_ui_placeholder_path())
-        cached = self._overlay_kit_preview_cache.get(cache_key)
-        if cached:
-            return cached
+    def _live_kit_set_index(self, team_id: str, live_kittype: str, options: list) -> int | None:
+        """Which of `options` (None = the original kit, then the kit sets)
+        the side's live kit file is. Kit Mixer copies a kit set's kit file as
+        is (apply_kit_set) and keeps the original as a `.original` backup
+        until it is restored, so: no backup = the original; else the kit set
+        whose file is byte-for-byte the live one; else None (a kit made in
+        the Advanced tab, or a file changed by something else). Reads files:
+        worker thread only."""
+        live = self.kit_mixer.live_kit_path(team_id, live_kittype)
+        backup = self.kit_mixer.backup_path(live)
         try:
-            png_path = str(self.kit_mixer.render_preview(kitui_path, "kitui", cache_key=cache_key))
-        except Exception:
-            return str(kit_ui_placeholder_path())
-        self._overlay_kit_preview_cache[cache_key] = png_path
-        return png_path
-
-    def _resolve_kit_cycle_neighbor_thumb(self, team_id: str, kittype_code: str, entry: dict | None) -> str:
-        """Cache-first preview resolution for a carousel prev/next slot —
-        never blocks: a cache miss returns the generic kit-ui placeholder
-        immediately and kicks a background render that populates the cache
-        and, only if the carousel is still showing this exact thumbnail by
-        the time it finishes, pushes a live image refresh. Same
-        cache/pending/placeholder-then-async shape as the F12 Kits menu tab's
-        own _resolve_kits_menu_preview."""
-        kitui_path, cache_key = self._kit_cycle_cache_key(team_id, kittype_code, entry)
-        if kitui_path is None:
-            return str(kit_ui_placeholder_path())
-        cached = self._overlay_kit_preview_cache.get(cache_key)
-        if cached:
-            return cached
-
-        fallback = str(kit_ui_placeholder_path())
-        if cache_key not in self._overlay_kit_preview_pending:
-            self._overlay_kit_preview_pending.add(cache_key)
-
-            def worker() -> None:
-                try:
-                    png_path = str(self.kit_mixer.render_preview(kitui_path, "kitui", cache_key=cache_key))
-                except Exception:
-                    png_path = None
-                self._overlay_kit_preview_pending.discard(cache_key)
-                if not png_path:
-                    return
-                self._overlay_kit_preview_cache[cache_key] = png_path
-                if cache_key in (self._kit_carousel_ctx or ()):
-                    self._push_kit_carousel_refresh()
-
-            threading.Thread(target=worker, daemon=True).start()
-
-        return fallback
-
-    def _push_kit_carousel_refresh(self) -> None:
-        """Re-sends all 3 carousel slots from whatever's in the preview cache
-        right now — called once a background-prefetched neighbor thumbnail
-        finishes, to pop it into the already-showing panel without replaying
-        the open animation (see D3DOverlayInjector.update_kit_carousel_images)."""
-        ctx = self._kit_carousel_ctx
-        if ctx is None:
-            return
-        inj = self._d3d_injector
-        if inj is None:
-            return
-        fallback = str(kit_ui_placeholder_path())
-        prev_key, current_key, next_key = ctx
-        try:
-            inj.update_kit_carousel_images(
-                self._overlay_kit_preview_cache.get(prev_key, fallback),
-                self._overlay_kit_preview_cache.get(current_key, fallback),
-                self._overlay_kit_preview_cache.get(next_key, fallback),
-            )
-        except Exception:
+            if not backup.exists():
+                return 0
+            if not live.is_file():
+                # An empty backup marks "no loose kit before Kit Mixer's write".
+                return 0 if backup.stat().st_size == 0 else None
+            for index, entry in enumerate(options):
+                if entry is not None and entry.get("kit_path") and _same_bytes(live, Path(entry["kit_path"])):
+                    return index
+            if backup.stat().st_size and _same_bytes(live, backup):
+                return 0
+        except OSError:
             pass
+        return None
 
-    def _show_kit_hotkey_notification(self, side: str, team_id: str, kittype_code: str, direction: int, tourn_id, result: dict, png_path) -> None:
+    def _kit_set_art_source(self, team_id: str, live_kittype: str, entry: dict | None) -> Path | None:
+        """The kit file a kit-set carousel slot is drawn from: the pack's own
+        kit, or for None (the team's original kit) the original Kit Mixer
+        backed up before its first write (the live file holds the pack then),
+        else the live file itself. None = nothing loose to draw (the original
+        lives inside FIFA's archives)."""
+        if entry is not None:
+            return entry.get("kit_path")
+        live = self.kit_mixer.live_kit_path(team_id, live_kittype)
+        backup = self.kit_mixer.backup_path(live)
+        try:
+            if backup.is_file():
+                # An empty backup marks "no loose kit here before our write".
+                return backup if backup.stat().st_size else None
+            return live if live.is_file() else None
+        except OSError:
+            return None
+
+    def _kit_set_carousel_images(self, team_id: str, live_kittype: str, options: list, index: int | None) -> list[str]:
+        """Previous, current and next kit set as kit drawings (the same
+        kit_classic_art drawings as the Team combination carousel and the
+        Kits tab, not the game's flat kit-select thumbnail). Same neighbour
+        rule as _trigger_team_combination_cycle: with two choices the other
+        one is drawn once, below. `index` None = the live kit is none of the
+        options (_live_kit_set_index): it is drawn as it is, between the last
+        option and the original, where its steps go. Worker thread only (it
+        renders)."""
+        runtime = self.kit_classic
+        placeholder = str(kit_ui_placeholder_path())
+
+        def draw(entry, source=None) -> str:
+            if source is None:
+                source = self._kit_set_art_source(team_id, live_kittype, entry)
+            if source is None:
+                return placeholder
+            try:
+                with runtime.art_lock:
+                    path = runtime.art.render_path(source, source, source, size=_KIT_CAROUSEL_ART_SIZE)
+            except Exception:
+                path = None
+            return str(path) if path else placeholder
+
+        count = len(options)
+        if index is None:
+            live = self.kit_mixer.live_kit_path(team_id, live_kittype)
+            return [
+                draw(options[-1]) if count > 1 else "",
+                draw(None, live) if live.is_file() else placeholder,
+                draw(options[0]),
+            ]
+        return [
+            draw(options[(index - 1) % count]) if count > 2 else "",
+            draw(options[index]),
+            draw(options[(index + 1) % count]) if count > 1 else "",
+        ]
+
+    def _show_kit_hotkey_notification(self, side: str, team_id: str, kittype_code: str, direction: int, tourn_id,
+                                      result: dict, images: list[str]) -> None:
         # Kit-cycle notifications have their own panel/doc now (see
         # show_kit_carousel), independent of the stadium-loading one — but
         # still skipped while a stadium load is running so the two never show
@@ -3991,53 +4072,56 @@ class OverlayMixin:
         team_name = self._resolve_team_name(team_id) or team_id
         side_label = self.tr("team.a") if side == "home" else self.tr("team.b")
         title = f"{side_label}: {team_name}"
-        detail = self.tr("kitsimple.hotkey_detail_default") if tourn_id is None else self.tr("kitsimple.hotkey_detail", tourn=tourn_id)
-        gk_result = result.get("gk")
+        if (result or {}).get("custom"):
+            detail = self.tr("kitsimple.hotkey_detail_custom")
+        elif tourn_id is None:
+            detail = self.tr("kitsimple.hotkey_detail_default")
+        else:
+            detail = self.tr("kitsimple.hotkey_detail", tourn=tourn_id)
+        gk_result = (result or {}).get("gk")
         if gk_result:
             detail = f"{detail}  (GK: {gk_result['tourn_id']})"
 
-        numbers_missing_reason = result.get("numbers_missing_reason")
+        numbers_missing_reason = (result or {}).get("numbers_missing_reason")
         if numbers_missing_reason:
             self._warn_kit_numbers_not_applied(numbers_missing_reason)
-
-        # Recompute the same options list _trigger_kit_cycle used (cheap local
-        # dir scan, no subprocess) to find the prev/next entries either side
-        # of the index that worker landed on.
-        key = (team_id, kittype_code)
-        options: list[dict | None] = [None] + self.kit_mixer.list_kit_sets(team_id, kittype_code)
-        idx = self._kit_cycle_index.get(key, 0) % len(options)
-        prev_entry = options[(idx - 1) % len(options)]
-        next_entry = options[(idx + 1) % len(options)]
-
-        prev_thumb = self._resolve_kit_cycle_neighbor_thumb(team_id, kittype_code, prev_entry)
-        next_thumb = self._resolve_kit_cycle_neighbor_thumb(team_id, kittype_code, next_entry)
-        _, current_key = self._kit_cycle_cache_key(team_id, kittype_code, options[idx])
-        _, prev_key = self._kit_cycle_cache_key(team_id, kittype_code, prev_entry)
-        _, next_key = self._kit_cycle_cache_key(team_id, kittype_code, next_entry)
-        self._kit_carousel_ctx = (prev_key, current_key, next_key)
-        self._present_kit_carousel(title, detail, prev_thumb, str(png_path) if png_path else "", next_thumb, direction)
+        self._present_kit_carousel(title, detail, images[0], images[1], images[2], direction, side)
 
     def _present_kit_carousel(self, title: str, detail: str, image_prev: str, image_current: str,
-                              image_next: str, direction: int) -> None:
-        """Shows the kit carousel (with the kit hotkeys' legend) for 4 s,
-        restarting the hide timer of one already showing."""
+                              image_next: str, direction: int, side: str = "") -> None:
+        """Shows the kit carousel (with the kit hotkeys' legend and `side`'s
+        crest) for 4 s, restarting the hide timer of one already showing."""
         inj = self._d3d_injector
         if inj is None:
             return
-        hint = kit_hotkey_hint(self.input_bindings, self.tr)
+        hint = kit_hotkey_hint(self.input_bindings, self.tr, gamepad=self._kit_hotkey_by_pad)
+        if self._kit_hotkey_by_pad:
+            # The gamepad's legend with button pictures ({gp:name} tokens the
+            # DLL expands, _rml_pad_icon). kit_carousel_hint holds 255
+            # characters and a cut token would show as text: past that, the
+            # names.
+            pictures = kit_hotkey_hint(self.input_bindings, self.tr, gamepad=True, icon=_rml_pad_icon)
+            if len(pictures) < 255:
+                hint = pictures
         if self._kit_carousel_hide_job is not None:
             try:
                 self.after_cancel(self._kit_carousel_hide_job)
             except Exception:
                 pass
             self._kit_carousel_hide_job = None
-        inj.show_kit_carousel(title, detail, hint, image_prev, image_current, image_next, direction=direction)
+        if side == "home":
+            crest = self._home_crest_png_large or self._home_crest_png
+        elif side == "away":
+            crest = self._away_crest_png_large or self._away_crest_png
+        else:
+            crest = ""
+        inj.show_kit_carousel(title, detail, hint, image_prev, image_current, image_next,
+                              direction=direction, crest=crest or "")
         self._kit_carousel_shown_at = time.monotonic()
         self._kit_carousel_hide_job = self.after(4000, self._hide_kit_hotkey_notification)
 
     def _hide_kit_hotkey_notification(self) -> None:
         self._kit_carousel_hide_job = None
-        self._kit_carousel_ctx = None
         inj = self._d3d_injector
         if inj is not None:
             inj.hide_kit_carousel()

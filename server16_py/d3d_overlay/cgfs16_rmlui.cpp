@@ -72,6 +72,7 @@ const wchar_t *RmlOverlay_KitCarouselHint();
 const wchar_t *RmlOverlay_KitCarouselImagePrev();
 const wchar_t *RmlOverlay_KitCarouselImageCurrent();
 const wchar_t *RmlOverlay_KitCarouselImageNext();
+const wchar_t *RmlOverlay_KitCarouselCrest();
 int RmlOverlay_KitCarouselCycleSeq();
 int RmlOverlay_KitCarouselDirection();
 // Must match MAX_STADIUM_PICKER_ITEMS in cgfs16_overlay.cpp / d3d_injector.py.
@@ -1416,6 +1417,8 @@ static Rml::Element         *g_kcHint   = nullptr;
 static Rml::Element         *g_kcImgPrev    = nullptr;
 static Rml::Element         *g_kcImgCurrent = nullptr;
 static Rml::Element         *g_kcImgNext    = nullptr;
+static Rml::Element         *g_kcCrest      = nullptr;
+static wchar_t                g_kcCrestPathLoaded[MAX_IMG] = {};
 static wchar_t                g_kcImgPrevPathLoaded[MAX_IMG]    = {};
 static wchar_t                g_kcImgCurrentPathLoaded[MAX_IMG] = {};
 static wchar_t                g_kcImgNextPathLoaded[MAX_IMG]    = {};
@@ -1946,6 +1949,7 @@ static bool EnsureInit(ID3D11Device *dev, int vpW, int vpH) {
     g_kcImgPrev    = g_kitCarouselDoc->GetElementById("img-prev");
     g_kcImgCurrent = g_kitCarouselDoc->GetElementById("img-current");
     g_kcImgNext    = g_kitCarouselDoc->GetElementById("img-next");
+    g_kcCrest      = g_kitCarouselDoc->GetElementById("crest");
 
     g_spHeader = g_stadiumPickerDoc->GetElementById("header");
     g_spCloseBtn = g_stadiumPickerDoc->GetElementById("close-btn");
@@ -2176,6 +2180,45 @@ static void SyncKitCarouselSlot(Rml::Element *img, wchar_t *pathLoaded, const wc
     }
 }
 
+// The kit carousel's legend may name gamepad button pictures as {gp:name}
+// (app_overlay._rml_pad_icon): each becomes an <img> of
+// gamepad_icon_dir/name.png. Spelled out here, as an ABSOLUTE path, because
+// a relative src in markup falls back to the white texture (see the app
+// icon's comment where the documents are loaded) and the 255-char
+// kit_carousel_hint has no room for absolute paths. A name that isn't
+// [a-z0-9_], or no icon dir yet, leaves the plain name.
+static std::wstring ExpandGamepadIconTokens(const wchar_t *text, const wchar_t *gpDir) {
+    std::wstring out;
+    const wchar_t *p = text;
+    while (*p) {
+        const wchar_t *start = wcsstr(p, L"{gp:");
+        const wchar_t *end = start ? wcschr(start + 4, L'}') : nullptr;
+        if (!start || !end) { out += p; break; }
+        out.append(p, (size_t)(start - p));
+        std::wstring name(start + 4, (size_t)(end - (start + 4)));
+        bool valid = !name.empty() && name.size() < 32;
+        for (wchar_t c : name)
+            if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_')) valid = false;
+        if (valid && gpDir && gpDir[0]) {
+            size_t dirLen = wcslen(gpDir);
+            bool hasSlash = gpDir[dirLen - 1] == L'\\' || gpDir[dirLen - 1] == L'/';
+            out += L"<img src=\"";
+            out += gpDir;
+            if (!hasSlash) out += L"\\";
+            out += name;
+            out += L".png\"/>";
+        } else {
+            out += name;
+        }
+        p = end + 1;
+    }
+    return out;
+}
+
+// Last legend markup put in #hint (with the icon dir it was expanded
+// against): SetInnerRML rebuilds the <img> elements, so only on a change.
+static std::wstring g_kcHintLoaded;
+
 // Owns the kit-cycling carousel's full per-frame lifecycle — mirrors
 // SyncStadiumPanel almost exactly (same open/close animation shape, same
 // right-align math), just against its own doc/elements/flags.
@@ -2227,7 +2270,30 @@ static void SyncKitCarousel(int vpW, int topPx, bool visible) {
 
     if (g_kcTitle)  g_kcTitle->SetInnerRML(WideToUtf8(RmlOverlay_KitCarouselTitle()));
     if (g_kcDetail) g_kcDetail->SetInnerRML(WideToUtf8(RmlOverlay_KitCarouselDetail()));
-    if (g_kcHint)   g_kcHint->SetInnerRML(WideToUtf8(RmlOverlay_KitCarouselHint()));
+    if (g_kcHint) {
+        std::wstring hint = ExpandGamepadIconTokens(RmlOverlay_KitCarouselHint(), RmlOverlay_GamepadIconDir());
+        if (hint != g_kcHintLoaded) {
+            g_kcHintLoaded = hint;
+            g_kcHint->SetInnerRML(WideToUtf8(hint.c_str()));
+        }
+    }
+    // The stepped side's crest: reloaded only when the path changes (same
+    // guard as the slots), hidden when Python sends none. No fade of its own:
+    // it changes with the side, at most once per step.
+    {
+        const wchar_t *crest = RmlOverlay_KitCarouselCrest();
+        if (wcscmp(crest, g_kcCrestPathLoaded) != 0) {
+            wcscpy_s(g_kcCrestPathLoaded, MAX_IMG, crest);
+            if (g_kcCrest) {
+                if (crest[0]) {
+                    g_kcCrest->SetAttribute("src", WideToUtf8(crest));
+                    g_kcCrest->SetProperty("display", "inline-block");
+                } else {
+                    g_kcCrest->SetProperty("display", "none");
+                }
+            }
+        }
+    }
 
     // A fresh F7-F10 cycle (show_kit_carousel bumped the seq since last
     // frame) slides whichever slots changed in the direction of travel —

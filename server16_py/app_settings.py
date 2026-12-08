@@ -79,9 +79,9 @@ class SettingsMixin:
                 except Exception as exc:
                     self.log("Movie runtime (stadium error) error", exc)
             elif kind == "kit_cycled":
-                _, side, team_id, kittype_code, direction, tourn_id, result, png_path = event
+                _, side, team_id, kittype_code, direction, tourn_id, result, images = event
                 self._kit_cycle_task_running = False
-                self._show_kit_hotkey_notification(side, team_id, kittype_code, direction, tourn_id, result, png_path)
+                self._show_kit_hotkey_notification(side, team_id, kittype_code, direction, tourn_id, result, images)
             elif kind == "team_combo_cycled":
                 _, side, team_id, direction, detail, images = event
                 self._kit_cycle_task_running = False

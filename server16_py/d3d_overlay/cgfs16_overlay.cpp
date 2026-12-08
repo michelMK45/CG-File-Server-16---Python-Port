@@ -313,6 +313,10 @@ struct OverlayShared {
     // Kits tab, Team Kits editor — see KitEditorShared above. Kept as the
     // last field so the layout of everything before it is untouched.
     KitEditorShared kit_editor;
+    // Kit carousel: abs path to the stepped side's crest PNG (empty = no
+    // crest). Appended after kit_editor (2026-12-08) so every earlier offset
+    // stays put; set by show_kit_carousel() before it bumps the cycle seq.
+    wchar_t kit_carousel_crest[MAX_IMG];
 };
 
 static HANDLE        g_hMap  = NULL;
@@ -404,6 +408,7 @@ const wchar_t *RmlOverlay_KitCarouselHint()    { return g_data ? g_data->kit_car
 const wchar_t *RmlOverlay_KitCarouselImagePrev()    { return g_data ? g_data->kit_carousel_image_prev    : L""; }
 const wchar_t *RmlOverlay_KitCarouselImageCurrent() { return g_data ? g_data->kit_carousel_image_current : L""; }
 const wchar_t *RmlOverlay_KitCarouselImageNext()    { return g_data ? g_data->kit_carousel_image_next    : L""; }
+const wchar_t *RmlOverlay_KitCarouselCrest()        { return g_data ? g_data->kit_carousel_crest         : L""; }
 int RmlOverlay_KitCarouselCycleSeq() {
     return g_data ? (int)InterlockedCompareExchange(&g_data->kit_carousel_cycle_seq, 0, 0) : 0;
 }

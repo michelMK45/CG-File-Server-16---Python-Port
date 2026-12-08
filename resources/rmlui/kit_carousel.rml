@@ -32,6 +32,18 @@ body {
 #textcol { display: block; position: absolute; left: 18px; top: 18px; width: 250px; }
 #title  { display: block; font-size: 17px; color: #4FACFE; margin-bottom: 8px; }
 #detail { display: block; font-size: 15px; font-weight: bold; color: #FFFFFF; }
+/* The stepped side's crest (set from C++, SyncKitCarousel), centred in the
+   free space between the text and the legend. */
+#crestbox {
+    display: block;
+    position: absolute;
+    left: 18px;
+    top: 92px;
+    width: 250px;
+    height: 104px;
+    text-align: center;
+}
+#crest { max-width: 104px; max-height: 104px; }
 #hint {
     display: block;
     position: absolute;
@@ -41,6 +53,8 @@ body {
     font-size: 12px;
     color: #6E88AC;
 }
+/* Gamepad button pictures in the legend (app_overlay._rml_pad_icon). */
+#hint img { width: 20px; height: 20px; vertical-align: middle; }
 /* Vertical 3-slot carousel: the currently-selected kit sits centered and at
    full opacity; the previous/next kit in the cycle order sit above/below it,
    smaller and faded — fixed slot geometry/opacity baked into RCSS here (same
@@ -77,6 +91,7 @@ body {
 <div id="title">Home: Team</div>
 <div id="detail"></div>
 </div>
+<div id="crestbox"><img id="crest" style="display: none;" /></div>
 <div id="hint"></div>
 <div id="carousel">
 <div id="slot-prev" class="slot"><img id="img-prev" style="display: none;" /></div>

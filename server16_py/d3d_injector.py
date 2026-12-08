@@ -265,6 +265,10 @@ class _OverlayShared(ctypes.Structure):
         # Kits tab, Team Kits editor — see _KitEditorShared / set_kit_editor().
         # Kept as the last field so everything before it keeps its offset.
         ("kit_editor", _KitEditorShared),
+        # Kit carousel: the stepped side's crest PNG (empty = none). Appended
+        # after kit_editor (2026-12-08) so every earlier offset stays put —
+        # MUST match OverlayShared::kit_carousel_crest in cgfs16_overlay.cpp.
+        ("kit_carousel_crest", ctypes.c_wchar * _MAX_IMG),
     ]
 
 
@@ -632,14 +636,16 @@ class D3DOverlayInjector:
 
     def show_kit_carousel(self, title: str, detail: str, hint: str,
                           image_prev: str, image_current: str, image_next: str,
-                          direction: int = 0) -> None:
+                          direction: int = 0, crest: str = "") -> None:
         """Show the kit-cycling carousel notification (F7-F10) — a dedicated
         panel/doc, independent of the stadium-loading show()/update()/hide()
         above, so the two never fight over one shared visible flag.
 
         `direction` (-1 = prev, +1 = next, 0 = no directional slide, e.g. the
         very first reveal) drives which way cgfs16_rmlui.cpp slides the
-        changed slots in — see kit_carousel_cycle_seq's field comment."""
+        changed slots in — see kit_carousel_cycle_seq's field comment.
+        `crest`: the stepped side's crest PNG, drawn under the text (empty =
+        none)."""
         if not self._ready or self._shared is None:
             return
         self._shared.kit_carousel_title         = title[:_MAX_STR - 1]
@@ -648,6 +654,7 @@ class D3DOverlayInjector:
         self._shared.kit_carousel_image_prev    = (image_prev or "")[:_MAX_IMG - 1]
         self._shared.kit_carousel_image_current = (image_current or "")[:_MAX_IMG - 1]
         self._shared.kit_carousel_image_next    = (image_next or "")[:_MAX_IMG - 1]
+        self._shared.kit_carousel_crest         = (crest or "")[:_MAX_IMG - 1]
         self._shared.kit_carousel_direction = int(direction)
         self._shared.kit_carousel_cycle_seq += 1
         # Write visible LAST so the DLL sees consistent data
@@ -1006,6 +1013,7 @@ class D3DOverlayInjector:
         self._shared.kit_carousel_title = ""
         self._shared.kit_carousel_detail = ""
         self._shared.kit_carousel_hint = ""
+        self._shared.kit_carousel_crest = ""
         self._shared.kit_carousel_image_prev = ""
         self._shared.kit_carousel_image_current = ""
         self._shared.kit_carousel_image_next = ""

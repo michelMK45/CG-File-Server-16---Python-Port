@@ -206,13 +206,17 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
         self._overlay_input_mode = "keyboard"
         self._overlay_mouse_last_pos: tuple[int, int] | None = None
         self._kit_hotkey_ready_at = 0.0
-        self._kit_cycle_index: dict[tuple[str, str], int] = {}
         self._kit_cycle_task_running = False
         # F11's fifth step, "Team combination": F7-F10 then step the teams'
         # Kits > Team combinations instead of kit sets of self.kitmix_kittype
         # (see _cycle_kit_type in app_overlay.py). Picking a kit type in the
         # Kits tab turns it off again.
         self._kit_hotkey_team_mode = False
+        # The side the gamepad's picked-side kit hotkeys step (right stick
+        # left / right picks it — _pick_kit_hotkey_side), and whether the
+        # last kit hotkey came from the gamepad (the carousel's legend).
+        self._kit_hotkey_side = "home"
+        self._kit_hotkey_by_pad = False
         # F7-F10 (kit-cycle carousel) and F11 (kit-type change) notifications
         # now render as two independent, stackable panels (see CLAUDE.md's
         # kit-cycling carousel section) — each needs its own hide-timer job
@@ -221,11 +225,6 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
         self._kit_carousel_shown_at = 0.0
         self._kit_type_hide_job = None
         self._kit_type_shown_at = 0.0
-        # (team_id, kittype_code, index) the kit-cycling carousel notification
-        # is currently showing — a prefetched prev/next thumbnail only pushes
-        # a live image update (see _kit_cycle_thumb in app_overlay.py) if this
-        # still matches by the time it finishes rendering in the background.
-        self._kit_carousel_ctx: tuple[str, str, int] | None = None
         # Last-seen menu_event_seq, so _handle_rmlui_menu_event only reacts to
         # a NEW click/scroll event rather than replaying the same one every
         # 80ms tick (see cgfs16_rmlui_menu.cpp's MenuEventListener).

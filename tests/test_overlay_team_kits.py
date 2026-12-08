@@ -806,6 +806,7 @@ class HotkeyInjector(FakeInjector):
         super().__init__()
         self.panels: list[tuple] = []
         self.carousels: list[tuple] = []
+        self.crests: list[str] = []
 
     def is_injected(self) -> bool:
         return True
@@ -813,8 +814,10 @@ class HotkeyInjector(FakeInjector):
     def show(self, title: str, detail: str = "", *_args, **_kwargs) -> None:
         self.panels.append((title, detail))
 
-    def show_kit_carousel(self, title, detail, hint, image_prev, image_current, image_next, direction=0) -> None:
+    def show_kit_carousel(self, title, detail, hint, image_prev, image_current, image_next, direction=0,
+                          crest="") -> None:
         self.carousels.append((title, detail, [image_prev, image_current, image_next], direction))
+        self.crests.append(crest)
 
 
 class FakeKitTypeVar:
@@ -845,10 +848,11 @@ class KitHotkeyTeamCombinationTests(_TeamKitsTestBase):
         app.kitmix_kittype = FakeKitTypeVar(app, "Home")
         app._kitsimple_current_kittype_code = lambda: KIT_TYPES[app.kitmix_kittype.get().lower()]
         app._kit_hotkey_team_mode = False
+        app._kit_hotkey_side = "home"
+        app._kit_hotkey_by_pad = False
         app._kit_cycle_task_running = False
         app._stadium_task_running = False
         app._kit_type_hide_job = app._kit_carousel_hide_job = None
-        app._kit_carousel_ctx = ("stale",)
         app._worker_queue = queue.Queue()
         app._schedule_worker_poll = lambda: None
         app.after = lambda _ms, _fn: "job"
@@ -887,6 +891,47 @@ class KitHotkeyTeamCombinationTests(_TeamKitsTestBase):
         self.assertEqual(self.app.kitmix_kittype.get(), "Home")
         self.assertEqual(self.app.inj.panels[-1][1], "Home")
 
+    def test_picking_a_side_shows_its_carousel_without_changing_anything(self) -> None:
+        self.save_combinations(home=1)
+        self.app._kit_hotkey_team_mode = True
+        self.app._trigger_kit_cycle = mock.Mock(wraps=self.app._trigger_kit_cycle)
+        self.app._pick_kit_hotkey_side("away")
+        self.assertEqual(self.app._kit_hotkey_side, "away")
+        self.app._trigger_kit_cycle.assert_called_once_with("away", 0)
+        self.assertEqual(self.app._worker_queue.get(timeout=30)[1], "away")
+        self.app._kit_cycle_task_running = False
+        self.app._pick_kit_hotkey_side("home")
+        event = self.app._worker_queue.get(timeout=30)
+        self.app._kit_cycle_task_running = False
+        self.app._show_team_combination_notification(*event[1:])
+        title, detail, _images, direction = self.app.inj.carousels[-1]
+        self.assertEqual((title, detail, direction), ("TEAM A: Palmeiras", "2. Night", 0))
+        self.assertEqual(self.app.inj.crests[-1], "home.png")
+        self.assertEqual(self.runtime.load(383).home, 1)                 # nothing saved
+        self.assertEqual(self.app.inj.panels, [])                        # no panel of its own
+
+    def test_the_carousel_legend_follows_the_device_used_last(self) -> None:
+        self.save_combinations()
+        self.app._kit_hotkey_team_mode = True
+        hints = []
+        record = self.app.inj.show_kit_carousel
+
+        def show_kit_carousel(title, detail, hint, *args, **kwargs):
+            hints.append(hint)
+            record(title, detail, hint, *args, **kwargs)
+
+        self.app.inj.show_kit_carousel = show_kit_carousel
+        self.press("home", 1)
+        self.app._kit_hotkey_by_pad = True
+        self.press("home", 1)
+        self.assertEqual(hints[0], "F7/F8 Home · F9/F10 Away · F11 Type")
+        # The gamepad's legend: {gp:name} tokens the DLL turns into pictures of
+        # resources/buttons/gamepad/name.png.
+        self.assertEqual(hints[1], "{gp:rs_lr} Team · {gp:rs_ud} Kit · {gp:lss} Type")
+        icon_dir = Path(app_overlay.__file__).resolve().parent.parent / "resources" / "buttons" / "gamepad"
+        for name in ("rs_lr", "rs_ud", "lss"):
+            self.assertTrue((icon_dir / f"{name}.png").is_file(), name)
+
     def test_a_kit_type_picked_in_the_kits_tab_leaves_team_combination(self) -> None:
         self.app.kitmix_kittype.set("Third")
         self.app._cycle_kit_type()
@@ -905,7 +950,7 @@ class KitHotkeyTeamCombinationTests(_TeamKitsTestBase):
         self.assertEqual((title, detail, direction), ("TEAM A: Palmeiras", "1. Retro", 1))
         self.assertTrue(all(Path(image).is_file() for image in images))   # original kits / Retro / Night
         self.assertEqual(len(set(images)), 3)
-        self.assertIsNone(self.app._kit_carousel_ctx)                   # no kit set refresh lands on it
+        self.assertEqual(self.app.inj.crests[-1], "home.png")             # the stepped side's crest
         self.assertIn("Kit hotkey: team 383 (home) now uses 1. Retro", self.app.logs)
 
         self.assertEqual(self.press("home", 1)[1], "2. Night")
@@ -981,6 +1026,158 @@ class KitHotkeyTeamCombinationTests(_TeamKitsTestBase):
         self.app.HID, self.app.fifaEXE = "383", "default"
         self.assertIsNone(self.press("home", 1))
         self.assertEqual(self.app.inj.carousels, [])
+
+
+class KitHotkeyKitSetTests(_TeamKitsTestBase):
+    """F7-F10 / the right stick on a kit type (not Team combination): Kit
+    Mixer's kit sets (packs) through the real _trigger_kit_cycle, drawn as kit
+    drawings rather than the game's kit-select thumbnails."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        app = self.app
+        app._d3d_menu_visible = False
+        app._d3d_injector = HotkeyInjector()
+        app.kitmix_kittype = FakeKitTypeVar(app, "Home")
+        app._kitsimple_current_kittype_code = lambda: KIT_TYPES[app.kitmix_kittype.get().lower()]
+        app._kit_hotkey_team_mode = False
+        app._kit_hotkey_side = "home"
+        app._kit_hotkey_by_pad = False
+        app._kit_cycle_task_running = False
+        app._stadium_task_running = False
+        app._kit_type_hide_job = app._kit_carousel_hide_job = None
+        app._worker_queue = queue.Queue()
+        app._schedule_worker_poll = lambda: None
+        app.after = lambda _ms, _fn: "job"
+        app.after_cancel = lambda _job: None
+        packs = Path(self._tmp.name) / "packs"
+        packs.mkdir()
+        self.sets = []
+        for name in ("Retro", "Night"):
+            path = packs / f"{name}.rx3"
+            path.write_bytes(name.encode())
+            self.sets.append({"tourn_id": name, "kit_path": path, "kitui_path": None, "numbers_missing_reason": None})
+        self.live_dir = self.runtime.kit_dir()
+        self.calls: list = []
+        app.kit_mixer = SimpleNamespace(
+            list_kit_sets=lambda _team, _kittype: list(self.sets),
+            live_kittype_for=lambda kittype: "0" if kittype == "3" else kittype,
+            live_kit_path=self.live_kit,
+            backup_path=self.backup,
+            apply_kit_set_linked=self.apply,
+            restore_kit_type_linked=self.restore,
+        )
+
+    # Kit Mixer's file side, as KitMixRuntime does it: the original is backed
+    # up once, a kit set's kit file is copied as is, a restore puts it back.
+    def live_kit(self, team, kittype) -> Path:
+        return self.live_dir / f"kit_{team}_{kittype}_0.rx3"
+
+    @staticmethod
+    def backup(path: Path) -> Path:
+        return path.with_name(f"{path.stem}.original{path.suffix}")
+
+    def apply(self, team, kittype, tourn) -> dict:
+        self.calls.append(("apply", team, tourn))
+        live = self.live_kit(team, "0" if kittype == "3" else kittype)
+        if not self.backup(live).exists():
+            self.backup(live).write_bytes(live.read_bytes() if live.exists() else b"")
+        live.write_bytes(next(e for e in self.sets if e["tourn_id"] == tourn)["kit_path"].read_bytes())
+        return {}
+
+    def restore(self, team, kittype) -> dict:
+        self.calls.append(("restore", team))
+        live = self.live_kit(team, kittype)
+        backup = self.backup(live)
+        live.write_bytes(backup.read_bytes())
+        backup.unlink()
+        return {}
+
+    def step(self, side: str, direction: int):
+        self.app._trigger_kit_cycle(side, direction)
+        event = self.app._worker_queue.get(timeout=30)
+        self.assertEqual(event[0], "kit_cycled")
+        self.app._kit_cycle_task_running = False
+        self.app._show_kit_hotkey_notification(*event[1:])
+        return self.app.inj.carousels[-1]
+
+    def test_the_carousel_shows_kit_drawings_of_the_packs(self) -> None:
+        title, detail, images, direction = self.step("home", 1)   # from the original kit
+        self.assertEqual(self.calls, [("apply", "383", "Retro")])
+        self.assertEqual((title, detail, direction), ("TEAM A: Palmeiras", "Kit: Retro", 1))
+        self.assertEqual(self.app.inj.crests[-1], "home.png")
+        # original / Retro / Night, each a kit drawing (kit_classic_art's cache), not a kitui render
+        self.assertEqual(len(set(images)), 3)
+        for image in images:
+            self.assertTrue(Path(image).is_file(), image)
+            self.assertTrue(Path(image).name.startswith("kit_v"), image)
+
+    def test_picking_a_side_shows_where_it_is_and_applies_nothing(self) -> None:
+        self.app._pick_kit_hotkey_side("away")
+        event = self.app._worker_queue.get(timeout=30)
+        self.app._kit_cycle_task_running = False
+        self.app._show_kit_hotkey_notification(*event[1:])
+        title, detail, _images, direction = self.app.inj.carousels[-1]
+        self.assertEqual((title, detail, direction), ("TEAM B: Santos", EN["kitsimple.hotkey_detail_default"], 0))
+        self.assertEqual(self.app.inj.crests[-1], "away.png")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.app.inj.panels, [])
+        self.assertEqual(self.step("away", 1)[1], "Kit: Retro")   # the next step starts from what it showed
+
+    def show(self, side: str):
+        self.app._pick_kit_hotkey_side(side)
+        event = self.app._worker_queue.get(timeout=30)
+        self.app._kit_cycle_task_running = False
+        self.app._show_kit_hotkey_notification(*event[1:])
+        return self.app.inj.carousels[-1]
+
+    def test_a_kit_set_applied_from_the_kits_tab_is_where_the_carousel_starts(self) -> None:
+        self.apply("383", "0", "Night")                            # the Kits tab, not a hotkey
+        self.calls.clear()
+        self.assertEqual(self.show("home")[1], "Kit: Night")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.step("home", 1)[1], EN["kitsimple.hotkey_detail_default"])   # wraps to the original
+        self.assertEqual(self.calls, [("restore", "383")])
+        self.apply("383", "0", "Retro")                            # the Kits tab again, between two steps
+        self.assertEqual(self.step("home", 1)[1], "Kit: Night")    # from Retro, not from the original
+
+    def test_a_kit_that_is_no_kit_set_shows_as_it_is_and_steps_to_the_original(self) -> None:
+        live = self.live_kit("383", "0")
+        self.backup(live).write_bytes(live.read_bytes())
+        live.write_bytes(b"an Advanced tab mix")
+        title, detail, images, _direction = self.show("home")
+        self.assertEqual(detail, EN["kitsimple.hotkey_detail_custom"])
+        self.assertTrue(all(Path(image).is_file() for image in images))      # Night / the mix / original
+        self.assertEqual(len(set(images)), 3)
+        self.assertEqual(self.step("home", 1)[1], EN["kitsimple.hotkey_detail_default"])
+        self.assertEqual(self.calls, [("restore", "383")])
+
+    def test_the_live_kit_set_is_read_from_the_files(self) -> None:
+        options = [None, *self.sets]
+        live = self.live_kit("383", "0")
+        self.assertEqual(self.app._live_kit_set_index("383", "0", options), 0)       # no backup: original
+        self.apply("383", "0", "Night")
+        self.assertEqual(self.app._live_kit_set_index("383", "0", options), 2)
+        live.write_bytes(self.backup(live).read_bytes())                              # same bytes as the original
+        self.assertEqual(self.app._live_kit_set_index("383", "0", options), 0)
+        live.write_bytes(b"other")
+        self.assertIsNone(self.app._live_kit_set_index("383", "0", options))
+
+    def test_the_original_kit_is_drawn_from_kit_mixers_backup_while_a_pack_is_live(self) -> None:
+        live = self.live_dir / "kit_383_0_0.rx3"
+        backup = live.with_name("kit_383_0_0.original.rx3")
+        self.assertEqual(self.app._kit_set_art_source("383", "0", None), live)        # nothing applied yet
+        backup.write_bytes(b"original")
+        self.assertEqual(self.app._kit_set_art_source("383", "0", None), backup)
+        backup.write_bytes(b"")                                                       # no loose original
+        self.assertIsNone(self.app._kit_set_art_source("383", "0", None))
+        self.assertEqual(self.app._kit_set_art_source("383", "0", self.sets[1]), self.sets[1]["kit_path"])
+
+    def test_with_one_pack_the_other_choice_is_drawn_once(self) -> None:
+        del self.sets[1]
+        images = self.step("home", 1)[2]
+        self.assertEqual(images[0], "")
+        self.assertTrue(images[1] and images[2])
 
 
 class KitEditorSharedMemoryTests(unittest.TestCase):
