@@ -30,6 +30,7 @@
 #include <tlhelp32.h>
 
 #include "cgfs16_rmlui.h"
+#include "ui_pipeline_state.h"
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -852,6 +853,20 @@ static HRESULT WINAPI HookedPresent(IDXGISwapChain *sc, UINT syncInterval, UINT 
             if (SUCCEEDED(sc->GetDevice(__uuidof(ID3D11Device), (void**)&dev))) {
                 ID3D11DeviceContext *ctx = nullptr;
                 dev->GetImmediateContext(&ctx);
+                // Draw with the native context and the device that owns it
+                // (see ui_pipeline_state.h): ReShade 0.16 caches OM state in
+                // its Context1 wrapper. Same pair every frame, so RmlUi's
+                // device resources (created on the first frame) always match.
+                ID3D11Device *proxyDev = dev;
+                ID3D11DeviceContext *proxyCtx = ctx;
+                cgfs16::UseNativeDeviceContext(dev, ctx);
+                static bool s_nativeLogged = false;
+                if (!s_nativeLogged) {
+                    s_nativeLogged = true;
+                    Log("[Present] draw context: swapchain dev=%p ctx=%p -> native dev=%p ctx=%p%s",
+                        proxyDev, proxyCtx, dev, ctx,
+                        (dev != proxyDev || ctx != proxyCtx) ? " (proxy bypassed)" : "");
+                }
                 RmlOverlay_RenderFrame(sc, dev, ctx);
                 ctx->Release(); dev->Release();
             }

@@ -24,6 +24,7 @@
 
 #include "cgfs16_rmlui.h"
 #include "cgfs16_rmlui_menu.h"
+#include "ui_pipeline_state.h"
 
 #include <objbase.h>     // CoInitializeEx (WIC, via LoadWICTexture, needs COM on this thread)
 #include <d3dcompiler.h>
@@ -2319,6 +2320,86 @@ static void SyncKitCarousel(int vpW, int topPx, bool visible) {
     ApplyKitCarouselSlotFade(g_kcImgNext, KC_SLOT_NEXT);
 }
 
+// Overlay-owned D3D11 state object (ui_pipeline_state.h). Only touched from
+// RmlOverlay_RenderFrame, i.e. from HookedPresent under g_drawCs; never
+// released (same no-cleanup-at-detach policy as the rest of this DLL).
+static cgfs16::UiPipelineState g_uiState;
+static bool g_uiStateLastIsolated = false;
+static bool g_uiStateLogged = false;
+
+// Fallback when the runtime cannot swap device-context states: the 12-item
+// binding backup validated in Phase 0 (the 11-item pattern used elsewhere in
+// this DLL, plus the index buffer, since RmlUi's RenderGeometry uses
+// DrawIndexed). Known gaps, accepted only for this fallback: VS/PS constant
+// buffers, scissor rects and GS/HS/DS shaders are not saved.
+struct LegacyStateBackup {
+    ID3D11RenderTargetView *rtv[8] = {};
+    ID3D11DepthStencilView *dsv = nullptr;
+    D3D11_VIEWPORT vp = {};
+    UINT nVP = 1;
+    ID3D11BlendState *bs = nullptr;
+    float bf[4] = {};
+    UINT sm = 0;
+    ID3D11RasterizerState *rs = nullptr;
+    ID3D11DepthStencilState *dss = nullptr;
+    UINT sRef = 0;
+    ID3D11VertexShader *vs = nullptr;
+    ID3D11PixelShader *ps = nullptr;
+    ID3D11InputLayout *il = nullptr;
+    D3D11_PRIMITIVE_TOPOLOGY topo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    ID3D11ShaderResourceView *srv = nullptr;
+    ID3D11SamplerState *samp = nullptr;
+    ID3D11Buffer *vb = nullptr;
+    UINT vbStride = 0, vbOffset = 0;
+    ID3D11Buffer *ib = nullptr;
+    DXGI_FORMAT ibFormat = DXGI_FORMAT_UNKNOWN;
+    UINT ibOffset = 0;
+
+    void Save(ID3D11DeviceContext *ctx) {
+        ctx->OMGetRenderTargets(8, rtv, &dsv);
+        ctx->RSGetViewports(&nVP, &vp);
+        ctx->OMGetBlendState(&bs, bf, &sm);
+        ctx->RSGetState(&rs);
+        ctx->OMGetDepthStencilState(&dss, &sRef);
+        ctx->VSGetShader(&vs, nullptr, nullptr);
+        ctx->PSGetShader(&ps, nullptr, nullptr);
+        ctx->IAGetInputLayout(&il);
+        ctx->IAGetPrimitiveTopology(&topo);
+        ctx->PSGetShaderResources(0, 1, &srv);
+        ctx->PSGetSamplers(0, 1, &samp);
+        ctx->IAGetVertexBuffers(0, 1, &vb, &vbStride, &vbOffset);
+        ctx->IAGetIndexBuffer(&ib, &ibFormat, &ibOffset);
+    }
+
+    void Restore(ID3D11DeviceContext *ctx) {
+        ctx->OMSetRenderTargets(8, rtv, dsv);
+        ctx->RSSetViewports(1, &vp);
+        ctx->OMSetBlendState(bs, bf, sm);
+        ctx->RSSetState(rs);
+        ctx->OMSetDepthStencilState(dss, sRef);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->PSSetShader(ps, nullptr, 0);
+        ctx->IASetInputLayout(il);
+        ctx->IASetVertexBuffers(0, 1, &vb, &vbStride, &vbOffset);
+        ctx->IASetIndexBuffer(ib, ibFormat, ibOffset);
+        ctx->IASetPrimitiveTopology(topo);
+        ctx->PSSetShaderResources(0, 1, &srv);
+        ctx->PSSetSamplers(0, 1, &samp);
+        for (auto *r : rtv) if (r) r->Release();
+        if (dsv) dsv->Release();
+        if (bs) bs->Release();
+        if (rs) rs->Release();
+        if (dss) dss->Release();
+        if (vs) vs->Release();
+        if (ps) ps->Release();
+        if (il) il->Release();
+        if (vb) vb->Release();
+        if (ib) ib->Release();
+        if (srv) srv->Release();
+        if (samp) samp->Release();
+    }
+};
+
 void RmlOverlay_RenderFrame(IDXGISwapChain *sc, ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     if (!sc || !dev || !ctx) return;
 
@@ -2454,44 +2535,24 @@ void RmlOverlay_RenderFrame(IDXGISwapChain *sc, ID3D11Device *dev, ID3D11DeviceC
     bb->Release();
     if (!rtv) return;
 
-    // ── Save D3D11 state — the same 12-item pattern validated in Phase 0
-    // (the existing 11-item pattern used elsewhere in this DLL, plus the
-    // index buffer, since RmlUi's RenderGeometry uses DrawIndexed and
-    // nothing else in this DLL ever binds one).
-    ID3D11RenderTargetView *oldRTV[8] = {};
-    ID3D11DepthStencilView *oldDSV = nullptr;
-    ctx->OMGetRenderTargets(8, oldRTV, &oldDSV);
-    D3D11_VIEWPORT oldVP = {};
-    UINT nVP = 1;
-    ctx->RSGetViewports(&nVP, &oldVP);
-    ID3D11BlendState *oldBS = nullptr;
-    float oldBF[4] = {};
-    UINT oldSM = 0;
-    ctx->OMGetBlendState(&oldBS, oldBF, &oldSM);
-    ID3D11RasterizerState *oldRS = nullptr;
-    ctx->RSGetState(&oldRS);
-    ID3D11DepthStencilState *oldDSS = nullptr;
-    UINT oldSRef = 0;
-    ctx->OMGetDepthStencilState(&oldDSS, &oldSRef);
-    ID3D11VertexShader *oldVS = nullptr;
-    ctx->VSGetShader(&oldVS, nullptr, nullptr);
-    ID3D11PixelShader *oldPS = nullptr;
-    ctx->PSGetShader(&oldPS, nullptr, nullptr);
-    ID3D11InputLayout *oldIL = nullptr;
-    ctx->IAGetInputLayout(&oldIL);
-    D3D11_PRIMITIVE_TOPOLOGY oldTopo;
-    ctx->IAGetPrimitiveTopology(&oldTopo);
-    ID3D11ShaderResourceView *oldSRV = nullptr;
-    ctx->PSGetShaderResources(0, 1, &oldSRV);
-    ID3D11SamplerState *oldSamp = nullptr;
-    ctx->PSGetSamplers(0, 1, &oldSamp);
-    ID3D11Buffer *oldVBuf = nullptr;
-    UINT oldVBStride = 0, oldVBOffset = 0;
-    ctx->IAGetVertexBuffers(0, 1, &oldVBuf, &oldVBStride, &oldVBOffset);
-    ID3D11Buffer *oldIB = nullptr;
-    DXGI_FORMAT oldIBFormat = DXGI_FORMAT_UNKNOWN;
-    UINT oldIBOffset = 0;
-    ctx->IAGetIndexBuffer(&oldIB, &oldIBFormat, &oldIBOffset);
+    // ── Isolate the game's D3D11 state ───────────────────────────────────
+    // Preferred: swap in the overlay's own ID3DDeviceContextState (see
+    // ui_pipeline_state.h) so the game's whole state is parked untouched and
+    // comes back exactly as it was, including what the binding-by-binding
+    // backup below never covered (VS/PS constant buffers, scissor rects,
+    // GS/HS/DS shaders). The renderer rebinds everything it needs per draw,
+    // so starting from a cleared state is fine. Fallback (no Context1/Device1
+    // support): the old 12-item save/restore.
+    bool isolated = g_uiState.enter(ctx);
+    if (isolated != g_uiStateLastIsolated || !g_uiStateLogged) {
+        Log("[RmlOverlay] draw state: %s (enters=%u restores=%u unsupported=%u hr=0x%08X)",
+            isolated ? "isolated ID3DDeviceContextState" : "legacy save/restore",
+            g_uiState.enters, g_uiState.restores, g_uiState.unsupported, (unsigned)g_uiState.error);
+        g_uiStateLastIsolated = isolated;
+        g_uiStateLogged = true;
+    }
+    LegacyStateBackup legacy;
+    if (!isolated) legacy.Save(ctx);
 
     // Binds rtv (+ the box-shadow clip-mask stencil buffer) as the render
     // target and remembers rtv for PopLayer() to restore whenever the
@@ -2536,32 +2597,11 @@ void RmlOverlay_RenderFrame(IDXGISwapChain *sc, ID3D11Device *dev, ID3D11DeviceC
 
     g_renderIf->EndFrame();
 
-    // ── Restore D3D11 state ──────────────────────────────────────────────
-    ctx->OMSetRenderTargets(8, oldRTV, oldDSV);
-    ctx->RSSetViewports(1, &oldVP);
-    ctx->OMSetBlendState(oldBS, oldBF, oldSM);
-    ctx->RSSetState(oldRS);
-    ctx->OMSetDepthStencilState(oldDSS, oldSRef);
-    ctx->VSSetShader(oldVS, nullptr, 0);
-    ctx->PSSetShader(oldPS, nullptr, 0);
-    ctx->IASetInputLayout(oldIL);
-    ctx->IASetVertexBuffers(0, 1, &oldVBuf, &oldVBStride, &oldVBOffset);
-    ctx->IASetIndexBuffer(oldIB, oldIBFormat, oldIBOffset);
-    ctx->IASetPrimitiveTopology(oldTopo);
-    ctx->PSSetShaderResources(0, 1, &oldSRV);
-    ctx->PSSetSamplers(0, 1, &oldSamp);
-    for (auto *r : oldRTV) if (r) r->Release();
-    if (oldDSV) oldDSV->Release();
-    if (oldBS) oldBS->Release();
-    if (oldRS) oldRS->Release();
-    if (oldDSS) oldDSS->Release();
-    if (oldVS) oldVS->Release();
-    if (oldPS) oldPS->Release();
-    if (oldIL) oldIL->Release();
-    if (oldVBuf) oldVBuf->Release();
-    if (oldIB) oldIB->Release();
-    if (oldSRV) oldSRV->Release();
-    if (oldSamp) oldSamp->Release();
+    // ── Give the game its D3D11 state back ───────────────────────────────
+    // leave() clears the overlay state's own bindings before swapping, so the
+    // parked overlay state never holds the backbuffer RTV across a resize.
+    if (isolated) g_uiState.leave();
+    else legacy.Restore(ctx);
     rtv->Release();
 }
 
