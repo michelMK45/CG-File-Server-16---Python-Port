@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import tkinter as tk
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from server16_py import app_logging
 from server16_py.app_logging import LogMixin
 
 
@@ -60,6 +63,67 @@ class LogExcInfoContractTests(unittest.TestCase):
             if "exc_info=True" in text:
                 offenders.append(str(path.relative_to(repo_root)))
         self.assertEqual(offenders, [])
+
+
+class LogBoundsTests(unittest.TestCase):
+    """server16.log and the Log tab stay bounded; the file keeps the session
+    header and the newest lines, the Log tab the newest lines."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.app = FakeLoggerApp(Path(self._tmp.name) / "server16.log")
+        self.app.log_path.write_text("Mapped executable: x\n", encoding="utf-8")
+        self.app._runtime_log_header = "Mapped executable: x\n"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_file_over_the_limit_keeps_header_marker_and_newest_lines(self) -> None:
+        with mock.patch.object(app_logging, "LOG_FILE_MAX_BYTES", 4000), \
+                mock.patch.object(app_logging, "LOG_FILE_KEEP_BYTES", 1000):
+            for i in range(200):
+                self.app.log(f"line {i:04d} " + "x" * 20)
+        text = self.app.log_path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "Mapped executable: x")
+        self.assertIn("Log trimmed: oldest", text)
+        self.assertTrue(lines[-1].endswith("line 0199 " + "x" * 20))
+        self.assertNotIn("line 0000", text)
+        self.assertLess(self.app.log_path.stat().st_size, 4000 + 200)
+        # Every kept line is whole (the cut lands on a line start).
+        for line in lines[2:]:
+            self.assertRegex(line, r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] line \d{4} x{20}$")
+
+    def test_file_under_the_limit_is_untouched(self) -> None:
+        for i in range(50):
+            self.app.log(f"line {i}")
+        text = self.app.log_path.read_text(encoding="utf-8")
+        self.assertNotIn("Log trimmed", text)
+        self.assertIn("line 0", text)
+
+    def test_log_tab_keeps_only_the_newest_lines(self) -> None:
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"no Tk: {exc}")
+        try:
+            widget = tk.Text(root)
+            self.app.log_widget = widget
+            self.app._log_filter_pointer_trace = False
+            self.app._log_filter_discord_rpc = False
+            self.app._log_autofollow = True
+            with mock.patch.object(app_logging, "LOG_WIDGET_MAX_LINES", 100), \
+                    mock.patch.object(app_logging, "LOG_WIDGET_TRIM_SLACK", 20):
+                for i in range(300):
+                    self.app.log(f"entry {i}")
+            lines = widget.get("1.0", "end-1c").splitlines()
+            self.assertLessEqual(len(lines), 120)
+            self.assertGreaterEqual(len(lines), 100)
+            self.assertTrue(lines[-1].endswith("entry 299"))
+            # The file still has everything.
+            self.assertIn("entry 0\n", self.app.log_path.read_text(encoding="utf-8"))
+        finally:
+            root.destroy()
 
 
 if __name__ == "__main__":
