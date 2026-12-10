@@ -15,6 +15,7 @@ from .file_tools import (
     install_tracked_selection,
     list_pack_files,
     restore_tracked_files,
+    tracked_names,
 )
 from .kit_mixer import run_fifalibrary_worker
 from .match_asset_ids import engine_id, plan_pack_remap, read_lua_id_maps
@@ -350,21 +351,45 @@ class AssetRuntime:
     def _is_scoreboard_game_file(rel: str) -> bool:
         return rel.split("/", 1)[0].lower() == "game"
 
+    # The TV logo step (copy_tvlogo, run just before the scoreboard) owns this file:
+    # never tracked, or restoring a pack's "original" would land on the fresh TV logo.
+    _TVLOGO_GAME_FILE = "game/overlays/overlay_9105.big"
+
+    def _scoreboard_baseline_names(self) -> set[str]:
+        """Lower-cased 'game/...' names of FSW/ScoreBoard, the baseline that
+        apply_scoreboard_runtime copies over data/ui/game before every pack."""
+        baseline = self.app.exedir / "FSW" / "ScoreBoard"
+        if not baseline.is_dir():
+            return set()
+        return {f"game/{rel}".lower() for rel in list_pack_files(baseline)}
+
     def _install_scoreboard_pack(self, src_dir: Path) -> None:
         """Copies a scoreboard pack (folder, or extracted archive) into data/ui.
 
-        game/ is copied as before: FSW/ScoreBoard resets it on every apply.
-        Everything else (imgassets/ crests, fonts/, ...) used to stay in data/ui
-        for good, so a competition's special crests showed in FIFA's menus and
-        later matches (forum request 2026-11-13). Those files are now installed
+        game/ files that FSW/ScoreBoard also has are copied as before: the
+        baseline resets them on every apply. Every other file is installed
         tracked (backup in FSW/.scoreboard_ui_backup) and put back once a later
-        apply no longer wants them; FSW/ScoreBoardDefaults is then laid down
-        under the pack."""
+        apply no longer wants it: imgassets/ crests, fonts/, ... (forum request
+        2026-11-13: a competition's crests stayed in FIFA's menus for good), and
+        since 2026-12-10 also game/ files the baseline doesn't reset, e.g.
+        globalcomponents/overlaycomponents_9/overlaycomponents_107.big. Those used
+        to stay behind and mix into the next pack's scoreboard, and a file another
+        mod ships there was overwritten for good (idea from the FIFA Friends fork,
+        0.2.40, which publishes "one complete scoreboard"). The TV logo file stays
+        untracked. FSW/ScoreBoardDefaults is then laid down under the pack."""
         app = self.app
         names = list_pack_files(src_dir)
-        if (src_dir / "game").is_dir():
-            copy(src_dir / "game", app.Scoredata / "game")
-        selection = {rel: src_dir / rel for rel in names if not self._is_scoreboard_game_file(rel)}
+        baseline = self._scoreboard_baseline_names()
+        plain = [
+            rel for rel in names
+            if self._is_scoreboard_game_file(rel)
+            and (rel.lower() in baseline or rel.lower() == self._TVLOGO_GAME_FILE)
+        ]
+        for rel in plain:
+            copy_if_exists(src_dir / rel, app.Scoredata / rel)
+        plain_keys = {rel.lower() for rel in plain}
+        selection = {rel: src_dir / rel for rel in names if rel.lower() not in plain_keys}
+        tracked_game = sum(1 for rel in selection if self._is_scoreboard_game_file(rel))
         started = time.perf_counter()
         try:
             installed = install_tracked_selection(
@@ -373,19 +398,25 @@ class AssetRuntime:
         except OSError as exc:
             # The rest went through; a locked crest must not drop the scoreboard.
             installed = []
-            app.log(f"Scoreboard runtime: some data/ui files outside game/ were not installed: {exc}")
+            app.log(f"Scoreboard runtime: some data/ui files were not installed (tracked): {exc}")
         if installed:
             # the time: this runs on the Tk thread before Movie/Adboard (1.8.0 slow-loading report)
-            app.log(f"Scoreboard runtime: {len(installed)} data/ui file(s) outside game/ installed (tracked) "
+            app.log(f"Scoreboard runtime: {len(installed)} data/ui file(s) installed tracked "
+                    f"({tracked_game} under game/ not reset by FSW/ScoreBoard) "
                     f"in {time.perf_counter() - started:.2f} s")
         self._apply_scoreboard_defaults(skip={rel.lower() for rel in selection})
 
-    def _restore_scoreboard_ui(self, reason: str, *, apply_defaults: bool = True) -> None:
-        """Puts back the data/ui files an earlier scoreboard pack overwrote outside
-        game/ and deletes the ones it added; then lays down FSW/ScoreBoardDefaults
-        (not with the module off: CGFS then only undoes its own changes)."""
+    def _restore_scoreboard_ui(self, reason: str, *, apply_defaults: bool = True, keep_game: bool = False) -> None:
+        """Puts back the data/ui files an earlier scoreboard pack overwrote and
+        deletes the ones it added; then lays down FSW/ScoreBoardDefaults (not with
+        the module off: CGFS then only undoes its own changes). keep_game leaves
+        the tracked game/ files alone (after a match: the next apply sorts them)."""
+        keep = ()
+        if keep_game:
+            backup = self.app.exedir / "FSW" / self._SCOREBOARD_UI_BACKUP
+            keep = {name for name in tracked_names(backup) if self._is_scoreboard_game_file(name)}
         self._restore_tracked_originals(
-            "Scoreboard", self.app.Scoredata, self._SCOREBOARD_UI_BACKUP, reason
+            "Scoreboard", self.app.Scoredata, self._SCOREBOARD_UI_BACKUP, reason, keep=keep
         )
         if apply_defaults:
             self._apply_scoreboard_defaults(skip=set())
@@ -397,7 +428,8 @@ class AssetRuntime:
         KickOffHub installs whatever that match wants again. Idempotent: with
         nothing tracked it only re-checks FSW/ScoreBoardDefaults by size/mtime."""
         reason = f"left the match: {page_name.rsplit('/', 1)[-1] or page_name}"
-        self._restore_scoreboard_ui(reason, apply_defaults=self.app.module_enabled("ScoreBoard"))
+        # game/ is untouched here, as before game/ files were tracked (2026-12-10).
+        self._restore_scoreboard_ui(reason, apply_defaults=self.app.module_enabled("ScoreBoard"), keep_game=True)
 
     def _apply_scoreboard_defaults(self, skip: set[str]) -> None:
         """Copies FSW/ScoreBoardDefaults/ (optional, same layout as data/ui, e.g.
@@ -525,13 +557,14 @@ class AssetRuntime:
             app.log("Default movie restored")
         self.update_audio_overview()
 
-    def _restore_tracked_originals(self, label: str, target_dir: Path, backup_name: str, reason: str) -> None:
+    def _restore_tracked_originals(self, label: str, target_dir: Path, backup_name: str, reason: str,
+                                   keep=()) -> None:
         """Puts back the game's own files that an earlier <label> pack
         overwrote (and deletes the ones the pack added), from the backup
         install_tracked_files took in FSW/<backup_name>. No-op when nothing is
         tracked."""
         app = self.app
-        restored, failed = restore_tracked_files(target_dir, app.exedir / "FSW" / backup_name)
+        restored, failed = restore_tracked_files(target_dir, app.exedir / "FSW" / backup_name, keep=keep)
         if restored:
             app.log(f"{label} runtime: {restored} original file(s) restored ({reason})")
         if failed:

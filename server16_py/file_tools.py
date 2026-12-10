@@ -612,6 +612,11 @@ def install_tracked_selection(selection: Mapping[str, Path], dst_dir: Path, back
     return installed
 
 
+def tracked_names(backup_dir: Path) -> list[str]:
+    """Relative (lower-cased) names install_tracked_files currently has installed."""
+    return list(_load_tracked_manifest(backup_dir))
+
+
 def restore_tracked_files(dst_dir: Path, backup_dir: Path, keep: Collection[str] = ()) -> tuple[int, list[str]]:
     """Undo install_tracked_files: put each backed-up original back, and delete
     the files that had no original. Entries named in `keep` stay installed.
