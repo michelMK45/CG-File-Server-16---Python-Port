@@ -14,6 +14,8 @@ import zipfile
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
+from .asset_access import make_writable, repair_destination
+
 try:
     import rarfile as _rarmod
     # Windows ships with "tar" (bsdtar); tell rarfile to use it so that
@@ -392,11 +394,34 @@ def _files_match(src: Path, dst: Path) -> bool:
         return False
 
 
+# Optional logger for asset_access repairs (file_tools has no app reference); the app sets
+# it at startup with set_access_logger(app.log). Called as log(message[, exc]).
+_access_log = None
+
+
+def set_access_logger(log) -> None:
+    global _access_log
+    _access_log = log
+
+
+def _copy_with_access_repair(src: Path, dst: Path) -> None:
+    """shutil.copy2, retried once after repairing dst on an access-denied error (read-only
+    attribute or protected DACL, see asset_access). The copy never stays read-only: copy2
+    copies the source's mode, and a read-only pack would block the next overwrite."""
+    try:
+        shutil.copy2(src, dst)
+    except PermissionError:
+        if not repair_destination(dst, _access_log):
+            raise
+        shutil.copy2(src, dst)
+    make_writable(dst)
+
+
 def _copy_file_if_needed(src: Path, dst: Path) -> bool:
     dst.parent.mkdir(parents=True, exist_ok=True)
     if _files_match(src, dst):
         return False
-    shutil.copy2(src, dst)
+    _copy_with_access_repair(src, dst)
     return True
 
 
@@ -437,16 +462,24 @@ def copy_file_atomic(src: Path, dst: Path, *, retries: int = 8) -> bool:
         return False
     tmp = dst.with_name(f".{dst.name}.server16_tmp")
     last_exc: OSError | None = None
+    access_repaired = False
     for attempt in range(1, retries + 1):
         try:
             tmp.unlink(missing_ok=True)
             shutil.copy2(src, tmp)
+            # copy2 copies a read-only source's mode; dst must stay overwritable.
+            make_writable(tmp)
             if tmp.stat().st_size != src.stat().st_size:
                 raise OSError(f"temporary size mismatch {tmp.stat().st_size} != {src.stat().st_size}")
             os.replace(tmp, dst)
             return True
         except OSError as exc:
             last_exc = exc
+            # A lock clears up by itself (the back-off below); a read-only dst or a
+            # protected DACL does not: repair it once, without elevation.
+            if isinstance(exc, PermissionError) and not access_repaired:
+                access_repaired = True
+                repair_destination(dst, _access_log)
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:

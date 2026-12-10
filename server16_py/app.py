@@ -21,7 +21,7 @@ from .chants_runtime import ChantsRuntime, MciAudioPlayer
 from .entrance_runtime import TeamEntranceRuntime
 from .discord_rpc_runtime import DiscordRPCRuntime, StadiumPreviewUploader
 from .fifa_db import FifaDatabase
-from .file_tools import checkdirs, checkver, copy, copy_if_exists, extra_setup
+from .file_tools import checkdirs, checkver, copy, copy_if_exists, extra_setup, set_access_logger
 from .gamepad_bridge_runtime import VGAMEPAD_IMPORT_ERROR, GamepadBridgeRuntime
 from .hidhide_runtime import HidHideRuntime
 from .ingame_menu_runtime import InGameMenuRuntime
@@ -748,6 +748,8 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
         self._update_setup_notice()
         self.refresh_camera_catalog()
         self.refresh_modules()
+        # Access-denied repairs inside file_tools copies (asset_access.py) report here.
+        set_access_logger(self.log_from_any_thread)
         self.log("Bootstrap file writes are deferred until an explicit runtime action")
         # Display diagnostics on every start: an oversized-window report from
         # a 4K/150% machine (window_fit.py) could not be diagnosed because the

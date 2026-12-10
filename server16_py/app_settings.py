@@ -56,6 +56,10 @@ class SettingsMixin:
             elif kind == "done":
                 _, payload = event
                 self._finish_stadium_apply(payload)
+            elif kind == "log":
+                # A log line from a worker thread (app.log touches the Tk log widget).
+                _, message, error = event
+                self.log(message, error)
             elif kind == "toast":
                 # Optional 6th element: toast style (1 = warning), default 0.
                 _, title, body, duration_ms, icon, *rest = event

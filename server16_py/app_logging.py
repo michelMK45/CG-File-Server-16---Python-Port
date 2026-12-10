@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import traceback
 from datetime import datetime
 
@@ -58,6 +59,14 @@ class LogMixin:
             if self._log_autofollow:
                 self.log_widget.see("end")
             self.log_widget.configure(state="disabled")
+
+    def log_from_any_thread(self, message: str, error: Exception | None = None) -> None:
+        """log() for code that may run on a worker thread (e.g. file_tools during the
+        stadium copy): off the Tk thread the line goes through _worker_queue."""
+        if threading.current_thread() is threading.main_thread():
+            self.log(message, error)
+        else:
+            self._worker_queue.put(("log", message, error))
 
     def _log_widget_is_near_bottom(self) -> bool:
         if self.log_widget is None:
