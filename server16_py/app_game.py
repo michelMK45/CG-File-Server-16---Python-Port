@@ -100,6 +100,7 @@ class GameMixin:
                 if not self._attached_once:
                     self._attached_once = True
                     self._show_attach_notification()
+                    self.fifa_session_report.start(int(self.memory.process_id or 0), self.log_path)
                 self._set_process_status(self.status_text("fifa_attached"), self.success)
                 self.update_page_name()
             else:
@@ -167,6 +168,7 @@ class GameMixin:
                 # page-read failures from now on are logged in full again.
                 self._fifa_page_ready_pid = int(self.memory.process_id or 0)
             self._sync_page_banner(page_name)
+            self.fifa_session_report.page_seen(page_name)
             self._handle_page_transition(page_name)
             if self._page_can_have_match_context(page_name):
                 self.refresh_live_context(page_name)

@@ -13,6 +13,7 @@ from ctypes import wintypes
 from PIL import Image, ImageTk
 
 from . import __version__ as APP_VERSION
+from .fifa_session_report import FifaSessionReport
 from .asset_runtime import AssetRuntime
 from .db_patcher import restore_stadium_names
 from .assignment_runtime import AssignmentRuntime
@@ -110,6 +111,8 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
         self._session_started_at = time.time()
         self.offsets = Offsets.load()
         self.memory = Memory()
+        # Per-FIFA-session diagnostic zip in runtime/diagnostics (fifa_session_report.py).
+        self.fifa_session_report = FifaSessionReport(self.base_dir, APP_VERSION, self.log_from_any_thread)
         self.pagechange = False
         self.skillgamechange = False
         self._left_match_reset_done = False
@@ -1135,6 +1138,10 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
         self._closing = True
         try:
             self.safe_loading.shutdown()   # never leave "busy" behind for the hook
+        except Exception:
+            pass
+        try:
+            self.fifa_session_report.stop()   # the watcher writes its zip and ends on its own
         except Exception:
             pass
         self._dismiss_launch_splash()

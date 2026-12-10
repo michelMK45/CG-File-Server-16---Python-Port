@@ -8,6 +8,7 @@ after that are logged in full as before.
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from server16_py.app_game import GameMixin
 from server16_py.memory_access import MemoryAccessError
@@ -41,6 +42,7 @@ class FakeApp(GameMixin):
         self.offsets = FakeOffsets()
         self._fifa_page_ready_pid = 0
         self._page_startup_logged_pid = 0
+        self.fifa_session_report = mock.Mock()
 
     def log(self, message, *_args, **_kwargs) -> None:
         self.logs.append(str(message))
