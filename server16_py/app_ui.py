@@ -5206,6 +5206,7 @@ class UIMixin:
         # folders, destination folders).
         section(left_col, "setup.section.prerequisites")
         status_row(left_col, "setup.item.fifa_exe", "fifa_exe")
+        status_row(left_col, "setup.item.bh_index", "bh_index")
 
         section(left_col, "setup.section.fsw_sources")
         source_row(left_col, "setup.item.settings_ini", "settings_ini")
@@ -5668,26 +5669,29 @@ class UIMixin:
             else:
                 notice.pack(fill="x", padx=10, pady=(10, 4))
 
+    def _set_setup_status(self, key: str, ok: bool | None, text: str) -> None:
+        """One Setup status row: ok None = grey (n/a, pending), True = green, False = red."""
+        pair = self._setup_status_vars.get(key)
+        if pair is None:
+            return
+        dot, lbl = pair
+        if ok is None:
+            dot.configure(text="○", fg=self.muted)
+            lbl.configure(text=text, fg=self.muted)
+        elif ok:
+            dot.configure(text="●", fg=self.success)
+            lbl.configure(text=text, fg=self.success)
+        else:
+            dot.configure(text="●", fg=self.error)
+            lbl.configure(text=text, fg=self.error)
+
     def refresh_setup_tab(self) -> None:
         if not self._setup_status_vars:
             return
 
         no_exe = not hasattr(self, "fifaEXE") or self.fifaEXE == "default"
 
-        def _set(key: str, ok: bool | None, text: str) -> None:
-            pair = self._setup_status_vars.get(key)
-            if pair is None:
-                return
-            dot, lbl = pair
-            if ok is None:
-                dot.configure(text="○", fg=self.muted)
-                lbl.configure(text=text, fg=self.muted)
-            elif ok:
-                dot.configure(text="●", fg=self.success)
-                lbl.configure(text=text, fg=self.success)
-            else:
-                dot.configure(text="●", fg=self.error)
-                lbl.configure(text=text, fg=self.error)
+        _set = self._set_setup_status
 
         def _count_files(path) -> int:
             from pathlib import Path
@@ -5758,6 +5762,7 @@ class UIMixin:
             exists = Path(path).exists()
             _set(key, exists, ok_text if exists else missing)
 
+        self._refresh_bh_status(_set)
         self._refresh_ingame_menu_status(_set)
         self._refresh_safe_loading_status(_set)
         self._refresh_ropes_plugin_status(_set)
@@ -6297,6 +6302,8 @@ class UIMixin:
             self._set_setup_progress("")
             if btn:
                 btn.configure(state="normal")
+            # Did the regeneration release every loose file? (bh_index, read-only)
+            self._start_bh_check("after Regen BH")
 
         threading.Thread(target=_work, daemon=True).start()
 

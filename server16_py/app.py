@@ -49,9 +49,10 @@ from .app_overlay import OverlayMixin
 from .app_game import GameMixin
 from .app_settings import SettingsMixin
 from .app_plugins import PluginsTabMixin
+from .app_bh_check import BhCheckMixin
 
 
-class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, OverlayMixin, GameMixin, SettingsMixin, tk.Tk):
+class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheckMixin, OverlayMixin, GameMixin, SettingsMixin, tk.Tk):
     UPDATE_REPO_OWNER = "michelMK45"
     UPDATE_REPO_NAME = "CG-File-Server-16---Python-Port"
     # Official upstream repos for the two optional drivers the Gamepads tab
@@ -766,6 +767,8 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, Overlay
         self._stats_job = self.after(250, self.stats_loop)
         self._overlay_job = self.after(80, self.overlay_loop)
         self.after(3000, lambda: self.check_updates(silent=True))
+        # Read-only: are the loose files really in use, or does a .bh still point FIFA at the BIG?
+        self.after(5000, lambda: self._start_bh_check("startup"))
         # Evaluated when it fires (not here): needs the main window up before it may
         # spawn FIFA, and re-reads the Autorun switch -- see _autorun_launch_fifa.
         self.after(1500, self._autorun_launch_fifa)

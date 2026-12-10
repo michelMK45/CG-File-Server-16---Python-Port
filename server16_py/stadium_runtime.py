@@ -847,6 +847,8 @@ class StadiumRuntime:
         def worker() -> None:
             try:
                 payload = self.run_stadium_copy_job(section_id, section_name, injid, chosen_stadium=chosen_stadium)
+                # Read-only BH check of the slot's files just copied (logs if FIFA would ignore them).
+                app.check_bh_after_slot_install(payload["injid"])
                 app._worker_queue.put(("done", payload))
             except Exception as exc:
                 app._worker_queue.put(("error", f"Failed to load stadium assets: {exc}\n{traceback.format_exc().strip()}"))

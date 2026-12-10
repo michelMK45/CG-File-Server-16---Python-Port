@@ -99,6 +99,9 @@ class SettingsMixin:
             elif kind == "ingame_menu_kit_images":
                 _, made, error, failures = event
                 self.ingame_menu.kits.on_pictures_done(made, error, failures)
+            elif kind == "call":
+                # A worker asking for a small Tk-thread callback (e.g. refresh a status row).
+                event[1]()
             elif kind == "kit_cycle_error":
                 _, side, team_id, message = event
                 self._kit_cycle_task_running = False

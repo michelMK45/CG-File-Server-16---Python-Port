@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from server16_py.app_ui import UIMixin
+from server16_py.app_bh_check import BhCheckMixin
 
 
 def _tk_available() -> bool:
@@ -23,7 +24,7 @@ _TK_AVAILABLE = _tk_available()
 LOCALES = Path(__file__).resolve().parent.parent / "server16_py" / "locales"
 
 
-class FakeSetupApp(UIMixin):
+class FakeSetupApp(UIMixin, BhCheckMixin):
     """The real Setup tab builder + refresh on a minimal host."""
 
     def __init__(self, root: tk.Tk, exedir: Path) -> None:
