@@ -8,9 +8,11 @@ from pathlib import Path
 
 from server16_py.file_tools import (
     GENERATED_CACHE_SUBDIRS,
+    clear_bcgameplay,
     clear_entrance_cams,
     clear_generated_cache,
     clear_previous_session_cache,
+    copy_bcgameplay,
     copy_file_atomic,
     copy_first_or_clear,
     copy_goalpost_sources,
@@ -20,6 +22,7 @@ from server16_py.file_tools import (
     match_asset_rx3_files,
     resolve_goalpost_model_preview_path,
     resolve_goalpost_texture_rx3_path,
+    restore_slot_cam,
     restore_tracked_files,
     slot_specific_goalpost_name,
 )
@@ -289,6 +292,63 @@ class CopyFirstOrClearTests(unittest.TestCase):
             self.write(camera / name, b"x")
         clear_entrance_cams(camera)
         self.assertEqual(sorted(p.name for p in camera.iterdir()), ["bcgameplay_176.dat"])
+
+    def test_clear_entrance_cams_restores_the_game_originals_when_known(self) -> None:
+        camera = self.dst.parent
+        originals = camera.parent / "originals"
+        self.write(camera / "bcstadiumcams_176.dat", b"custom")
+        self.write(originals / "bcstadiumcams_176.dat", b"vanilla 176")
+        self.write(originals / "bcstadiumcams_261.dat", b"vanilla 261")
+        clear_entrance_cams(camera, originals)
+        self.assertEqual((camera / "bcstadiumcams_176.dat").read_bytes(), b"vanilla 176")
+        self.assertEqual((camera / "bcstadiumcams_261.dat").read_bytes(), b"vanilla 261")
+
+
+class SlotCameraRestoreTests(unittest.TestCase):
+    """Per-slot camera files go back to the game's originals instead of being deleted, so
+    they stay on disk and every Regen BH releases them (BH check finding, 2026-12-10)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        root = Path(self._tmp.name)
+        self.camera = root / "data" / "bcdata" / "camera"
+        self.originals = root / "FSW" / "bcdata" / "camera"
+        self.stadium = root / "stadium" / "GameplayCamGBD"
+
+    def write(self, path: Path, data: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def test_restore_slot_cam_copies_the_original(self) -> None:
+        self.write(self.camera / "bcgameplay_176.dat", b"custom")
+        self.write(self.originals / "bcgameplay_176.dat", b"vanilla")
+        restore_slot_cam(self.camera / "bcgameplay_176.dat", self.originals)
+        self.assertEqual((self.camera / "bcgameplay_176.dat").read_bytes(), b"vanilla")
+
+    def test_restore_slot_cam_deletes_without_an_original(self) -> None:
+        self.write(self.camera / "bcgameplay_176.dat", b"custom")
+        restore_slot_cam(self.camera / "bcgameplay_176.dat", self.originals)
+        self.assertFalse((self.camera / "bcgameplay_176.dat").exists())
+        restore_slot_cam(self.camera / "bcgameplay_261.dat", None)
+        self.assertFalse((self.camera / "bcgameplay_261.dat").exists())
+
+    def test_copy_bcgameplay_restores_slots_the_stadium_does_not_ship(self) -> None:
+        self.write(self.stadium / "bcgameplay_176.dat", b"stadium 176")
+        self.write(self.camera / "bcgameplay_261.dat", b"previous stadium")
+        self.write(self.originals / "bcgameplay_176.dat", b"vanilla 176")
+        self.write(self.originals / "bcgameplay_261.dat", b"vanilla 261")
+        copy_bcgameplay(self.stadium, self.camera, self.originals)
+        self.assertEqual((self.camera / "bcgameplay_176.dat").read_bytes(), b"stadium 176")
+        self.assertEqual((self.camera / "bcgameplay_261.dat").read_bytes(), b"vanilla 261")
+
+    def test_clear_bcgameplay_restores_both_slots(self) -> None:
+        self.write(self.camera / "bcgameplay_176.dat", b"custom")
+        self.write(self.originals / "bcgameplay_176.dat", b"vanilla 176")
+        self.write(self.originals / "bcgameplay_261.dat", b"vanilla 261")
+        clear_bcgameplay(self.camera, self.originals)
+        self.assertEqual((self.camera / "bcgameplay_176.dat").read_bytes(), b"vanilla 176")
+        self.assertEqual((self.camera / "bcgameplay_261.dat").read_bytes(), b"vanilla 261")
 
 
 class CopyGoalpostSourcesTests(unittest.TestCase):

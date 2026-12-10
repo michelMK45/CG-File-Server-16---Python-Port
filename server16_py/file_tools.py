@@ -735,30 +735,34 @@ def clear_goalpost(dst_dir: Path, manifest_path: Path, fsw_goalnet_dir: Path | N
 _BCGAMEPLAY_NAMES = ("bcgameplay_176.dat", "bcgameplay_261.dat")
 
 
+def restore_slot_cam(dst: Path, restore_dir: Path | None) -> None:
+    """Put the game's own copy of a per-slot camera file back at dst (from restore_dir,
+    see stadium_runtime.ensure_vanilla_slot_cams), or delete dst when no original is there.
+
+    Restoring instead of deleting keeps the file present on disk, so a Regen BH always
+    releases its .bh entry; a file that is missing when Regen BH runs stays unreleased and
+    FIFA then ignores the next custom copy (BH check, 2026-12-10)."""
+    original = restore_dir / dst.name if restore_dir is not None else None
+    if original is not None and original.is_file():
+        _copy_file_if_needed(original, dst)
+    else:
+        dst.unlink(missing_ok=True)
+
+
 def copy_bcgameplay(src_dir: Path, dst_dir: Path, restore_dir: Path) -> None:
     """Copy GameplayCamGBD files to bcdata/camera. If absent, restore originals from restore_dir or delete."""
     for name in _BCGAMEPLAY_NAMES:
         src = src_dir / name
-        dst = dst_dir / name
         if src.is_file():
-            _copy_file_if_needed(src, dst)
+            _copy_file_if_needed(src, dst_dir / name)
         else:
-            fsw_src = restore_dir / name
-            if fsw_src.is_file():
-                _copy_file_if_needed(fsw_src, dst)
-            elif dst.is_file():
-                dst.unlink()
+            restore_slot_cam(dst_dir / name, restore_dir)
 
 
 def clear_bcgameplay(dst_dir: Path, restore_dir: Path) -> None:
     """Restore original bcgameplay files from restore_dir, or delete them if no originals exist."""
     for name in _BCGAMEPLAY_NAMES:
-        dst = dst_dir / name
-        fsw_src = restore_dir / name
-        if fsw_src.is_file():
-            _copy_file_if_needed(fsw_src, dst)
-        elif dst.is_file():
-            dst.unlink()
+        restore_slot_cam(dst_dir / name, restore_dir)
 
 
 def _stadium_inj_file_pairs(sceneassets_dir: Path, fsw_stadium_dir: Path, inj_id: str) -> list[tuple[Path, Path]]:
@@ -922,12 +926,16 @@ def copy_first_or_clear(sources: list[Path], dst: str | Path) -> Path | None:
 _BCSTADIUMCAMS_NAMES = ("bcstadiumcams_176.dat", "bcstadiumcams_261.dat")
 
 
-def clear_entrance_cams(dst_dir: Path) -> None:
-    """Delete both slots' entrance/exterior camera files, so neither a previous custom
-    stadium's own EntranceScene nor an [stadiumentrancecam] pack leaks into a match played
-    on a vanilla/unassigned stadium."""
+SLOT_CAM_NAMES = _BCGAMEPLAY_NAMES + _BCSTADIUMCAMS_NAMES
+
+
+def clear_entrance_cams(dst_dir: Path, restore_dir: Path | None = None) -> None:
+    """Reset both slots' entrance/exterior camera files to the game's originals (or delete
+    them when restore_dir holds none), so neither a previous custom stadium's own
+    EntranceScene nor an [stadiumentrancecam] pack leaks into a match played on a
+    vanilla/unassigned stadium."""
     for name in _BCSTADIUMCAMS_NAMES:
-        (dst_dir / name).unlink(missing_ok=True)
+        restore_slot_cam(dst_dir / name, restore_dir)
 
 
 def copy_tvlogo(src: str | Path, dst: str | Path) -> str:

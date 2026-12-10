@@ -6,7 +6,9 @@ Files are matched by their basename and written to target directories.
 """
 from __future__ import annotations
 
+import os
 import struct
+import zlib
 from pathlib import Path
 from typing import Callable
 
@@ -31,6 +33,67 @@ def _parse_index(big_path: Path) -> list[tuple[int, int, str]]:
                 name_bytes += b
             entries.append((offset, size, name_bytes.decode("ascii", errors="replace")))
     return entries
+
+
+def unchunk(data: bytes) -> bytes:
+    """A chunkzip entry decompressed (stored and raw-deflate chunks, the PC files); anything
+    else returned as is. Layout (big-endian): "chunkzip", version, uncompressed size, chunk
+    size, chunk count, alignment; each chunk = u32 compressed size + u32 type, then the data
+    at the next aligned offset. Same decoder as ingame_modinstall.unchunk."""
+    if data[:8] not in (b"chunkzip", b"chunklzx"):
+        return data
+    _version, usize, _chunk_size, count, align = struct.unpack_from(">5I", data, 8)
+    p = 28
+    out = bytearray()
+    for _ in range(count):
+        p = (p + 8 + align - 1) // align * align if align else p + 8
+        clen, ctype = struct.unpack_from(">II", data, p - 8)
+        chunk = data[p:p + clen]
+        p += clen
+        if ctype == 1:
+            out += zlib.decompressobj(-15).decompress(chunk)
+        elif ctype == 0:
+            out += chunk
+        else:
+            raise ValueError(f"chunkzip: chunk type {ctype}")
+    if len(out) != usize:
+        raise ValueError(f"chunkzip: {len(out)} bytes, expected {usize}")
+    return bytes(out)
+
+
+def extract_game_files(exedir: Path, rel_paths: list[str], dest_dir: Path) -> list[str]:
+    """Write the game's own copy of each BIG entry in rel_paths (e.g.
+    "data/bcdata/camera/bcgameplay_176.dat") to dest_dir/<basename>, decompressed, skipping
+    names already in dest_dir. data_front_end.big is searched first, then the other BIGs.
+    Returns the basenames written; entries no BIG holds are left out."""
+    wanted = {p.replace("\\", "/").lower(): p for p in rel_paths}
+    missing = {k for k, p in wanted.items() if not (dest_dir / Path(p).name).is_file()}
+    written: list[str] = []
+    if not missing:
+        return written
+    first = exedir / "data_front_end.big"
+    bigs = [first] + sorted(b for b in exedir.glob("*.big") if b.name.lower() != first.name.lower())
+    for big in bigs:
+        if not missing:
+            break
+        if not big.is_file():
+            continue
+        hits = [(o, s, n) for o, s, n in _parse_index(big) if n.replace("\\", "/").lower() in missing]
+        if not hits:
+            continue
+        with open(big, "rb") as f:
+            for offset, size, name in hits:
+                key = name.replace("\\", "/").lower()
+                f.seek(offset)
+                payload = unchunk(f.read(size))
+                dest = dest_dir / Path(wanted[key]).name
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                tmp = dest.with_name(dest.name + ".tmp")
+                tmp.write_bytes(payload)
+                os.replace(tmp, dest)
+                written.append(dest.name)
+                missing.discard(key)
+    return written
 
 
 def _extract_matching(

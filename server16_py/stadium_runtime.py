@@ -12,7 +12,8 @@ import winsound
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .file_tools import apply_specific_net_color, clear_bcgameplay, clear_entrance_cams, clear_goalpost, copy, copy_bcgameplay, copy_first_or_clear, copy_glares, copy_goalpost_sources, copy_if_exists, extra_setup, inc_count, restore_stadium_inj_files, set_inj_id, is_archive, extract_archive
+from .big4_extractor import extract_game_files
+from .file_tools import SLOT_CAM_NAMES, apply_specific_net_color, clear_bcgameplay, clear_entrance_cams, clear_goalpost, copy, copy_bcgameplay, copy_first_or_clear, copy_glares, copy_goalpost_sources, copy_if_exists, extra_setup, inc_count, restore_slot_cam, restore_stadium_inj_files, set_inj_id, is_archive, extract_archive
 from .kit_mixer import run_fifalibrary_worker
 from .net_mesh import NET_MESH_TEMPLATE_NAME, build_net_mesh_rx3, pack_has_net_mesh, slot_net_mesh_name
 
@@ -20,6 +21,39 @@ if TYPE_CHECKING:
     from .app import Server16App
 
 _TRAILING_PAREN_RE = re.compile(r"\s*\([^()]*\)\s*$")
+
+# Game folders whose per-slot camera originals were already looked for this session, so a
+# BIG that lacks them is not re-indexed before every match.
+_SLOT_CAMS_CHECKED: set[str] = set()
+_SLOT_CAMS_LOCK = threading.Lock()
+
+
+def ensure_vanilla_slot_cams(app) -> Path:
+    """FSW/bcdata/camera, holding the game's own bcgameplay_/bcstadiumcams_ 176/261 files
+    (extracted from the BIG, decompressed, once). The camera steps restore these instead of
+    deleting the slot files, so the files are always on disk and every Regen BH releases
+    them; deleted ones stayed unreleased and FIFA kept reading the BIG copies of later
+    custom cameras (BH check finding, 2026-12-10). A failure leaves the old delete path."""
+    restore_dir = app.exedir / "FSW" / "bcdata" / "camera"
+    key = str(app.exedir).lower()
+    with _SLOT_CAMS_LOCK:
+        if key in _SLOT_CAMS_CHECKED:
+            return restore_dir
+        _SLOT_CAMS_CHECKED.add(key)
+    log = getattr(app, "log_from_any_thread", app.log)
+    try:
+        written = extract_game_files(
+            app.exedir, [f"data/bcdata/camera/{name}" for name in SLOT_CAM_NAMES], restore_dir
+        )
+    except Exception as exc:
+        log(f"Slot cameras: could not extract the game's originals to {restore_dir}: {exc}")
+        return restore_dir
+    if written:
+        log(f"Slot cameras: game originals saved to {restore_dir}: {', '.join(written)}")
+    missing = [name for name in SLOT_CAM_NAMES if not (restore_dir / name).is_file()]
+    if missing:
+        log(f"Slot cameras: no game original for {', '.join(missing)}; those are deleted between matches")
+    return restore_dir
 
 
 def _clean_db_display_name(raw: str) -> str:
@@ -566,8 +600,9 @@ class StadiumRuntime:
             # movie on disk instead of the assigned (or default) one.
             app.stadmovie = False
             clear_goalpost(app.exedir / "data" / "sceneassets" / "goalnet", app.exedir / "FSW" / ".goalpost_manifest", app.exedir / "FSW" / "GoalNet")
-            clear_bcgameplay(app.exedir / "data" / "bcdata" / "camera", app.exedir / "FSW" / "bcdata" / "camera")
-            clear_entrance_cams(app.exedir / "data" / "bcdata" / "camera")
+            cam_originals = ensure_vanilla_slot_cams(app)
+            clear_bcgameplay(app.exedir / "data" / "bcdata" / "camera", cam_originals)
+            clear_entrance_cams(app.exedir / "data" / "bcdata" / "camera", cam_originals)
             extra_setup(app.Nsource, app.Ndest, "0", "netcolor", "0")
             return
         section_id = None
@@ -723,8 +758,9 @@ class StadiumRuntime:
         app._set_progress(25, "Restoring default stadium")
         copy(app.exedir / "FSW" / "stadium", app.exedir / "data" / "sceneassets")
         clear_goalpost(app.exedir / "data" / "sceneassets" / "goalnet", app.exedir / "FSW" / ".goalpost_manifest", app.exedir / "FSW" / "GoalNet")
-        clear_bcgameplay(app.exedir / "data" / "bcdata" / "camera", app.exedir / "FSW" / "bcdata" / "camera")
-        clear_entrance_cams(app.exedir / "data" / "bcdata" / "camera")
+        cam_originals = ensure_vanilla_slot_cams(app)
+        clear_bcgameplay(app.exedir / "data" / "bcdata" / "camera", cam_originals)
+        clear_entrance_cams(app.exedir / "data" / "bcdata" / "camera", cam_originals)
         extra_setup(app.Nsource, app.Ndest, "0", "netcolor", "0")
         app.curstad = ""
         app.ScoreboardStadName = ""
@@ -931,22 +967,26 @@ class StadiumRuntime:
         # True only when the FSW/Camera/EntranceScene pack itself was installed (not the
         # stadium's own EntranceScene fallback) -- decides the "Entrance Camera" toast below.
         entrance_cam_pack_installed = False
+        cam_originals = ensure_vanilla_slot_cams(app)
 
         def _apply_entrance_cam() -> None:
             nonlocal entrance_cam_pack_installed
             if entrance_cam_pack and not entrance_cam_sources[0].parent.is_dir():
                 app.log(f"Entrance camera pack not found for {stad_name}: {entrance_cam_sources[0].parent}")
-            used = copy_first_or_clear(entrance_cam_sources, app.exedir / "data" / "bcdata" / "camera" / f"bcstadiumcams_{injid}.dat")
+            cam_dst = app.exedir / "data" / "bcdata" / "camera" / f"bcstadiumcams_{injid}.dat"
+            used = copy_first_or_clear(entrance_cam_sources, cam_dst)
+            if used is None:
+                restore_slot_cam(cam_dst, cam_originals)
             if entrance_cam_pack:
                 entrance_cam_pack_installed = used is not None and used == entrance_cam_sources[0]
-                app.log(f"Entrance camera for {stad_name}: pack [{entrance_cam_pack}] -> {used if used is not None else 'none, slot cleared'}")
+                app.log(f"Entrance camera for {stad_name}: pack [{entrance_cam_pack}] -> {used if used is not None else ('none, game original restored' if cam_dst.is_file() else 'none, slot cleared')}")
 
         steps: list[tuple[str, callable]] = [
             ("Copying stadium model", lambda: copy_if_exists(stad / "model.rx3", dest / "stadium" / f"stadium_{injid}.rx3")),
             ("Copying day textures", lambda: copy_if_exists(stad / "texture_day.rx3", dest / "stadium" / f"stadium_{injid}_1_textures.rx3")),
             ("Copying night textures", lambda: copy_if_exists(stad / "texture_night.rx3", dest / "stadium" / f"stadium_{injid}_3_textures.rx3")),
             ("Copying entrance scene", _apply_entrance_cam),
-            ("Copying gameplay camera", lambda: copy_bcgameplay(stad / "GameplayCamGBD", app.exedir / "data" / "bcdata" / "camera", app.exedir / "FSW" / "bcdata" / "camera")),
+            ("Copying gameplay camera", lambda: copy_bcgameplay(stad / "GameplayCamGBD", app.exedir / "data" / "bcdata" / "camera", cam_originals)),
             ("Copying crowd day", lambda: copy_if_exists(stad / "crowd_day.dat", dest / "crowdplacement" / f"crowd_{injid}_1.dat")),
             ("Copying crowd night", lambda: copy_if_exists(stad / "crowd_night.dat", dest / "crowdplacement" / f"crowd_{injid}_3.dat")),
         ]
