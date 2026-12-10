@@ -713,6 +713,7 @@
   "message.update_available": "A new version is available.\n\nCurrent: v{current}\nLatest: v{latest}\n\nOpen the release page?",
   "message.update_none": "You are up to date (v{current}).",
   "message.update_check_error": "Could not check updates.\n\n{error}",
+  "message.already_running": "Server 16 is already open for this folder:\n{folder}\n\nOnly one copy can manage the game at a time. Use the window that is already open (it may still be starting).",
   "message.clean_cache_title": "Clean Cache",
   "message.clean_cache_confirm": "This will delete generated preview images and cached kit-import files (goalpost/kit previews, kit drawings, Match Assets texture previews, converted kit thumbnails). They will be regenerated automatically as needed.\n\nContinue?",
   "message.clean_cache_done": "Cache cleared.\n\nFreed: {size}\nFolders cleaned: {count}",

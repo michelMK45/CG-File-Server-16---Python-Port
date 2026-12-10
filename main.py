@@ -24,7 +24,23 @@ def _close_bootloader_splash():
         pass
 
 
+def _claim_single_instance():
+    # Before the splash: a second launch for the same folder hands over to the
+    # running copy (window to the front) and exits without showing anything.
+    # Kept referenced for the whole run; Windows releases it at exit.
+    try:
+        from server16_py.single_instance import claim_or_hand_over
+
+        return claim_or_hand_over()
+    except Exception:
+        return True  # the check itself failed: never block startup over it
+
+
 if __name__ == "__main__":
+    _instance_lock = _claim_single_instance()
+    if _instance_lock is None:
+        _close_bootloader_splash()
+        raise SystemExit(0)
     splash = _start_splash()
     _close_bootloader_splash()
     try:
