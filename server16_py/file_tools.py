@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import random
 import re
 import shutil
-import subprocess
 import sys
 import time
 import unicodedata
@@ -15,47 +13,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from .asset_access import make_writable, repair_destination
-
-try:
-    import rarfile as _rarmod
-    # Windows ships with "tar" (bsdtar); tell rarfile to use it so that
-    # extraction works even when unrar.exe / 7z are not installed.
-    if sys.platform == "win32" and _rarmod.BSDTAR_TOOL == "bsdtar":
-        _rarmod.BSDTAR_TOOL = "tar"
-except ImportError:
-    _rarmod = None
-
-
-def _try_install_rarfile():
-    """Attempt to pip-install/upgrade rarfile and return the module on success, None on failure."""
-    if getattr(sys, "frozen", False):
-        return None  # running as PyInstaller bundle — sys.executable is the app, not Python
-    try:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--upgrade", "rarfile"],
-            capture_output=True,
-            check=True,
-        )
-        return importlib.import_module("rarfile")
-    except Exception:
-        return None
-
-
-def _extract_with_rarmod(archive_path: Path, dest_dir: Path, progress_callback) -> bool:
-    """Extract RAR with _rarmod. Returns True on success, False if unrar tool is missing."""
-    try:
-        with _rarmod.RarFile(archive_path, "r") as rf:
-            members = rf.infolist()
-            total = len(members)
-            for index, member in enumerate(members, start=1):
-                rf.extract(member, dest_dir)
-                if progress_callback:
-                    progress_callback(index, total, member.filename)
-        return True
-    except Exception as exc:
-        if "Cannot find working tool" in str(exc) or exc.__class__.__name__.endswith("CannotExec"):
-            return False
-        raise
+from .rar_extract import extract_rar
 
 try:
     from win32api import GetFileVersionInfo, HIWORD, LOWORD
@@ -330,7 +288,11 @@ def is_archive(path: Path) -> bool:
     return suffix in STADIUM_ARCHIVE_SUFFIXES
 
 
-def extract_archive(archive_path: Path, dest_dir: Path, progress_callback=None) -> None:
+def extract_archive(archive_path: Path, dest_dir: Path, progress_callback=None) -> str:
+    """Extract a stadium/scoreboard .zip or .rar into dest_dir and return a
+    one-line summary for the log. zipfile checks every member's CRC as it
+    reads it; RARs go through rar_extract (whole-archive extraction by UnRAR,
+    7-Zip or bsdtar, then a size+CRC check of every member)."""
     suffix = archive_path.suffix.lower()
     dest_dir.mkdir(parents=True, exist_ok=True)
     if suffix == ".zip":
@@ -341,40 +303,9 @@ def extract_archive(archive_path: Path, dest_dir: Path, progress_callback=None) 
                 zf.extract(member, dest_dir)
                 if progress_callback:
                     progress_callback(index, total, member.filename)
+        return f"zip, {sum(not m.is_dir() for m in members)} file(s), CRC verified"
     elif suffix == ".rar":
-        global _rarmod
-        if _rarmod is None:
-            _rarmod = _try_install_rarfile()
-        if _rarmod is not None and not _extract_with_rarmod(archive_path, dest_dir, progress_callback):
-            # RarCannotExec: old rarfile without unrar — try upgrading to 4.x (native RAR5 support)
-            upgraded = _try_install_rarfile()
-            if upgraded is not None:
-                _rarmod = upgraded
-            if _rarmod is not None and not _extract_with_rarmod(archive_path, dest_dir, progress_callback):
-                _rarmod = None  # upgraded but still broken — fall through to tar
-        if _rarmod is None:
-            startupinfo = None
-            creationflags = 0
-            if hasattr(subprocess, "STARTUPINFO") and hasattr(subprocess, "STARTF_USESHOWWINDOW"):
-                startupinfo = subprocess.STARTUPINFO()
-                startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            try:
-                result = subprocess.run(
-                    ["tar", "-xf", str(archive_path), "-C", str(dest_dir)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    startupinfo=startupinfo,
-                    creationflags=creationflags,
-                )
-            except FileNotFoundError as exc:
-                raise RuntimeError("The system tar extractor is not available for RAR support") from exc
-            if result.returncode != 0:
-                details = (result.stderr or result.stdout or "").strip()
-                raise RuntimeError(f"Failed to extract RAR archive {archive_path.name}: {details or 'unknown error'}")
-            if progress_callback:
-                progress_callback(1, 1, archive_path.name)
+        return extract_rar(archive_path, dest_dir, progress_callback)
     else:
         raise RuntimeError(f"Unsupported archive format: {archive_path.suffix}")
 
@@ -1132,14 +1063,16 @@ GENERATED_CACHE_SUBDIRS = (
 def _generated_cache_targets(runtime_dir: Path) -> list[Path]:
     targets = [runtime_dir / name for name in GENERATED_CACHE_SUBDIRS]
     targets.extend(p for p in runtime_dir.glob("server16_stad_*") if p.is_dir())
+    targets.extend(p for p in runtime_dir.glob("rar_stage_*") if p.is_dir())
     return targets
 
 
 def clear_generated_cache(base_dir: str | Path) -> tuple[int, int]:
     """Deletes every generated-cache folder under <base_dir>/runtime
     (GENERATED_CACHE_SUBDIRS), plus any orphaned server16_stad_* archive-
-    extraction temp folders -- stadium_runtime.py's own stadium-load path
-    always removes its temp dir when it finishes (successfully or not), so
+    extraction temp folders and rar_extract's rar_stage_* staging folders --
+    stadium_runtime.py's own stadium-load path (and rar_extract) always
+    removes its temp dir when it finishes (successfully or not), so
     one surviving here only ever means a prior run was killed mid-extraction
     before that cleanup could run. Returns (bytes_freed, folders_removed);
     a missing runtime/ folder or no matching subfolders is (0, 0), not an

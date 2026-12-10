@@ -75,7 +75,7 @@ a = Analysis(
         ('install_data', 'install_data'),
         ('resources', 'resources'),
     ] + _extra_datas + _vgamepad_datas,
-    hiddenimports=['clr', 'rarfile', 'pygame', 'vgamepad'],
+    hiddenimports=['clr', 'pygame', 'vgamepad'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

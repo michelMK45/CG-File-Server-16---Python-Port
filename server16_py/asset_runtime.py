@@ -283,7 +283,8 @@ class AssetRuntime:
                     tmp_dir = Path(tempfile.mkdtemp())
                     try:
                         app.log(f"Extracting scoreboard archive: {scoreboard_path.name}")
-                        extract_archive(scoreboard_path, tmp_dir)
+                        summary = extract_archive(scoreboard_path, tmp_dir)
+                        app.log(f"Scoreboard archive extracted ({summary})")
                         extracted = list(tmp_dir.iterdir())
                         if len(extracted) == 1 and extracted[0].is_dir():
                             scoreboard_dir = extracted[0]
