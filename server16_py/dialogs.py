@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
-import unicodedata
 import webbrowser
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -18,11 +17,10 @@ from .file_tools import (
     resolve_goalpost_model_preview_path,
     resolve_goalpost_texture_rx3_path,
     resolve_stadium_preview_path,
-    stadium_country_code,
-    stadium_country_counts,
     stadium_preview_fallback_path,
 )
 from . import plugin_ini
+from .stadium_catalog import build_catalog, country_chips, filter_catalog
 from .stadium_runtime import StadiumRuntime
 from .video_preview import MoviePreviewPanel
 
@@ -422,9 +420,14 @@ class StadiumDialog(BaseDialog):
         self.goalpost_texture_source = exedir / "FSW" / "Goalpost" / "GoalpostColor"
         self.entrance_cam_source = exedir / "FSW" / "Camera" / "EntranceScene"
         self.net_mesh_source = exedir / "FSW" / "NetMesh"
-        self._all_stadiums = ["None"]
+        # Shared with the F12 Stadiums list (stadium_catalog): full country
+        # names with legacy pack spellings merged, fuzzy search over stadium,
+        # country and club. "None" stays first, outside the catalog.
         self._country_group_labels = {"All Countries": self.tr("dialog.stadium.all_countries")}
-        self._all_stadiums.extend(discover_stadium_names(self.stadium_source))
+        self._catalog = build_catalog(
+            discover_stadium_names(self.stadium_source), {}, self._dialog_team_names(), self.tr,
+        )
+        self._all_stadiums = ["None"] + [entry.name for entry in self._catalog]
         self._country_group_values = self._build_country_group_values(self._all_stadiums)
         self.country_group_var.set(self._country_group_values[0] if self._country_group_values else self.tr("dialog.stadium.all_countries"))
         self.grid_columnconfigure(0, weight=5)
@@ -821,21 +824,20 @@ class StadiumDialog(BaseDialog):
             names.extend(sorted(item.name for item in folder.iterdir() if item.is_dir()))
         return names
 
-    def _country_code_for_stadium(self, stadium_name: str) -> str:
-        return stadium_country_code(stadium_name)
-
-    @staticmethod
-    def _normalize_text(value: str) -> str:
-        normalized = unicodedata.normalize("NFKD", value or "")
-        return "".join(char for char in normalized if not unicodedata.combining(char)).lower()
+    def _dialog_team_names(self) -> dict[str, str]:
+        team_db = getattr(getattr(self, "app", None), "team_db", None)
+        teams = getattr(team_db, "team_cache", None)
+        return dict(teams) if isinstance(teams, dict) else {}
 
     def _build_country_group_values(self, stadium_names: list[str]) -> list[str]:
-        counts = stadium_country_counts(stadium_names)
-        values = [f"{self.tr('dialog.stadium.all_countries')} ({sum(counts.values())})"]
+        wanted = set(stadium_names)
+        # No flags in a ttk.Combobox: resources_dir only feeds CountryChip.flag.
+        chips = country_chips([e for e in self._catalog if e.name in wanted], self.tr, Path("."))
+        values = [f"{self.tr('dialog.stadium.all_countries')} ({chips[0].count})"]
         self._country_group_labels = {"All Countries": values[0]}
-        for code in sorted(counts):
-            label = f"{code} ({counts[code]})"
-            self._country_group_labels[code] = label
+        for chip in chips[1:]:
+            label = f"{chip.label} ({chip.count})"
+            self._country_group_labels[chip.group] = label
             values.append(label)
         return values
 
@@ -867,19 +869,11 @@ class StadiumDialog(BaseDialog):
             return
         previous_selection = self._selected_stadium_names()
         selected_name = previous_selection[0] if previous_selection else self.selectedstadium.get() or "None"
-        query = self._normalize_text(self.search_var.get().strip())
+        query = self.search_var.get().strip()
         selected_group = self._selected_country_group()
-        filtered = []
-        for name in self._all_stadiums:
-            if name == "None":
-                if selected_group == "All Countries" and not query:
-                    filtered.append(name)
-                continue
-            if selected_group != "All Countries" and self._country_code_for_stadium(name) != selected_group:
-                continue
-            if query and query not in self._normalize_text(name):
-                continue
-            filtered.append(name)
+        group = None if selected_group == "All Countries" else selected_group
+        filtered = ["None"] if group is None and not query else []
+        filtered.extend(entry.name for entry in filter_catalog(self._catalog, query, group))
         if not filtered:
             filtered = ["None"]
         self.stadiums.delete(0, "end")
