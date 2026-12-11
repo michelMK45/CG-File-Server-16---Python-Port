@@ -32,7 +32,6 @@ void Log(const char *fmt, ...);
 // cgfs16_overlay.cpp / d3d_injector.py exactly.
 bool RmlOverlay_MenuVisible();
 void RmlOverlay_SetMenuVisibleRows(int rows);
-void RmlOverlay_SetMenuFilterGridCols(int cols);
 void RmlOverlay_SetMenuViewportTelemetry(int vpW, int vpH, void *outputWindow);
 long RmlOverlay_ActiveTab();
 long RmlOverlay_MenuItemCount();
@@ -59,9 +58,24 @@ void RmlOverlay_PushMenuEvent(int kind, int index);
 long RmlOverlay_InputMode();
 bool RmlOverlay_MenuLoading();
 bool RmlOverlay_MenuActivateDown();
-bool RmlOverlay_StadiumFilterHintVisible();
-bool RmlOverlay_StadiumFilterPanelOpen();
-bool RmlOverlay_MenuItemChecked(int index);
+// F12 Stadiums list step: search field, country strip and on-screen
+// keyboard — see StadiumBrowserShared in cgfs16_overlay.cpp.
+#define MAX_COUNTRY_CHIPS 8
+#define OSK_KEYS          42
+bool RmlOverlay_BrowserActive();
+const wchar_t *RmlOverlay_BrowserSearchText();
+const wchar_t *RmlOverlay_BrowserPlaceholder();
+const wchar_t *RmlOverlay_BrowserCountText();
+bool RmlOverlay_BrowserSearchFocused();
+int  RmlOverlay_BrowserChipCount();
+int  RmlOverlay_BrowserChipSelectedSlot();
+bool RmlOverlay_BrowserStripCanLeft();
+bool RmlOverlay_BrowserStripCanRight();
+const wchar_t *RmlOverlay_BrowserChipLabel(int slot);
+const wchar_t *RmlOverlay_BrowserChipFlag(int slot);
+bool RmlOverlay_BrowserKeyboardVisible();
+int  RmlOverlay_BrowserKeyboardFocus();
+const wchar_t *RmlOverlay_BrowserKeyLabel(int key);
 // Kits tab, Team Kits editor — see KitEditorShared in cgfs16_overlay.cpp.
 #define KIT_EDITOR_ROWS   6
 #define KIT_EDITOR_LAYERS 3
@@ -93,18 +107,9 @@ const wchar_t *RmlOverlay_VideoMuteIconPath();
 #define MAX_DASH_ITEMS    10
 #define NUM_MENU_TABS     5
 #define MAX_IMG           512
-// Matches MAX_MENU_ITEMS: for a single-column list, 64 was already more
-// than any realistic visibleRows (a tall list only ever needs enough pool
-// slots to cover the tallest possible viewport). The Stadiums filter
-// bubble's grid broke that assumption — each "line" consumes as many pool
-// slots as the grid has real columns (filterGridCols, see RmlMenu_Sync), so
-// visibleRows there routinely exceeded 64 well before the box ran out of
-// actual vertical room,
-// silently truncating the grid to ~9 lines even when 15-20+ would fit —
-// see the RmlMenu_Sync comment on visibleRows for the full column-count
-// math. Pinning ROW_POOL to the same ceiling as MAX_MENU_ITEMS removes any
-// future possibility of the pool being the bottleneck again, regardless of
-// column count or screen size.
+// Matches MAX_MENU_ITEMS, so the row pool is never what limits how many rows
+// fit, whatever the screen size (a single-column list only ever needs enough
+// slots to cover the tallest viewport).
 #define ROW_POOL          256
 // Navigate/Scroll/Close only — Select (A/Enter) and Tab (LB+RB / Left+Right)
 // moved out of the bottom hint bar into contextual spots (hero button /
@@ -277,8 +282,6 @@ static Rml::Element *g_contentBg = nullptr;
 static Rml::Element *g_wizardHeader = nullptr;
 static Rml::Element *g_wizardHeaderText = nullptr;
 static Rml::Element *g_listArea = nullptr;
-// Stadiums country filter bubble — see .bubble in menu.rml.
-static bool           g_listAreaBubbleCache = false;
 static Rml::Element *g_row[ROW_POOL] = {};
 // .row-text/.row-thumb children (Phase 3) — text is set on g_rowText, not
 // g_row itself, because SetInnerRML replaces ALL children of its target,
@@ -289,9 +292,6 @@ static std::wstring  g_rowTextCache[ROW_POOL];
 static std::wstring  g_rowThumbPathLoaded[ROW_POOL];
 static bool           g_rowShown[ROW_POOL] = {};
 static bool           g_rowSelected[ROW_POOL] = {};
-// Stadiums country filter bubble only — see .row.checked in menu.rml /
-// RmlOverlay_MenuItemChecked.
-static bool           g_rowChecked[ROW_POOL] = {};
 static bool           g_rowStadiumStyled[ROW_POOL] = {};
 static Rml::Element *g_emptyState = nullptr;
 static Rml::Element *g_loadingSpinner = nullptr;
@@ -351,27 +351,37 @@ static Rml::Element *g_tabHintL = nullptr;
 static Rml::Element *g_tabHintR = nullptr;
 static wchar_t        g_tabHintLIconLoaded[MAX_IMG] = {};
 static wchar_t        g_tabHintRIconLoaded[MAX_IMG] = {};
-// "Filter" button beside the wizard-header band — opens/closes the
-// Stadiums country filter bubble (see stadium_filter_panel_open). Visible
-// (and clickable) in both gamepad and keyboard/mouse mode, shown only when
-// RmlOverlay_StadiumFilterHintVisible() says so. Missing from the document
-// is tolerated (not part of RmlMenu_Load's required-elements check) since
-// it's a nicety, not load-bearing.
-static Rml::Element *g_filterBtn = nullptr;
-static Rml::Element *g_filterBtnIcon = nullptr;
-static wchar_t        g_filterBtnIconLoaded[MAX_IMG] = {};
-// "Clear" button beside it — unchecks every country code. Mouse-clickable
-// (plain "Clear" label). Gamepad has no separate button for this — the
-// gesture is holding Y on g_filterBtn itself for 0.6s, handled Python-side
-// (see _clear_stadium_filter in app_overlay.py) — but this element is
-// re-labeled "Hold to Clear" + given the same Y glyph in gamepad mode so
-// that gesture is actually discoverable on screen, rather than the label
-// staying the mouse-only "Clear" wording gamepad users have no click target
-// for.
-static Rml::Element *g_filterClearBtn = nullptr;
-static Rml::Element *g_filterClearBtnIcon = nullptr;
-static Rml::Element *g_filterClearBtnLabel = nullptr;
-static wchar_t        g_filterClearBtnIconLoaded[MAX_IMG] = {};
+// F12 Stadiums list step (menu.rml's #stadium-search, #stadium-count,
+// #country-strip and #osk), filled by SyncStadiumBrowser from
+// StadiumBrowserShared. Optional like the Team Kits editor: one missing
+// element disables the browser as a whole (the list still works).
+static Rml::Element *g_stadiumSearch = nullptr;
+static Rml::Element *g_searchIcon = nullptr;
+static Rml::Element *g_searchText = nullptr;
+static Rml::Element *g_searchPlaceholder = nullptr;
+static Rml::Element *g_searchCaret = nullptr;
+static Rml::Element *g_stadiumCount = nullptr;
+static Rml::Element *g_countryStrip = nullptr;
+static Rml::Element *g_stripLeft = nullptr;
+static Rml::Element *g_stripRight = nullptr;
+static Rml::Element *g_chip[MAX_COUNTRY_CHIPS] = {};
+static Rml::Element *g_chipFlag[MAX_COUNTRY_CHIPS] = {};
+static Rml::Element *g_chipLabel[MAX_COUNTRY_CHIPS] = {};
+static Rml::Element *g_osk = nullptr;
+static Rml::Element *g_oskKey[OSK_KEYS] = {};
+static bool           g_browserReady = false;
+static wchar_t        g_searchIconLoaded[MAX_IMG] = {};
+static std::wstring   g_searchTextCache, g_searchPlaceholderCache, g_countTextCache;
+static std::wstring   g_chipLabelCache[MAX_COUNTRY_CHIPS], g_chipFlagCache[MAX_COUNTRY_CHIPS];
+static std::wstring   g_oskKeyLabelCache[OSK_KEYS];
+// SetVisibleCached/SetClassCached states (-1 = not applied yet); reset in
+// RmlMenu_Load together with the elements they describe.
+static int g_browserShown = -1, g_oskShown = -1, g_searchFocused = -1;
+static int g_placeholderShown = -1, g_caretShown = -1, g_searchIconShown = -1;
+static int g_stripLeftOff = -1, g_stripRightOff = -1;
+static int g_chipShown[MAX_COUNTRY_CHIPS], g_chipSelected[MAX_COUNTRY_CHIPS];
+static int g_oskKeyFocused[OSK_KEYS];
+static float g_oskLaidOutW = -1.f;
 static Rml::Element *g_dashboard = nullptr;
 static Rml::Element *g_dashScore = nullptr;
 static Rml::Element *g_homeCrest = nullptr;
@@ -495,8 +505,8 @@ static void ApplyTabGliderAnim(Rml::Element *el, float height) {
 }
 
 // Kits tab, Team Kits editor (menu.rml's #kit-editor, drawn by SyncKitEditor
-// below in place of the list/scrollbar/hero preview). Optional like
-// g_filterBtn: a menu.rml without it just never shows the editor.
+// below in place of the list/scrollbar/hero preview). Optional: a menu.rml
+// without it just never shows the editor.
 // Height / width of a kit drawing — kit_classic_art.ART_ASPECT; every garment
 // layer has the whole drawing's size, so one box fits all three.
 static const float KIT_ART_ASPECT = 1.2f;
@@ -658,13 +668,49 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
     }
     g_tabHintL = g_menuDoc->GetElementById("tab-hint-l");
     g_tabHintR = g_menuDoc->GetElementById("tab-hint-r");
-    g_filterBtn = g_menuDoc->GetElementById("filter-btn");
-    if (g_filterBtn) g_filterBtnIcon = g_filterBtn->QuerySelector(".icon1");
-    g_filterClearBtn = g_menuDoc->GetElementById("filter-clear-btn");
-    if (g_filterClearBtn) {
-        g_filterClearBtnIcon = g_filterClearBtn->QuerySelector(".icon1");
-        g_filterClearBtnLabel = g_filterClearBtn->QuerySelector(".label");
+    // F12 Stadiums list step — optional, see g_browserReady.
+    g_stadiumSearch = g_menuDoc->GetElementById("stadium-search");
+    g_stadiumCount = g_menuDoc->GetElementById("stadium-count");
+    g_countryStrip = g_menuDoc->GetElementById("country-strip");
+    g_stripLeft = g_menuDoc->GetElementById("strip-left");
+    g_stripRight = g_menuDoc->GetElementById("strip-right");
+    g_osk = g_menuDoc->GetElementById("osk");
+    if (g_stadiumSearch) {
+        g_searchIcon = g_stadiumSearch->QuerySelector(".search-icon");
+        g_searchText = g_stadiumSearch->QuerySelector(".text");
+        g_searchPlaceholder = g_stadiumSearch->QuerySelector(".placeholder");
+        g_searchCaret = g_stadiumSearch->QuerySelector(".caret");
     }
+    g_browserReady = g_stadiumSearch && g_searchIcon && g_searchText && g_searchPlaceholder && g_searchCaret &&
+                     g_stadiumCount && g_countryStrip && g_stripLeft && g_stripRight && g_osk;
+    for (int i = 0; i < MAX_COUNTRY_CHIPS; i++) {
+        char idBuf[12];
+        snprintf(idBuf, sizeof(idBuf), "chip%d", i);
+        g_chip[i] = g_menuDoc->GetElementById(idBuf);
+        g_chipFlag[i] = g_chip[i] ? g_chip[i]->QuerySelector(".flag") : nullptr;
+        g_chipLabel[i] = g_chip[i] ? g_chip[i]->QuerySelector(".chip-label") : nullptr;
+        if (!g_chip[i] || !g_chipFlag[i] || !g_chipLabel[i]) g_browserReady = false;
+        g_chipShown[i] = g_chipSelected[i] = -1;
+        g_chipLabelCache[i].clear();
+        g_chipFlagCache[i].clear();
+    }
+    for (int i = 0; i < OSK_KEYS; i++) {
+        char idBuf[12];
+        snprintf(idBuf, sizeof(idBuf), "key%d", i);
+        g_oskKey[i] = g_menuDoc->GetElementById(idBuf);
+        if (!g_oskKey[i]) g_browserReady = false;
+        g_oskKeyFocused[i] = -1;
+        g_oskKeyLabelCache[i].clear();
+    }
+    g_browserShown = g_oskShown = g_searchFocused = -1;
+    g_placeholderShown = g_caretShown = g_searchIconShown = -1;
+    g_stripLeftOff = g_stripRightOff = -1;
+    g_oskLaidOutW = -1.f;
+    g_searchIconLoaded[0] = L'\0';
+    g_searchTextCache.clear();
+    g_searchPlaceholderCache.clear();
+    g_countTextCache.clear();
+    if (!g_browserReady) Log("[RmlMenu] stadium search/country strip elements missing - disabled");
     g_contentBg = g_menuDoc->GetElementById("content-bg");
     g_wizardHeader = g_menuDoc->GetElementById("wizard-header");
     g_wizardHeaderText = g_menuDoc->GetElementById("wizard-header-text");
@@ -775,12 +821,16 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
     // both get a listener since either could be the visible one.
     g_hintCloseKey->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
     g_hintCloseGp->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
-    // "Filter" button (Stadiums tab) — opens/closes the country filter
-    // bubble (see EVK_FILTER_TOGGLE). Optional element (see g_filterBtn's
-    // comment), so guarded rather than asserted in the required-elements ok
-    // check above.
-    if (g_filterBtn) g_filterBtn->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
-    if (g_filterClearBtn) g_filterClearBtn->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+    // F12 Stadiums list step: search field (opens the on-screen keyboard),
+    // strip arrows, country chips and keyboard keys (EVK_SEARCH ..
+    // EVK_OSK_KEY). Optional (see g_browserReady).
+    if (g_browserReady) {
+        g_stadiumSearch->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+        g_stripLeft->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+        g_stripRight->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+        for (int i = 0; i < MAX_COUNTRY_CHIPS; i++) g_chip[i]->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+        for (int i = 0; i < OSK_KEYS; i++) g_oskKey[i]->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+    }
 
     // Kits tab, Team Kits editor — optional (see g_kitEditor). Every element is
     // looked up by id (kit<side>-<part><row>, see menu.rml); one missing piece
@@ -849,8 +899,13 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
 // flat index (side * KIT_EDITOR_ROWS + row, the same numbering as
 // menu_selected_index), KIT_ARROW index = flat index * 2 + (1 for ›, 0 for ‹),
 // KIT_SAVE index = side.
-enum MenuEventKind { EVK_TAB_CLICK = 1, EVK_ITEM_CLICK = 2, EVK_SCROLL_TO = 3, EVK_HERO_ACTIVATE = 4, EVK_CLOSE_CLICK = 5, EVK_FILTER_TOGGLE = 6, EVK_FILTER_CLEAR = 7, EVK_MUTE_TOGGLE = 8,
-                     EVK_KIT_ROW = 9, EVK_KIT_ARROW = 10, EVK_KIT_SAVE = 11 };
+// The four Stadiums list-step kinds: CHIP index = chip slot (0..7, in the
+// window Python sent), STRIP_ARROW index = 0 for ‹ / 1 for ›, SEARCH index 0,
+// OSK_KEY index = key id (stadium_keyboard.KEYS).
+// 6 and 7 were the retired Stadiums filter bubble's; never reuse them.
+enum MenuEventKind { EVK_TAB_CLICK = 1, EVK_ITEM_CLICK = 2, EVK_SCROLL_TO = 3, EVK_HERO_ACTIVATE = 4, EVK_CLOSE_CLICK = 5, EVK_RETIRED_6 = 6, EVK_RETIRED_7 = 7, EVK_MUTE_TOGGLE = 8,
+                     EVK_KIT_ROW = 9, EVK_KIT_ARROW = 10, EVK_KIT_SAVE = 11,
+                     EVK_CHIP = 12, EVK_STRIP_ARROW = 13, EVK_SEARCH = 14, EVK_OSK_KEY = 15 };
 
 // Converts a relative position along the scrollbar track [0, 1] into an
 // absolute scroll target, using the same maxScrollTotal = totalCount -
@@ -876,13 +931,27 @@ void MenuEventListener::ProcessEvent(Rml::Event &event) {
             RmlOverlay_PushMenuEvent(EVK_MUTE_TOGGLE, 0);
             return;
         }
-        if (cur == g_filterBtn) {
-            RmlOverlay_PushMenuEvent(EVK_FILTER_TOGGLE, 0);
-            return;
-        }
-        if (cur == g_filterClearBtn) {
-            RmlOverlay_PushMenuEvent(EVK_FILTER_CLEAR, 0);
-            return;
+        if (g_browserReady) {
+            if (cur == g_stadiumSearch) {
+                RmlOverlay_PushMenuEvent(EVK_SEARCH, 0);
+                return;
+            }
+            if (cur == g_stripLeft || cur == g_stripRight) {
+                RmlOverlay_PushMenuEvent(EVK_STRIP_ARROW, cur == g_stripRight ? 1 : 0);
+                return;
+            }
+            for (int i = 0; i < MAX_COUNTRY_CHIPS; i++) {
+                if (cur == g_chip[i]) {
+                    RmlOverlay_PushMenuEvent(EVK_CHIP, i);
+                    return;
+                }
+            }
+            for (int i = 0; i < OSK_KEYS; i++) {
+                if (cur == g_oskKey[i]) {
+                    RmlOverlay_PushMenuEvent(EVK_OSK_KEY, i);
+                    return;
+                }
+            }
         }
         if (g_kitEditorReady) {
             for (int s = 0; s < 2; s++) {
@@ -1123,6 +1192,93 @@ static void SyncKitEditor(bool active, float x, float y, float w, float h, long 
     }
 }
 
+// F12 Stadiums list step: the search row (field + match count), the country
+// strip and the on-screen keyboard, all panel-local. (x, y, w) = the list
+// column's left edge, the search row's top and the column's full width (list
+// + scrollbar); the keyboard is drawn at oskY, oskH tall, while oskOn. Key
+// geometry follows stadium_keyboard.py's navigation model on a grid 10.5 keys
+// wide: three rows of ten (the third shifted half a key), a row of eight
+// shifted a whole key, then Space (4 keys wide), Delete, Clear (2) and Done
+// (1) — so Up/Down land on the key that looks nearest.
+static void SyncStadiumBrowser(bool active, bool oskOn, float x, float y, float w, float searchH, float stripH,
+                               float oskY, float oskH, bool gamepadMode, const wchar_t *gpDir) {
+    if (!g_browserReady) return;
+    SetVisibleCached(g_stadiumSearch, active, "flex", g_browserShown);
+    SetVisible(g_stadiumCount, active, "block");
+    SetVisible(g_countryStrip, active, "flex");
+    SetVisibleCached(g_osk, active && oskOn, "block", g_oskShown);
+    if (!active) return;
+
+    // Search row: the field, then "N of M stadiums" right-aligned beside it.
+    const float COUNT_W = 170.f;
+    const float fieldW = (std::max)(80.f, w - COUNT_W - 8.f);
+    SetRectPx(g_stadiumSearch, x, y, fieldW, searchH);
+    SetRectPx(g_stadiumCount, x + fieldW + 8.f, y, (std::max)(0.f, w - fieldW - 8.f), searchH);
+    SetTextCached(g_stadiumCount, g_countTextCache, RmlOverlay_BrowserCountText());
+    const wchar_t *text = RmlOverlay_BrowserSearchText();
+    const bool focused = RmlOverlay_BrowserSearchFocused();
+    SetClassCached(g_stadiumSearch, "focused", focused, g_searchFocused);
+    SetTextCached(g_searchText, g_searchTextCache, text);
+    SetTextCached(g_searchPlaceholder, g_searchPlaceholderCache, RmlOverlay_BrowserPlaceholder());
+    SetVisibleCached(g_searchPlaceholder, text[0] == L'\0', "block", g_placeholderShown);
+    // The caret shows where typing goes: always with a physical keyboard
+    // (letters type straight into the search there), with a gamepad only
+    // while the on-screen keyboard is open.
+    SetVisibleCached(g_searchCaret, focused || !gamepadMode, "block", g_caretShown);
+    // Gamepad, keyboard closed: the Y glyph says which button opens it.
+    const bool showY = gamepadMode && !focused;
+    if (showY) SetIconSrcCached(g_searchIcon, g_searchIconLoaded, MAX_IMG, gpDir, kGpIconFiles[GP_Y]);
+    SetVisibleCached(g_searchIcon, showY, "block", g_searchIconShown);
+
+    // Country strip: ‹ chips › — Python sends the window of chips to show
+    // (the selected one always inside it) and whether there are more on
+    // either side. The selected chip keeps its full width; the others give
+    // way (ellipsis) when the column is narrow.
+    SetRectPx(g_countryStrip, x, y + searchH + 4.f, w, stripH);
+    SetClassCached(g_stripLeft, "disabled", !RmlOverlay_BrowserStripCanLeft(), g_stripLeftOff);
+    SetClassCached(g_stripRight, "disabled", !RmlOverlay_BrowserStripCanRight(), g_stripRightOff);
+    const int chipCount = RmlOverlay_BrowserChipCount();
+    const int selectedSlot = RmlOverlay_BrowserChipSelectedSlot();
+    for (int i = 0; i < MAX_COUNTRY_CHIPS; i++) {
+        const bool shown = i < chipCount;
+        SetVisibleCached(g_chip[i], shown, "flex", g_chipShown[i]);
+        if (!shown) continue;
+        SetClassCached(g_chip[i], "selected", i == selectedSlot, g_chipSelected[i]);
+        SetTextCached(g_chipLabel[i], g_chipLabelCache[i], RmlOverlay_BrowserChipLabel(i));
+        SetImgCached(g_chipFlag[i], g_chipFlagCache[i], RmlOverlay_BrowserChipFlag(i));
+    }
+
+    if (!oskOn) return;
+    const float PAD = 4.f, GAP = 4.f, KEY_H = 34.f;
+    SetRectPx(g_osk, x, oskY, w, oskH);
+    if (fabsf(w - g_oskLaidOutW) > 0.5f) {
+        g_oskLaidOutW = w;
+        static const int kRowStart[4] = {0, 10, 20, 30};
+        static const float kRowOffset[4] = {0.f, 0.f, 0.5f, 1.f};
+        static const float kBottomLeft[4] = {0.5f, 4.5f, 6.5f, 8.5f};
+        static const float kBottomWidth[4] = {4.f, 2.f, 2.f, 1.f};
+        const float unit = (std::max)(1.f, (w - 2.f * PAD) / 10.5f);
+        for (int k = 0; k < OSK_KEYS; k++) {
+            const int row = (k < 10) ? 0 : (k < 20) ? 1 : (k < 30) ? 2 : (k < 38) ? 3 : 4;
+            float left, width;
+            if (row < 4) {
+                left = (float)(k - kRowStart[row]) + kRowOffset[row];
+                width = 1.f;
+            } else {
+                left = kBottomLeft[k - 38];
+                width = kBottomWidth[k - 38];
+            }
+            SetRectPx(g_oskKey[k], PAD + left * unit + GAP / 2.f, PAD + (float)row * (KEY_H + GAP),
+                      (std::max)(1.f, width * unit - GAP), KEY_H);
+        }
+    }
+    const int focus = RmlOverlay_BrowserKeyboardFocus();
+    for (int k = 0; k < OSK_KEYS; k++) {
+        SetTextCached(g_oskKey[k], g_oskKeyLabelCache[k], RmlOverlay_BrowserKeyLabel(k));
+        SetClassCached(g_oskKey[k], "focused", k == focus, g_oskKeyFocused[k]);
+    }
+}
+
 void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     if (!g_menuDoc) return;
 
@@ -1172,24 +1328,18 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     long windowBase = (std::max)(0L, RmlOverlay_MenuWindowBase());
     const wchar_t *listHeaderW = RmlOverlay_ListHeader();
     bool showHeader = listHeaderW && listHeaderW[0] != L'\0';
-    // Stadiums country filter bubble — see stadium_filter_panel_open's field
-    // comment. Gated on TAB_STADIUMS defensively (Python only ever sets it
-    // while on that tab, but a stale True lingering across a fast tab-switch
-    // frame should never make an unrelated tab's list shrink into a bubble).
-    bool filterPanelOpen = (activeTab == TAB_STADIUMS) && RmlOverlay_StadiumFilterPanelOpen();
     // Kits tab, Team Kits editor (see SyncKitEditor): replaces the list, its
-    // scrollbar and the hero preview. Gated on TAB_KITS for the same reason
-    // as filterPanelOpen just above.
+    // scrollbar and the hero preview. Gated on TAB_KITS defensively (Python
+    // only sets it on that tab, but a stale flag lingering across a fast
+    // tab-switch frame must never show it on another one).
     bool kitEditor = (activeTab == TAB_KITS) && g_kitEditorReady && RmlOverlay_KitEditorActive();
-    // filterPanelOpen must be computed before this: a stadium preview is
-    // meaningless while picking country filters, and — more importantly —
-    // showSplit also drives listSideW/adjListW below, which the grid's real
-    // column count (filterGridCols, see the visibleRows block further down)
-    // is derived from. Squeezing the grid into ~60% of the panel's width
-    // (the split-preview share) left far less room than a popover this size
-    // reasonably wants — full width lets the grid actually use the space.
+    // Stadiums list step: search field + country strip above the list, and
+    // the on-screen keyboard under it while open (SyncStadiumBrowser). Gated
+    // on TAB_STADIUMS for the same reason as kitEditor.
+    bool browserOn = g_browserReady && (activeTab == TAB_STADIUMS) && RmlOverlay_BrowserActive();
+    bool oskOn = browserOn && RmlOverlay_BrowserKeyboardVisible();
     bool showSplit = (activeTab == TAB_SCOREBOARDS || activeTab == TAB_STADIUMS || activeTab == TAB_MOVIES ||
-                       activeTab == TAB_TVLOGOS || activeTab == TAB_KITS) && !filterPanelOpen && !kitEditor;
+                       activeTab == TAB_TVLOGOS || activeTab == TAB_KITS) && !kitEditor;
     // Computed once here (not down at the bottom hint bar anymore) since the
     // tab-strip hints, hero-btn icon, and row-action hint all need it too.
     bool gamepadMode = RmlOverlay_InputMode() != 0;
@@ -1254,10 +1404,7 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     // drives visibleRows/scrollbar sizing to match what flex actually renders.
     const float ITEM_H_DEFAULT = 28.f;
     const float ITEM_H_STADIUMS = 56.f;
-    // Filter bubble rows are plain text (country codes, no thumbnail) even
-    // though activeTab is Stadiums — always the short default height, never
-    // the tall thumbnail-row height.
-    const float ITEM_H = (activeTab == TAB_STADIUMS && !filterPanelOpen) ? ITEM_H_STADIUMS : ITEM_H_DEFAULT;
+    const float ITEM_H = (activeTab == TAB_STADIUMS) ? ITEM_H_STADIUMS : ITEM_H_DEFAULT;
     const float SCROLL_W = 12.f;
     const float SCROLL_GAP = 6.f;
     const float HEADER_H = 30.f;
@@ -1288,45 +1435,18 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     const float prevSideH = lListYMax - lPrevY;
     const float adjListW = listSideW - SCROLL_W - SCROLL_GAP;
     const float lScrollX = lListX + adjListW + SCROLL_GAP;
-    const float lAdjListY = lListY + (showHeader ? (HEADER_H + 4.f) : 0.f);
-    // Bubble mode used to cap the list to a fixed handful of rows so it read
-    // as a small popover — dropped: at smaller output resolutions the real
-    // available column height was already less than that cap, so the cap
-    // wasn't even the limiting factor there and just left most users with a
-    // half-empty box. Full available height (same as the non-bubble list)
-    // instead — more rows on screen, less scrolling, in every case. The
-    // bordered/backgrounded .bubble styling (menu.rml) still reads as a
-    // distinct popover even at full height.
-    const float adjScrollH = (std::max)(1.f, lListYMax - lAdjListY);
-    // Filter bubble rows lay out as a grid (#list-area.bubble in menu.rml:
-    // flex-wrap row instead of a single column). A fixed column count used
-    // to be hardcoded identically on both this file and app_overlay.py's
-    // _FILTER_GRID_COLS — that only ever matched RmlUi's actual flex-wrap
-    // column count by coincidence at whatever panel width it was tuned
-    // against; at any other width (a different resolution, a resized panel)
-    // a different number of real columns fit per line, so a full-row
-    // Up/Down step sized for the wrong column count landed one column off —
-    // the highlighted cell visibly walked diagonally. FILTER_COL_W/GAP below
-    // mirror #list-area.bubble .row's own fixed `width`/`column-gap` RCSS
-    // exactly, so filterGridCols is the real, current fit — computed here
-    // (the one place panel geometry is computed, per this file's header
-    // comment) and sent to Python via RmlOverlay_SetMenuFilterGridCols so it
-    // never has to duplicate this math or guess. visibleRows becomes "cells
-    // that fit" (columns * lines) using that real count, not just "lines
-    // that fit" — Python's virtual-scroll window/scrollbar/PgUp-PgDn math
-    // just treats visibleRows as "how many flat-indexed items are on
-    // screen" and stays correct without needing to know rows wrap into
-    // columns at all. FILTER_ROW_GAP mirrors menu.rml's row-gap so the fit
-    // estimate accounts for the gap between lines, not just each line's own
-    // height.
-    const float FILTER_COL_W = 130.f;
-    const float FILTER_COL_GAP = 8.f;
-    const int filterGridCols = (std::max)(1, (int)floorf((adjListW + FILTER_COL_GAP) / (FILTER_COL_W + FILTER_COL_GAP)));
-    RmlOverlay_SetMenuFilterGridCols(filterGridCols);
-    const float FILTER_ROW_GAP = 6.f;
-    const int visibleRows = filterPanelOpen
-        ? (std::max)(1, filterGridCols * (int)floorf((adjScrollH + FILTER_ROW_GAP) / (ITEM_H + FILTER_ROW_GAP)))
-        : (std::max)(1, (int)floorf(adjScrollH / ITEM_H));
+    // Stadiums list step: the search row (SEARCH_H) and the country strip
+    // (STRIP_H) sit between the wizard header and the list; the on-screen
+    // keyboard (5 rows of 34px + 4px gaps, plus its padding) takes the bottom
+    // of the list column only — the hero preview keeps its full height.
+    const float SEARCH_H = 32.f;
+    const float STRIP_H = 44.f;
+    const float OSK_H = 194.f;
+    const float lBrowserY = lListY + (showHeader ? (HEADER_H + 4.f) : 0.f);
+    const float lAdjListY = lBrowserY + (browserOn ? (SEARCH_H + 4.f + STRIP_H + 4.f) : 0.f);
+    const float lListColYMax = lListYMax - (oskOn ? (OSK_H + 4.f) : 0.f);
+    const float adjScrollH = (std::max)(1.f, lListColYMax - lAdjListY);
+    const int visibleRows = (std::max)(1, (int)floorf(adjScrollH / ITEM_H));
     RmlOverlay_SetMenuVisibleRows(visibleRows);
     // Step 4: cache for the scrollbar event handlers (MenuEventListener),
     // which run from an event callback outside this function's call stack.
@@ -1444,74 +1564,16 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
         if (g_wizardHeaderText) g_wizardHeaderText->SetInnerRML(WideToUtf8(listHeaderW));
     }
 
-    // ── "Filter" button (Stadiums country filter bubble), floating at the
-    // header band's right edge. Clickable in BOTH gamepad and keyboard/mouse
-    // mode (see EVK_FILTER_TOGGLE) — gamepad mode additionally shows the Y
-    // glyph next to the "Filter" label, since that's also a direct shortcut
-    // for it; keyboard/mouse mode shows just the label, click-only. Python
-    // already gates the full condition (Stadiums tab, past the scope step,
-    // not mid-wizard) into stadium_filter_hint_visible; showHeader is ANDed
-    // in defensively so this never floats with no header row to anchor
-    // beside (in practice the two are always true together on the Stadiums
-    // leaf list, since a scope is always selected by the time you reach it).
-    bool showFilterBtn = showHeader && RmlOverlay_StadiumFilterHintVisible();
-    // 38px tall to match .hint-item's own box (3px padding + 32px icon +
-    // 3px padding, per menu.rml's .hint-item/.hint-item img rules) rather
-    // than clipping the icon. Declared outside the visibility ifs below so
-    // both the Filter and Clear buttons can share the same anchor math.
-    const float btnH = 38.f;
-    const float btnW = 108.f;
-    const float btnX = lListX + adjListW + SCROLL_W + SCROLL_GAP - btnW - 6.f;
-    const float btnY = lListY + (HEADER_H - btnH) / 2.f;
-    if (g_filterBtn) {
-        SetVisible(g_filterBtn, showFilterBtn, "flex");
-        if (showFilterBtn) {
-            SetRectPx(g_filterBtn, btnX, btnY, btnW, btnH);
-            if (g_filterBtnIcon) {
-                if (gamepadMode) {
-                    SetIconSrcCached(g_filterBtnIcon, g_filterBtnIconLoaded, MAX_IMG, gpDir, kGpIconFiles[GP_Y]);
-                    g_filterBtnIcon->SetProperty("display", "block");
-                } else {
-                    g_filterBtnIcon->SetProperty("display", "none");
-                }
-            }
-        }
-    }
-    // "Clear" button — same visibility as Filter, anchored just to its left.
-    // Mouse/keyboard mode: plain "Clear" label, click-only. Gamepad mode:
-    // "Hold to Clear" + the same Y glyph as the Filter button, since Y-hold
-    // on that button (not this one) is the actual gamepad gesture — see
-    // g_filterClearBtn's own comment above. Width flexes per mode since the
-    // gamepad label is longer.
-    if (g_filterClearBtn) {
-        SetVisible(g_filterClearBtn, showFilterBtn, "flex");
-        if (showFilterBtn) {
-            const float clearW = gamepadMode ? 150.f : 76.f;
-            const float clearX = btnX - clearW - 8.f;
-            SetRectPx(g_filterClearBtn, clearX, btnY, clearW, btnH);
-            if (g_filterClearBtnIcon) {
-                if (gamepadMode) {
-                    SetIconSrcCached(g_filterClearBtnIcon, g_filterClearBtnIconLoaded, MAX_IMG, gpDir, kGpIconFiles[GP_Y]);
-                    g_filterClearBtnIcon->SetProperty("display", "block");
-                } else {
-                    g_filterClearBtnIcon->SetProperty("display", "none");
-                }
-            }
-            if (g_filterClearBtnLabel) {
-                g_filterClearBtnLabel->SetInnerRML(gamepadMode ? "Hold to Clear" : "Clear");
-            }
-        }
-    }
+    // ── Stadiums list step: search field, match count, country strip and
+    // the on-screen keyboard (under the list, in the same column).
+    SyncStadiumBrowser(browserOn, oskOn, lListX, lBrowserY, adjListW + SCROLL_W + SCROLL_GAP,
+                       SEARCH_H, STRIP_H, lListColYMax + 4.f, OSK_H, gamepadMode, gpDir);
 
     // ── Item list (fixed ROW_POOL-row pool; pool slot k = real item scrollOffset+k)
     // Hidden under the Team Kits editor, which takes the list + scrollbar's
     // rect (showSplit is off there, so that is the full content width).
     SetVisible(g_listArea, !kitEditor, "flex");
     SetRectPx(g_listArea, lListX, lAdjListY, adjListW, adjScrollH);
-    if (filterPanelOpen != g_listAreaBubbleCache) {
-        if (g_listArea) g_listArea->SetClass("bubble", filterPanelOpen);
-        g_listAreaBubbleCache = filterPanelOpen;
-    }
     // Row action hint (A/Enter) tracking — see its positioning block right
     // after this loop. Rows are plain flex-column in-flow (no per-row
     // SetRectPx), so pool slot k's panel-local rect is derivable directly:
@@ -1546,11 +1608,6 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
             if (g_row[k]) g_row[k]->SetClass("selected", selected);
             g_rowSelected[k] = selected;
         }
-        bool checked = filterPanelOpen && RmlOverlay_MenuItemChecked((int)realIndex);
-        if (checked != g_rowChecked[k]) {
-            if (g_row[k]) g_row[k]->SetClass("checked", checked);
-            g_rowChecked[k] = checked;
-        }
         if (!showSplit) {
             float rowTopLocal = lAdjListY + (float)k * ITEM_H;
             // Hover only tested in keyboard/mouse mode — a gamepad user's
@@ -1584,7 +1641,7 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
         // setting the same src across frames/elements is cheap and shared,
         // so no separate texture cache is needed here, just a per-row
         // reload guard to avoid redundant SetAttribute calls every frame.
-        bool stadiumRow = (activeTab == TAB_STADIUMS) && !filterPanelOpen;
+        bool stadiumRow = (activeTab == TAB_STADIUMS);
         if (stadiumRow != g_rowStadiumStyled[k]) {
             if (g_row[k]) g_row[k]->SetClass("stadium-row", stadiumRow);
             g_rowStadiumStyled[k] = stadiumRow;
@@ -1608,24 +1665,10 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     // showSplit below); every other tab (just Movies) attaches it to
     // whichever row is hovered, falling back to the selected row when
     // nothing is (see the tracking above the loop).
-    // Explicitly excluded from the Stadiums filter grid (filterPanelOpen):
-    // this positioning is Y-only (targetLocalY, one row's vertical slot) and
-    // anchors X to the fixed right edge of the list area — correct for a
-    // single-column list, where every row spans the full width, but the
-    // filter grid's rows are narrow, multi-column cells, so this would just
-    // sit pinned to the right edge regardless of which cell was actually
-    // hovered/selected ("the icon doesn't follow the hover"). Making it
-    // properly column-aware wasn't worth doing: filter rows are a checklist
-    // toggled by a single click/A press, not a "select then press A to
-    // proceed" list, so this affordance doesn't even apply here — before
-    // showSplit was made grid-aware (see its own comment above) filterPanelOpen
-    // was implicitly covered by showSplit always being true on the Stadiums
-    // tab; now that showSplit can be false while filterPanelOpen is true, it
-    // needs to be excluded here explicitly instead.
     {
         long targetAbsIndex = (rowHintHoverAbsIndex >= 0) ? rowHintHoverAbsIndex : rowHintSelAbsIndex;
         float targetLocalY = (rowHintHoverAbsIndex >= 0) ? rowHintHoverLocalY : rowHintSelLocalY;
-        bool showRowHint = !showSplit && !filterPanelOpen && !kitEditor && targetAbsIndex >= 0;
+        bool showRowHint = !showSplit && !kitEditor && targetAbsIndex >= 0;
         SetVisible(g_rowActionHint, showRowHint, "block");
         if (showRowHint) {
             const float ROW_HINT_SIZE = 20.f;
