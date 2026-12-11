@@ -654,6 +654,12 @@ class OverlayMixin:
             elif (trig_l or trig_r) and now >= self._overlay_country_repeat_at:
                 self._cycle_stadium_country(-1 if trig_l else 1)
                 self._overlay_country_repeat_at = now + 0.03
+            # PgUp / PgDn: previous / next country, here and not in the list
+            # navigation block below, which is skipped while the on-screen
+            # keyboard is open or the search leaves the list empty — just when
+            # switching country is wanted most.
+            if key_pgup_edge or key_pgdn_edge:
+                self._cycle_stadium_country(-1 if key_pgup_edge else 1)
 
         # X: Movies-tab mute toggle (#hero-mute-btn's gamepad hint, see
         # menu.rml's .hero-mute-gp-icon) — a single tap, no hold gesture
@@ -751,9 +757,9 @@ class OverlayMixin:
                 self._navigate_menu_items(-nav_step if nav_up else nav_step)
                 self._overlay_nav_repeat_at = now + 0.03
             # PgUp / PgDn page the list, except on the Stadiums list step,
-            # where they are the previous / next country (like LT / RT).
-            if (key_pgup_edge or key_pgdn_edge) and list_step:
-                self._cycle_stadium_country(-1 if key_pgup_edge else 1)
+            # where they are the previous / next country (handled above).
+            if list_step:
+                pass
             elif key_pgup_edge:
                 self._navigate_menu_items(-self._overlay_visible_rows)
             elif key_pgdn_edge:

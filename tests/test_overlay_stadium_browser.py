@@ -655,6 +655,24 @@ class GamepadBrowserTests(_InputTestBase):
         self.assertEqual(app._overlay_stadium_group, "")
         self.assertEqual(app._overlay_tab_index, 1)
 
+    def test_page_keys_change_country_with_the_keyboard_open(self) -> None:
+        app = self.app
+        app._set_osk_open(True)
+        app.press_key(VK_NEXT)
+        self.assertEqual(app._overlay_stadium_group, "")
+        self.assertTrue(app._overlay_osk_open)
+        app.press_key(VK_PRIOR)
+        self.assertIsNone(app._overlay_stadium_group)
+
+    def test_page_keys_change_country_when_the_search_finds_nothing(self) -> None:
+        app = self.app
+        app.type_keys(VK_A, VK_A, VK_A, VK_A, VK_A)       # no stadium matches
+        self.assertEqual(app._overlay_items, [])
+        app.press_key(VK_NEXT)
+        self.assertEqual(app._overlay_stadium_group, "")
+        app.press_key(VK_NEXT)
+        self.assertEqual(app._overlay_stadium_group, "ARG")
+
     def test_page_keys_still_page_other_lists(self) -> None:
         app = self.app
         app._overlay_tab_index = 2           # Movies: no country strip there
