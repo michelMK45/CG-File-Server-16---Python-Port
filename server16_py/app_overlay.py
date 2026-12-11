@@ -31,6 +31,7 @@ from .xinput_players import bind_capabilities_ex
 from .input_bindings import (
     KIT_AWAY_NEXT, KIT_AWAY_PREV, KIT_HOME_NEXT, KIT_HOME_PREV, KIT_SIDE_NEXT, KIT_SIDE_PREV, KIT_PICKED_NEXT,
     KIT_PICKED_PREV, KIT_TYPE, MENU_NAV_VKS, OVERLAY_MENU, PAD_LEFT_TRIGGER, PAD_RIGHT_TRIGGER, PRESS, TEAM_KITS,
+    TYPING_VKS,
     BindingTracker, analog_pad_bits, kit_hotkey_hint,
 )
 from .file_tools import (
@@ -53,7 +54,7 @@ from .stadium_catalog import (
     filter_catalog,
     row_label,
 )
-from .stadium_keyboard import KEYS as OSK_KEYS, MAX_QUERY_LEN
+from .stadium_keyboard import KEYS as OSK_KEYS, MAX_QUERY_LEN, apply_key as osk_apply_key, char_for_vk, move as osk_move
 from .movie_preview_runtime import player_available as movie_player_available
 from .net_mesh import resolve_net_mesh_preview_path
 from .kit_mixer import KIT_TYPES
@@ -68,6 +69,9 @@ from .kit_classic_editor import (
 # and the on-screen keyboard opens on "q".
 _MAX_COUNTRY_CHIPS = 8
 _OSK_START_KEY = 10
+_VK_BACK = 0x08
+_VK_TAB = 0x09
+_VK_SHIFT = 0x10
 _OSK_SPECIAL_LABELS = {"SPACE": "overlay.osk.space", "BACK": "overlay.osk.back",
                        "CLEAR": "overlay.osk.clear", "DONE": "overlay.osk.done"}
 
@@ -218,8 +222,12 @@ class OverlayMixin:
         already does — not by the gamepad B handling further down, which
         defers its own final close step until B is released (see its own
         comment on XInputEnable timing, which doesn't apply to a mouse
-        click)."""
-        if self._overlay_wizard_phase is not None:
+        click). The Stadiums on-screen keyboard closes first (keeping the
+        search text)."""
+        if self._overlay_osk_open and self._stadium_list_step_active():
+            self._set_osk_open(False)
+            self._overlay_toggle_ready_at = now + 0.22
+        elif self._overlay_wizard_phase is not None:
             self._wizard_back()
             self._overlay_toggle_ready_at = now + 0.22
         elif not self._overlay_scope_phase:
@@ -328,6 +336,8 @@ class OverlayMixin:
             self._sync_rmlui_menu_mouse_feed(inj, overlay_hwnd)
         if self._d3d_menu_visible:
             self._handle_rmlui_menu_event(inj, now)
+        # Keys typed into the Stadiums search, captured by _keyboard_proc.
+        self._drain_overlay_typing()
 
         key_up_down = self._is_overlay_key_down(VK_UP, menu_input_fg)
         key_down_down = self._is_overlay_key_down(VK_DOWN, menu_input_fg)
@@ -560,7 +570,11 @@ class OverlayMixin:
             self._overlay_back_or_close(now, "keyboard")
 
         if self._d3d_menu_visible and b_edge and now >= self._overlay_toggle_ready_at:
-            if self._overlay_wizard_phase is not None:
+            if self._overlay_osk_open and self._stadium_list_step_active():
+                # The on-screen keyboard closes first, keeping the search.
+                self._set_osk_open(False)
+                self._overlay_toggle_ready_at = now + 0.22
+            elif self._overlay_wizard_phase is not None:
                 self._wizard_back()
                 self._overlay_toggle_ready_at = now + 0.22
             elif not self._overlay_scope_phase:
@@ -582,6 +596,53 @@ class OverlayMixin:
                 self._uninstall_keyboard_hook()
                 self._publish_overlay_menu_state()
 
+        # Stadiums list step: country strip, search and on-screen keyboard
+        # (_publish_stadium_browser). Y tap opens/closes the keyboard — read
+        # on RELEASE so it can be told from a 0.6s hold, which clears the
+        # search and the country (same press/hold latch as Start). With the
+        # keyboard closed, D-pad Left/Right change the country (the keyboard's
+        # Left/Right keep switching tabs; Tab / Shift+Tab are its country
+        # keys, see _drain_overlay_typing). With it open, D-pad / left stick /
+        # arrow keys move the focused key, A / Enter press it, X deletes.
+        list_step = self._d3d_menu_visible and self._stadium_list_step_active()
+        if y_edge:
+            self._overlay_gp_y_pressed_at = now
+            self._overlay_gp_y_hold_latched = False
+        if y_down and self._overlay_gp_y_pressed_at > 0.0 and not self._overlay_gp_y_hold_latched:
+            if now - self._overlay_gp_y_pressed_at >= 0.60:
+                self._overlay_gp_y_hold_latched = True
+                if list_step:
+                    self._clear_stadium_browser()
+        # A tap whose press and release both fell between two ticks has no
+        # up edge of its own (the button was never seen down).
+        y_tap = y_up_edge or (y_edge and not y_down)
+        if list_step and y_tap and not self._overlay_gp_y_hold_latched:
+            self._set_osk_open(not self._overlay_osk_open)
+        if not y_down:
+            self._overlay_gp_y_pressed_at = 0.0
+            self._overlay_gp_y_hold_latched = False
+
+        osk_open = list_step and self._overlay_osk_open
+        if osk_open:
+            if x_edge:
+                self._set_stadium_query(self._overlay_stadium_query[:-1])
+            self._sync_osk_focus_input(
+                now, gp_edge_buttons, gamepad_buttons, prev_buttons, stick_lx, stick_ly,
+                {"up": key_up_down, "down": key_down_down, "left": key_left_down, "right": key_right_down},
+                {"up": key_up_edge, "down": key_down_edge, "left": key_left_edge, "right": key_right_edge},
+            )
+        elif list_step:
+            dpad_l = bool(gamepad_buttons & XINPUT_GAMEPAD_DPAD_LEFT)
+            dpad_r = bool(gamepad_buttons & XINPUT_GAMEPAD_DPAD_RIGHT)
+            dpad_l_edge = bool(gp_edge_buttons & XINPUT_GAMEPAD_DPAD_LEFT) and not bool(prev_buttons & XINPUT_GAMEPAD_DPAD_LEFT)
+            dpad_r_edge = bool(gp_edge_buttons & XINPUT_GAMEPAD_DPAD_RIGHT) and not bool(prev_buttons & XINPUT_GAMEPAD_DPAD_RIGHT)
+            if dpad_l_edge or dpad_r_edge:
+                self._cycle_stadium_country(-1 if dpad_l_edge else 1)
+                self._overlay_country_repeat_at = now + 0.40
+            elif (dpad_l or dpad_r) and now >= self._overlay_country_repeat_at:
+                self._cycle_stadium_country(-1 if dpad_l else 1)
+                self._overlay_country_repeat_at = now + 0.03
+
         # X: Movies-tab mute toggle (#hero-mute-btn's gamepad hint, see
         # menu.rml's .hero-mute-gp-icon) — a single tap, no hold gesture
         # needed unlike Y above, so a plain edge-on-press check is enough.
@@ -598,7 +659,7 @@ class OverlayMixin:
         # keys are taken (they change the highlighted row, see the block
         # right below); LB/RB still switch tabs.
         if self._d3d_menu_visible:
-            arrows_free = not self._overlay_team_kits_active()
+            arrows_free = not self._overlay_team_kits_active() and not osk_open
             tab_left_down = left_shoulder_down or (key_left_down and arrows_free)
             tab_right_down = right_shoulder_down or (key_right_down and arrows_free)
             if left_shoulder_edge or (key_left_edge and arrows_free):
@@ -658,7 +719,9 @@ class OverlayMixin:
                 self._push_team_kit_editor()
 
         # DPAD up/down: navigate list items (with initial delay + repeat).
-        if self._d3d_menu_visible and self._overlay_item_count > 0:
+        # Not while the Stadiums on-screen keyboard is open: those inputs
+        # move its focused key instead (_sync_osk_focus_input).
+        if self._d3d_menu_visible and self._overlay_item_count > 0 and not osk_open:
             nav_step = 1
             dpad_up   = bool(gamepad_buttons & XINPUT_GAMEPAD_DPAD_UP)
             dpad_down = bool(gamepad_buttons & XINPUT_GAMEPAD_DPAD_DOWN)
@@ -726,7 +789,10 @@ class OverlayMixin:
                 self._overlay_gp_lstick_repeat_at = now + 0.03
 
         if self._d3d_menu_visible and (key_enter_edge or a_edge):
-            self._activate_overlay_selected_item("confirm")
+            if osk_open:
+                self._press_osk_key(self._overlay_osk_focus)
+            else:
+                self._activate_overlay_selected_item("confirm")
 
         # Manual stadium picker (see _open_stadium_picker in
         # stadium_runtime.py) — entirely independent of _d3d_menu_visible's
@@ -1671,6 +1737,119 @@ class OverlayMixin:
             inj.set_stadium_browser(state)
         except Exception:
             pass
+
+    def _set_osk_open(self, value: bool) -> None:
+        """Shows/hides the Stadiums on-screen keyboard; opening puts the focus
+        on Q. The search text is kept either way."""
+        if self._overlay_osk_open == value:
+            return
+        self._overlay_osk_open = value
+        if value:
+            self._overlay_osk_focus = _OSK_START_KEY
+        self._publish_stadium_browser()
+
+    def _press_osk_key(self, key_id: int) -> None:
+        """On-screen keyboard key `key_id` pressed (A / Enter / a click)."""
+        if not 0 <= key_id < len(OSK_KEYS):
+            return
+        self._overlay_osk_focus = key_id
+        text, done = osk_apply_key(self._overlay_stadium_query, OSK_KEYS[key_id])
+        if done:
+            self._overlay_osk_open = False
+        if text != self._overlay_stadium_query:
+            self._set_stadium_query(text)
+        else:
+            self._publish_stadium_browser()
+
+    def _sync_osk_focus_input(self, now, gp_edge_buttons, gamepad_buttons, prev_buttons, stick_lx, stick_ly,
+                              keys_down, key_edges) -> None:
+        """Moves the on-screen keyboard's focused key: D-pad, left stick and
+        arrow keys, a step per press, then repeating while held (slower than
+        the list: each step is one key). The mouse wheel keeps scrolling the
+        list."""
+        deadzone = 9000
+        pad = {
+            "up": XINPUT_GAMEPAD_DPAD_UP, "down": XINPUT_GAMEPAD_DPAD_DOWN,
+            "left": XINPUT_GAMEPAD_DPAD_LEFT, "right": XINPUT_GAMEPAD_DPAD_RIGHT,
+        }
+        stick = {
+            "up": stick_ly > deadzone, "down": stick_ly < -deadzone,
+            "left": stick_lx < -deadzone, "right": stick_lx > deadzone,
+        }
+        order = ("up", "down", "left", "right")
+        held = next((d for d in order if gamepad_buttons & pad[d] or stick[d] or keys_down[d]), "")
+        edge = next(
+            (d for d in order if (gp_edge_buttons & pad[d] and not prev_buttons & pad[d]) or key_edges[d]), "",
+        )
+        if not edge and held and held != self._overlay_gp_osk_prev_dir:
+            edge = held   # the stick just entered a direction
+        self._overlay_gp_osk_prev_dir = held
+        step = ""
+        if edge:
+            step = edge
+            self._overlay_osk_repeat_at = now + 0.40
+        elif held and now >= self._overlay_osk_repeat_at:
+            step = held
+            self._overlay_osk_repeat_at = now + 0.10
+        if step:
+            focus = osk_move(self._overlay_osk_focus, step)
+            if focus != self._overlay_osk_focus:
+                self._overlay_osk_focus = focus
+                self._publish_stadium_browser()
+        wheel_steps = self._overlay_mouse_wheel_steps
+        if wheel_steps:
+            self._overlay_mouse_wheel_steps = 0
+            self._navigate_menu_items(-wheel_steps)
+
+    def _drain_overlay_typing(self) -> None:
+        """Applies the keys _keyboard_proc captured on the Stadiums list
+        step: characters and Backspace edit the search, Tab / Shift+Tab
+        change the country. Dropped if the list step was left meanwhile."""
+        queue = self._overlay_typed_queue
+        if not queue:
+            return
+        on_list = self._stadium_list_step_active()
+        text = self._overlay_stadium_query
+        while queue:
+            try:
+                vk, shift = queue.popleft()
+            except IndexError:
+                break
+            if not on_list:
+                continue
+            self._overlay_input_mode = "keyboard"
+            if vk == _VK_TAB:
+                self._cycle_stadium_country(-1 if shift else 1)
+            elif vk == _VK_BACK:
+                text = text[:-1]
+            else:
+                char = char_for_vk(vk)
+                if char:
+                    text, _done = osk_apply_key(text, char)
+        if on_list:
+            self._set_stadium_query(text)
+
+    def _handle_stadium_browser_event(self, kind: int, index: int) -> bool:
+        """Mouse clicks on the Stadiums list step (cgfs16_rmlui_menu.cpp):
+        12 a country chip (slot in the shown window), 13 the strip's arrows
+        (0 previous, 1 next), 14 the search field (opens the keyboard), 15
+        an on-screen keyboard key (key id)."""
+        if not self._stadium_list_step_active():
+            return False
+        if kind == 12:
+            _entries, chips = self._overlay_stadium_catalog_and_chips()
+            position = self._overlay_chip_window_base + index
+            if 0 <= index < _MAX_COUNTRY_CHIPS and position < len(chips):
+                self._select_stadium_country(chips[position].group)
+        elif kind == 13:
+            self._cycle_stadium_country(-1 if index == 0 else 1)
+        elif kind == 14:
+            self._set_osk_open(True)
+        elif kind == 15:
+            self._press_osk_key(index)
+        else:
+            return False
+        return True
 
     def _activate_overlay_selected_item(self, source: str) -> None:
         if self._overlay_scope_phase:
@@ -2849,6 +3028,8 @@ class OverlayMixin:
         elif kind == 8:  # mute_toggle — a mouse click on the Movies tab's
             # #hero-mute-btn; same toggle the gamepad X button fires.
             self._toggle_movie_mute()
+        elif kind in (12, 13, 14, 15):  # Stadiums country strip / search / on-screen keyboard
+            self._handle_stadium_browser_event(kind, index)
         elif kind in (9, 10, 11) and self._overlay_team_kits_active() and self._overlay_team_kit_rows:
             # Team Kits editor (#kit-editor): 9 = a row clicked (index = its
             # flat index, side * rows + row — the list's own numbering),
@@ -3204,6 +3385,27 @@ class OverlayMixin:
                                 # Keep the "held" set from getting stuck if focus
                                 # changed mid-press.
                                 self._overlay_blocked_key_down.discard(vk)
+                        elif vk in TYPING_VKS:
+                            # The Stadiums search (_drain_overlay_typing):
+                            # only on that list step, only plain WM_KEYDOWN
+                            # (never Alt+key: Alt+Tab must reach the shell),
+                            # and never a key the system already saw go down
+                            # (its press went to FIFA — inside the hook
+                            # GetAsyncKeyState is the state before this
+                            # event). The release goes where the press went.
+                            if msg == WM_KEYDOWN:
+                                if vk in self._overlay_typing_keys_down or (
+                                    self._stadium_list_step_active()
+                                    and self._is_overlay_input_foreground()
+                                    and not self.user32.GetAsyncKeyState(vk) & 0x8000
+                                ):
+                                    self._overlay_typing_keys_down.add(vk)
+                                    shift = bool(self.user32.GetAsyncKeyState(_VK_SHIFT) & 0x8000)
+                                    self._overlay_typed_queue.append((vk, shift))
+                                    return 1
+                            elif msg in (WM_KEYUP, WM_SYSKEYUP) and vk in self._overlay_typing_keys_down:
+                                self._overlay_typing_keys_down.discard(vk)
+                                return 1
                     except Exception:
                         pass
             return int(self.user32.CallNextHookEx(self._keyboard_hook or 0, n_code, w_param, l_param))

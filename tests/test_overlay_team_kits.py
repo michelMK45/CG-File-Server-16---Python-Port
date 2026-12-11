@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import gc
 import queue
 import tempfile
@@ -141,8 +142,12 @@ class FakeOverlayApp(OverlayMixin):
         self._overlay_gp_rstick_repeat_at = 0.0
         self._overlay_gp_lstick_repeat_at = 0.0
         self._overlay_gp_lstick_prev_in_zone = False
-        self._overlay_gp_lstick_lr_repeat_at = 0.0
         self._overlay_gp_lstick_lr_prev_in_zone = False
+        self._overlay_typed_queue = collections.deque()
+        self._overlay_typing_keys_down: set[int] = set()
+        self._overlay_country_repeat_at = 0.0
+        self._overlay_osk_repeat_at = 0.0
+        self._overlay_gp_osk_prev_dir = ""
         self._overlay_blocked_key_down: set[int] = set()
         self._overlay_key_edge_pending: set[int] = set()
         self._overlay_tab_names = ["scoreboards", "stadiums", "movies", "tvlogos", "kits"]

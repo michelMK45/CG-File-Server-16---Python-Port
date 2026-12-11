@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import queue
+from collections import deque
 import random
 import sys
 import threading
@@ -361,6 +362,14 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         # (cache key, catalog entries, country chips) — see
         # _overlay_stadium_catalog_and_chips; dropped on every F12 open.
         self._overlay_stadium_catalog_cache = None
+        # Keys typed on the Stadiums list step: (vk, shift) queued by the
+        # keyboard hook's thread, drained on the Tk tick
+        # (_drain_overlay_typing); the VKs whose press the hook ate.
+        self._overlay_typed_queue: deque[tuple[int, bool]] = deque()
+        self._overlay_typing_keys_down: set[int] = set()
+        self._overlay_country_repeat_at = 0.0
+        self._overlay_osk_repeat_at = 0.0
+        self._overlay_gp_osk_prev_dir = ""
         self._d3d_menu_visible = False
         self._overlay_items: list[str] = []
         # Real stadium name per row of the Stadiums list (rows show a title).
