@@ -34,9 +34,10 @@ class FakeInjector:
         self.content: list = []          # (items, thumbs) of every set_menu_content()
         self.preview_paths: list[str] = []
         self.events: list[tuple[int, int, int]] = []
+        self.loading: list[bool] = []    # every set_menu_loading() value, in order
 
-    def set_menu_loading(self, _value) -> None:
-        pass
+    def set_menu_loading(self, value) -> None:
+        self.loading.append(bool(value))
 
     def set_list_header(self, header: str) -> None:
         self.header = header
@@ -260,6 +261,17 @@ class StadiumBrowserListTests(unittest.TestCase):
     def test_header_has_no_filter_suffix(self) -> None:
         self.app._cycle_stadium_country(1)
         self.assertNotIn("Filter", self.app.inj.header)
+
+    def test_filtering_never_shows_the_loading_spinner(self) -> None:
+        # The DLL hides every row and the preview while menu_loading is set:
+        # toggling it on each keystroke / country step made the list flash.
+        self.assertIn(True, self.app.inj.loading)       # a real rebuild still shows it
+        self.app.inj.loading.clear()
+        self.app._set_stadium_query("mar")
+        self.app._cycle_stadium_country(1)
+        self.app._select_stadium_country("BRA")
+        self.app._clear_stadium_browser()
+        self.assertNotIn(True, self.app.inj.loading)
 
     def test_clear_resets_query_and_country(self) -> None:
         self.app._set_stadium_query("mara")

@@ -1120,10 +1120,13 @@ class OverlayMixin:
         except Exception:
             pass
 
-    def _update_menu_content(self, preserve_position: bool = False) -> None:
+    def _update_menu_content(self, preserve_position: bool = False, show_loading: bool = True) -> None:
         """Populate the D3D menu content list for the active tab (or current
         wizard step). preserve_position=True keeps the current selection/
-        scroll instead of snapping back to the top."""
+        scroll instead of snapping back to the top. show_loading=False skips
+        the loading spinner, which hides the rows and the preview while it is
+        up: the Stadiums search / country strip refilter a cached catalog on
+        every keystroke or country step, and would make the list flash."""
         inj = self._d3d_injector
         if inj is None:
             return
@@ -1133,10 +1136,11 @@ class OverlayMixin:
         # discover_stadium_names() for the Stadiums tab, which can take a
         # moment. try/finally so a stuck-on spinner can't survive an
         # exception anywhere in this function.
-        try:
-            inj.set_menu_loading(True)
-        except Exception:
-            pass
+        if show_loading:
+            try:
+                inj.set_menu_loading(True)
+            except Exception:
+                pass
         try:
             items: list[str] = []
             stadium_names: list[str] = []
@@ -1671,20 +1675,20 @@ class OverlayMixin:
         groups = [chip.group for chip in chips] or [None]
         current = groups.index(self._overlay_stadium_group) if self._overlay_stadium_group in groups else 0
         self._overlay_stadium_group = groups[(current + step) % len(groups)]
-        self._update_menu_content()
+        self._update_menu_content(show_loading=False)
 
     def _select_stadium_country(self, group) -> None:
         if self._overlay_stadium_group == group:
             return
         self._overlay_stadium_group = group
-        self._update_menu_content()
+        self._update_menu_content(show_loading=False)
 
     def _set_stadium_query(self, text: str) -> None:
         text = (text or "")[:MAX_QUERY_LEN]
         if text == self._overlay_stadium_query:
             return
         self._overlay_stadium_query = text
-        self._update_menu_content()
+        self._update_menu_content(show_loading=False)
 
     def _clear_stadium_browser(self) -> None:
         """Search and country back to empty/All (gamepad Y held)."""
@@ -1692,7 +1696,7 @@ class OverlayMixin:
             return
         self._overlay_stadium_query = ""
         self._overlay_stadium_group = None
-        self._update_menu_content()
+        self._update_menu_content(show_loading=False)
 
     def _stadium_chip_window(self, chips) -> tuple[int, int]:
         """(first chip shown, slot of the selected chip) — the window follows
