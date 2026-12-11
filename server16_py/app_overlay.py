@@ -607,11 +607,14 @@ class OverlayMixin:
         # Stadiums list step: country strip, search and on-screen keyboard
         # (_publish_stadium_browser). Y tap opens/closes the keyboard — read
         # on RELEASE so it can be told from a 0.6s hold, which clears the
-        # search and the country (same press/hold latch as Start). With the
-        # keyboard closed, D-pad Left/Right change the country (the keyboard's
-        # Left/Right keep switching tabs; Tab / Shift+Tab are its country
-        # keys, see _drain_overlay_typing). With it open, D-pad / left stick /
-        # arrow keys move the focused key, A / Enter press it, X deletes.
+        # search and the country (same press/hold latch as Start). LT / RT
+        # change the country, keyboard open or not (PgUp / PgDn on the
+        # keyboard, see the list block below; Tab / Shift+Tab too, see
+        # _drain_overlay_typing). The triggers can't be bound in Settings >
+        # Controls and the kit hotkeys are dropped while the menu is open, so
+        # they never collide. With the on-screen keyboard open, D-pad / left
+        # stick / arrow keys move the focused key, A / Enter press it, X
+        # deletes.
         list_step = self._d3d_menu_visible and self._stadium_list_step_active()
         if y_edge:
             self._overlay_gp_y_pressed_at = now
@@ -639,16 +642,16 @@ class OverlayMixin:
                 {"up": key_up_down, "down": key_down_down, "left": key_left_down, "right": key_right_down},
                 {"up": key_up_edge, "down": key_down_edge, "left": key_left_edge, "right": key_right_edge},
             )
-        elif list_step:
-            dpad_l = bool(gamepad_buttons & XINPUT_GAMEPAD_DPAD_LEFT)
-            dpad_r = bool(gamepad_buttons & XINPUT_GAMEPAD_DPAD_RIGHT)
-            dpad_l_edge = bool(gp_edge_buttons & XINPUT_GAMEPAD_DPAD_LEFT) and not bool(prev_buttons & XINPUT_GAMEPAD_DPAD_LEFT)
-            dpad_r_edge = bool(gp_edge_buttons & XINPUT_GAMEPAD_DPAD_RIGHT) and not bool(prev_buttons & XINPUT_GAMEPAD_DPAD_RIGHT)
-            if dpad_l_edge or dpad_r_edge:
-                self._cycle_stadium_country(-1 if dpad_l_edge else 1)
+        if list_step:
+            trig_l = bool(gamepad_buttons & GP_LEFT_TRIGGER)
+            trig_r = bool(gamepad_buttons & GP_RIGHT_TRIGGER)
+            trig_l_edge = bool(gp_edge_buttons & GP_LEFT_TRIGGER) and not bool(prev_buttons & GP_LEFT_TRIGGER)
+            trig_r_edge = bool(gp_edge_buttons & GP_RIGHT_TRIGGER) and not bool(prev_buttons & GP_RIGHT_TRIGGER)
+            if trig_l_edge or trig_r_edge:
+                self._cycle_stadium_country(-1 if trig_l_edge else 1)
                 self._overlay_country_repeat_at = now + 0.40
-            elif (dpad_l or dpad_r) and now >= self._overlay_country_repeat_at:
-                self._cycle_stadium_country(-1 if dpad_l else 1)
+            elif (trig_l or trig_r) and now >= self._overlay_country_repeat_at:
+                self._cycle_stadium_country(-1 if trig_l else 1)
                 self._overlay_country_repeat_at = now + 0.03
 
         # X: Movies-tab mute toggle (#hero-mute-btn's gamepad hint, see
@@ -746,7 +749,11 @@ class OverlayMixin:
             elif (nav_up or nav_down) and now >= self._overlay_nav_repeat_at:
                 self._navigate_menu_items(-nav_step if nav_up else nav_step)
                 self._overlay_nav_repeat_at = now + 0.03
-            if key_pgup_edge:
+            # PgUp / PgDn page the list, except on the Stadiums list step,
+            # where they are the previous / next country (like LT / RT).
+            if (key_pgup_edge or key_pgdn_edge) and list_step:
+                self._cycle_stadium_country(-1 if key_pgup_edge else 1)
+            elif key_pgup_edge:
                 self._navigate_menu_items(-self._overlay_visible_rows)
             elif key_pgdn_edge:
                 self._navigate_menu_items(self._overlay_visible_rows)
@@ -1744,6 +1751,7 @@ class OverlayMixin:
                 keyboard_focus=self._overlay_osk_focus,
                 key_labels=[self.tr(_OSK_SPECIAL_LABELS[key]) if key in _OSK_SPECIAL_LABELS else key.upper()
                             for key in OSK_KEYS],
+                strip_hints=(self.tr("overlay.stadiums.prev_country_key"), self.tr("overlay.stadiums.next_country_key")),
             )
         try:
             inj.set_stadium_browser(state)

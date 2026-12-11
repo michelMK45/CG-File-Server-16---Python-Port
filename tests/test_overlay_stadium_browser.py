@@ -13,10 +13,12 @@ from unittest import mock
 from server16_py.app_overlay import OverlayMixin
 from server16_py.assignment_runtime import AssignmentRuntime
 from server16_py.ini_file import SessionIniFile
-from server16_py.input_bindings import OVERLAY_MENU, TYPING_VKS, InputBindings, KeyBinding
+from server16_py.input_bindings import (
+    OVERLAY_MENU, PAD_LEFT_TRIGGER, PAD_RIGHT_TRIGGER, TYPING_VKS, InputBindings, KeyBinding,
+)
 from server16_py.stadium_runtime import StadiumRuntime
 from server16_py.win32_types import (
-    HC_ACTION, KBDLLHOOKSTRUCT, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_RIGHT, WM_KEYDOWN, WM_KEYUP,
+    HC_ACTION, KBDLLHOOKSTRUCT, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, WM_KEYDOWN, WM_KEYUP,
     XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT,
     XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y,
 )
@@ -241,6 +243,8 @@ class StadiumBrowserListTests(unittest.TestCase):
         self.assertEqual(len(state.key_labels), 42)
         self.assertEqual(state.key_labels[10], "Q")
         self.assertEqual(state.key_labels[41], EN["overlay.osk.done"])
+        self.assertEqual(state.strip_hints,
+                         (EN["overlay.stadiums.prev_country_key"], EN["overlay.stadiums.next_country_key"]))
 
     def test_browser_hidden_off_the_list_step(self) -> None:
         self.app._overlay_selected_index = 0
@@ -590,20 +594,55 @@ class TypingTests(_InputTestBase):
 
 
 class GamepadBrowserTests(_InputTestBase):
-    def test_dpad_cycles_country_on_list_step_only(self) -> None:
+    def test_triggers_cycle_country_on_list_step_only(self) -> None:
         app = self.app
-        app.press_button(XINPUT_GAMEPAD_DPAD_RIGHT)
+        app.press_button(PAD_RIGHT_TRIGGER)
         self.assertEqual(app._overlay_stadium_group, "")
         self.assertEqual(app._overlay_tab_index, 1)
-        app.press_button(XINPUT_GAMEPAD_DPAD_LEFT)
+        app.press_button(PAD_LEFT_TRIGGER)
         self.assertIsNone(app._overlay_stadium_group)
         app._overlay_wizard_phase = "police"
-        app.press_button(XINPUT_GAMEPAD_DPAD_RIGHT)
+        app.press_button(PAD_RIGHT_TRIGGER)
         self.assertIsNone(app._overlay_stadium_group)
 
-    def test_dpad_right_held_repeats(self) -> None:
+    def test_dpad_left_right_no_longer_change_country(self) -> None:
         app = self.app
-        app.gp_edge = app.gp_raw = XINPUT_GAMEPAD_DPAD_RIGHT
+        app.press_button(XINPUT_GAMEPAD_DPAD_RIGHT)
+        self.assertIsNone(app._overlay_stadium_group)
+        app.press_button(XINPUT_GAMEPAD_DPAD_LEFT)
+        self.assertIsNone(app._overlay_stadium_group)
+        self.assertEqual(app._overlay_tab_index, 1)
+
+    def test_triggers_change_country_with_the_keyboard_open(self) -> None:
+        app = self.app
+        app.press_button(XINPUT_GAMEPAD_Y)
+        app.press_button(PAD_RIGHT_TRIGGER)
+        self.assertEqual(app._overlay_stadium_group, "")
+        self.assertTrue(app._overlay_osk_open)
+        self.assertEqual(app._overlay_osk_focus, 10)
+
+    def test_page_keys_cycle_country_on_list_step(self) -> None:
+        app = self.app
+        app.press_key(VK_NEXT)
+        self.assertEqual(app._overlay_stadium_group, "")
+        app.press_key(VK_NEXT)
+        self.assertEqual(app._overlay_stadium_group, "ARG")
+        app.press_key(VK_PRIOR)
+        self.assertEqual(app._overlay_stadium_group, "")
+        self.assertEqual(app._overlay_tab_index, 1)
+
+    def test_page_keys_still_page_other_lists(self) -> None:
+        app = self.app
+        app._overlay_tab_index = 2           # Movies: no country strip there
+        app._overlay_items = [f"m{i}" for i in range(60)]
+        app._overlay_item_count = 60
+        app.press_key(VK_NEXT)
+        self.assertIsNone(app._overlay_stadium_group)
+        self.assertGreater(app._overlay_selected_index, 0)
+
+    def test_rt_held_repeats(self) -> None:
+        app = self.app
+        app.gp_edge = app.gp_raw = PAD_RIGHT_TRIGGER
         app.tick(0.30)              # the press: Other
         app.gp_edge = 0
         app.tick(0.15)              # 0.30 s held: no repeat yet

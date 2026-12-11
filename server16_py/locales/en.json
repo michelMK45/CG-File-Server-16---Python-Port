@@ -1338,5 +1338,7 @@
   "overlay.osk.space": "Space",
   "overlay.osk.back": "Delete",
   "overlay.osk.clear": "Clear",
-  "overlay.osk.done": "Done"
+  "overlay.osk.done": "Done",
+  "overlay.stadiums.prev_country_key": "PgUp",
+  "overlay.stadiums.next_country_key": "PgDn"
 }

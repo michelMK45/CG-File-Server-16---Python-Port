@@ -76,6 +76,7 @@ const wchar_t *RmlOverlay_BrowserChipFlag(int slot);
 bool RmlOverlay_BrowserKeyboardVisible();
 int  RmlOverlay_BrowserKeyboardFocus();
 const wchar_t *RmlOverlay_BrowserKeyLabel(int key);
+const wchar_t *RmlOverlay_BrowserStripHint(int side);  // 0 = previous, 1 = next
 // Kits tab, Team Kits editor — see KitEditorShared in cgfs16_overlay.cpp.
 #define KIT_EDITOR_ROWS   6
 #define KIT_EDITOR_LAYERS 3
@@ -369,6 +370,15 @@ static Rml::Element *g_chipFlag[MAX_COUNTRY_CHIPS] = {};
 static Rml::Element *g_chipLabel[MAX_COUNTRY_CHIPS] = {};
 static Rml::Element *g_osk = nullptr;
 static Rml::Element *g_oskKey[OSK_KEYS] = {};
+// Previous/next country hints at the ends of the strip: LT/RT glyphs with a
+// gamepad, PgUp/PgDn keycaps with the keyboard. Optional on their own (a
+// menu.rml without them still gets the strip, just no hint).
+static Rml::Element *g_stripHint[2] = {};
+static Rml::Element *g_stripHintIcon[2] = {};
+static Rml::Element *g_stripHintCap[2] = {};
+static wchar_t        g_stripHintIconLoaded[2][MAX_IMG] = {};
+static std::wstring   g_stripHintCapCache[2];
+static int            g_stripHintIconShown[2] = {-1, -1}, g_stripHintCapShown[2] = {-1, -1};
 static bool           g_browserReady = false;
 static wchar_t        g_searchIconLoaded[MAX_IMG] = {};
 static std::wstring   g_searchTextCache, g_searchPlaceholderCache, g_countTextCache;
@@ -675,6 +685,15 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
     g_stripLeft = g_menuDoc->GetElementById("strip-left");
     g_stripRight = g_menuDoc->GetElementById("strip-right");
     g_osk = g_menuDoc->GetElementById("osk");
+    for (int s = 0; s < 2; s++) {
+        g_stripHint[s] = g_menuDoc->GetElementById(s ? "strip-hint-r" : "strip-hint-l");
+        g_stripHintIcon[s] = g_stripHint[s] ? g_stripHint[s]->QuerySelector("img") : nullptr;
+        g_stripHintCap[s] = g_stripHint[s] ? g_stripHint[s]->QuerySelector(".cap") : nullptr;
+        if (!g_stripHintIcon[s] || !g_stripHintCap[s]) g_stripHint[s] = nullptr;
+        g_stripHintIconLoaded[s][0] = L'\0';
+        g_stripHintCapCache[s].clear();
+        g_stripHintIconShown[s] = g_stripHintCapShown[s] = -1;
+    }
     if (g_stadiumSearch) {
         g_searchIcon = g_stadiumSearch->QuerySelector(".search-icon");
         g_searchText = g_stadiumSearch->QuerySelector(".text");
@@ -1237,6 +1256,18 @@ static void SyncStadiumBrowser(bool active, bool oskOn, float x, float y, float 
     SetRectPx(g_countryStrip, x, y + searchH + 4.f, w, stripH);
     SetClassCached(g_stripLeft, "disabled", !RmlOverlay_BrowserStripCanLeft(), g_stripLeftOff);
     SetClassCached(g_stripRight, "disabled", !RmlOverlay_BrowserStripCanRight(), g_stripRightOff);
+    // Which button changes the country: LT/RT glyphs or PgUp/PgDn keycaps.
+    for (int s = 0; s < 2; s++) {
+        if (!g_stripHint[s]) continue;
+        if (gamepadMode)
+            SetIconSrcCached(g_stripHintIcon[s], g_stripHintIconLoaded[s], MAX_IMG, gpDir,
+                             kGpIconFiles[s ? GP_RT : GP_LT]);
+        else
+            SetTextCached(g_stripHintCap[s], g_stripHintCapCache[s], RmlOverlay_BrowserStripHint(s));
+        SetVisibleCached(g_stripHintIcon[s], gamepadMode, "block", g_stripHintIconShown[s]);
+        SetVisibleCached(g_stripHintCap[s], !gamepadMode && RmlOverlay_BrowserStripHint(s)[0] != L'\0',
+                         "block", g_stripHintCapShown[s]);
+    }
     const int chipCount = RmlOverlay_BrowserChipCount();
     const int selectedSlot = RmlOverlay_BrowserChipSelectedSlot();
     for (int i = 0; i < MAX_COUNTRY_CHIPS; i++) {

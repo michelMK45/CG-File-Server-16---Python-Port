@@ -618,6 +618,26 @@ body {
     border-radius: 4px;
 }
 .strip-arrow:hover { background-color: #FFFFFF1A; }
+.strip-hint {
+    display: block;
+    flex-shrink: 0;
+}
+.strip-hint img {
+    display: none;
+    width: 26px;
+    height: 26px;
+}
+.strip-hint .cap {
+    display: none;
+    padding: 0 6px;
+    line-height: 24px;
+    font-size: 14px;
+    color: #CCD8EAFF;
+    white-space: nowrap;
+    background-color: #FFFFFF0D;
+    border: 1px #FFFFFF33;
+    border-radius: 5px;
+}
 .strip-arrow.disabled { opacity: 0.25; }
 .chip {
     display: none;
@@ -1022,7 +1042,7 @@ body {
 <div id="wizard-header"><div id="wizard-header-text"></div></div>
 <div id="stadium-search"><img class="search-icon"/><div class="text"></div><div class="caret"></div><div class="placeholder"></div></div>
 <div id="stadium-count"></div>
-<div id="country-strip"><div id="strip-left" class="strip-arrow">‹</div>
+<div id="country-strip"><div id="strip-hint-l" class="strip-hint"><img/><div class="cap"></div></div><div id="strip-left" class="strip-arrow">‹</div>
 <div id="chip0" class="chip"><img class="flag"/><div class="chip-label"></div></div>
 <div id="chip1" class="chip"><img class="flag"/><div class="chip-label"></div></div>
 <div id="chip2" class="chip"><img class="flag"/><div class="chip-label"></div></div>
@@ -1030,7 +1050,7 @@ body {
 <div id="chip4" class="chip"><img class="flag"/><div class="chip-label"></div></div>
 <div id="chip5" class="chip"><img class="flag"/><div class="chip-label"></div></div>
 <div id="chip6" class="chip"><img class="flag"/><div class="chip-label"></div></div>
-<div id="chip7" class="chip"><img class="flag"/><div class="chip-label"></div></div><div id="strip-right" class="strip-arrow">›</div></div>
+<div id="chip7" class="chip"><img class="flag"/><div class="chip-label"></div></div><div id="strip-right" class="strip-arrow">›</div><div id="strip-hint-r" class="strip-hint"><img/><div class="cap"></div></div></div>
 <div id="osk"><div id="key0" class="osk-key"></div><div id="key1" class="osk-key"></div><div id="key2" class="osk-key"></div><div id="key3" class="osk-key"></div><div id="key4" class="osk-key"></div><div id="key5" class="osk-key"></div><div id="key6" class="osk-key"></div><div id="key7" class="osk-key"></div><div id="key8" class="osk-key"></div><div id="key9" class="osk-key"></div><div id="key10" class="osk-key"></div><div id="key11" class="osk-key"></div><div id="key12" class="osk-key"></div><div id="key13" class="osk-key"></div><div id="key14" class="osk-key"></div><div id="key15" class="osk-key"></div><div id="key16" class="osk-key"></div><div id="key17" class="osk-key"></div><div id="key18" class="osk-key"></div><div id="key19" class="osk-key"></div><div id="key20" class="osk-key"></div><div id="key21" class="osk-key"></div><div id="key22" class="osk-key"></div><div id="key23" class="osk-key"></div><div id="key24" class="osk-key"></div><div id="key25" class="osk-key"></div><div id="key26" class="osk-key"></div><div id="key27" class="osk-key"></div><div id="key28" class="osk-key"></div><div id="key29" class="osk-key"></div><div id="key30" class="osk-key"></div><div id="key31" class="osk-key"></div><div id="key32" class="osk-key"></div><div id="key33" class="osk-key"></div><div id="key34" class="osk-key"></div><div id="key35" class="osk-key"></div><div id="key36" class="osk-key"></div><div id="key37" class="osk-key"></div><div id="key38" class="osk-key"></div><div id="key39" class="osk-key"></div><div id="key40" class="osk-key"></div><div id="key41" class="osk-key"></div></div>
 <div id="list-area">
 <div id="row0" class="row"><img class="row-thumb"/><div class="row-text"></div></div>

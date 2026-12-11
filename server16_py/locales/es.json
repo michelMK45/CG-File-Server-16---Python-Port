@@ -1262,5 +1262,7 @@
   "overlay.osk.space": "Espacio",
   "overlay.osk.back": "Borrar",
   "overlay.osk.clear": "Limpiar",
-  "overlay.osk.done": "Listo"
+  "overlay.osk.done": "Listo",
+  "overlay.stadiums.prev_country_key": "RePág",
+  "overlay.stadiums.next_country_key": "AvPág"
 }

@@ -114,6 +114,11 @@ class _StadiumBrowserShared(ctypes.Structure):
         ("keyboard_visible",   ctypes.c_long),
         ("keyboard_focus_key", ctypes.c_long),   # index into stadium_keyboard.KEYS
         ("key_labels",         (ctypes.c_wchar * _BROWSER_KEY_LABEL) * _OSK_KEYS),
+        # Keyboard names of the previous/next country keys (PgUp/PgDn), shown
+        # beside the strip in keyboard mode (gamepad mode draws LT/RT icons).
+        # Appended 2026-12-11: nothing above moves.
+        ("strip_hint_left",    ctypes.c_wchar * _BROWSER_KEY_LABEL),
+        ("strip_hint_right",   ctypes.c_wchar * _BROWSER_KEY_LABEL),
     ]
 
 
@@ -131,6 +136,7 @@ class StadiumBrowserState:
     keyboard_visible: bool = False
     keyboard_focus: int = 0
     key_labels: list = field(default_factory=list)  # one per stadium_keyboard.KEYS entry
+    strip_hints: tuple = ("", "")                   # previous / next country key names
 
 
 class _OverlayShared(ctypes.Structure):
@@ -553,6 +559,9 @@ class D3DOverlayInjector:
         labels = list(state.key_labels or [])
         for key in range(_OSK_KEYS):
             block.key_labels[key].value = text(labels[key] if key < len(labels) else "", _BROWSER_KEY_LABEL)
+        hints = tuple(state.strip_hints or ("", "")) + ("", "")
+        block.strip_hint_left = text(hints[0], _BROWSER_KEY_LABEL)
+        block.strip_hint_right = text(hints[1], _BROWSER_KEY_LABEL)
         block.keyboard_focus_key = max(0, min(int(state.keyboard_focus), _OSK_KEYS - 1))
         block.keyboard_visible = 1 if state.keyboard_visible else 0
         block.active = 1

@@ -120,6 +120,10 @@ struct StadiumBrowserShared {
     volatile LONG keyboard_visible;
     volatile LONG keyboard_focus_key;  // index into stadium_keyboard.KEYS
     wchar_t key_labels[OSK_KEYS][BROWSER_KEY_LABEL];
+    // Keyboard names of the previous/next country keys (PgUp/PgDn), drawn
+    // beside the strip in keyboard mode. Appended 2026-12-11 (was 10784).
+    wchar_t strip_hint_left[BROWSER_KEY_LABEL];
+    wchar_t strip_hint_right[BROWSER_KEY_LABEL];
 };
 
 struct KitEditorShared {
@@ -329,7 +333,7 @@ struct OverlayShared {
 static_assert(offsetof(OverlayShared, kit_editor) == 402564, "kit_editor moved");
 static_assert(offsetof(OverlayShared, kit_carousel_crest) == 416636, "kit_carousel_crest moved");
 static_assert(offsetof(OverlayShared, stadium_browser) == 417660, "stadium_browser offset");
-static_assert(sizeof(StadiumBrowserShared) == 10784, "StadiumBrowserShared size");
+static_assert(sizeof(StadiumBrowserShared) == 10848, "StadiumBrowserShared size");
 #endif
 
 static HANDLE        g_hMap  = NULL;
@@ -586,6 +590,10 @@ bool RmlOverlay_BrowserKeyboardVisible() { return Browser() && Browser()->keyboa
 int  RmlOverlay_BrowserKeyboardFocus()   { return Browser() ? (int)Browser()->keyboard_focus_key : 0; }
 const wchar_t *RmlOverlay_BrowserKeyLabel(int key) {
     return (Browser() && key >= 0 && key < OSK_KEYS) ? Browser()->key_labels[key] : L"";
+}
+const wchar_t *RmlOverlay_BrowserStripHint(int side) {
+    if (!Browser()) return L"";
+    return side ? Browser()->strip_hint_right : Browser()->strip_hint_left;
 }
 // Kits tab, Team Kits editor — see KitEditorShared. side 0 = home, 1 = away;
 // out-of-range indexes read as empty/false.
