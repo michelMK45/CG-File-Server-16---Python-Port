@@ -16,11 +16,13 @@ from .asset_grid_items import (
     goalpost_model_items,
     goalpost_texture_items,
     make_picker_button,
+    make_preview3d_button,
     match_asset_items,
     net_mesh_items,
     png_items,
 )
 from .asset_grid_picker_dialog import AssetGridPickerDialog
+from . import rx3_preview
 from .chants_runtime import MciAudioPlayer, numbered_tracks
 from .competition_picker_dialog import CompetitionPickerDialog
 from .file_tools import (
@@ -503,6 +505,7 @@ class SettingsSectionFrame(tk.Frame):
             self.value_combo = self._add_combo_row(
                 self.body, 0, self.spec.value_label, self.value_var, self._available_choices(),
                 picker=self._pick_match_asset if self.spec.rx3_preview else None,
+                preview3d=self._preview_simple_3d if self.spec.section in self.PREVIEW_3D_SECTIONS else None,
             )
             if self.spec.section == "stadiumentrancecam":
                 self._add_entrance_cam_hint(1)
@@ -642,6 +645,8 @@ class SettingsSectionFrame(tk.Frame):
         move_row.pack(fill="x", pady=(16, 4))
         ttk.Button(move_row, text="▲", width=3, command=lambda: self._stadium_move_selected(-1)).pack(side="left", expand=True, fill="x")
         ttk.Button(move_row, text="▼", width=3, command=lambda: self._stadium_move_selected(1)).pack(side="left", expand=True, fill="x")
+        # 3D preview of the selected stadium (Assigned first, else Available).
+        make_preview3d_button(toolbar, self.app, self._preview_stadium_3d).pack(fill="x", pady=(16, 4))
 
         available_col = tk.Frame(lists_row, bg=self.app.card)
         available_col.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
@@ -722,10 +727,10 @@ class SettingsSectionFrame(tk.Frame):
         self.net_combo = self._add_combo_row(self.body, 4, self.tr("dialog.editor.field.net"), self.net_var, self._asset_indices(self.app.Nsource), picker=lambda: self._pick_stadium_asset("net"))
         self.goalpost_var = tk.StringVar(value="None")
         self.goalpost_var.trace_add("write", lambda *_: self._on_stadium_param_changed("goalpost"))
-        self.goalpost_combo = self._add_combo_row(self.body, 5, self.tr("dialog.editor.field.goalpost_model"), self.goalpost_var, self._available_goalpost_choices("GoalpostModel"), picker=lambda: self._pick_stadium_asset("goalpost"))
+        self.goalpost_combo = self._add_combo_row(self.body, 5, self.tr("dialog.editor.field.goalpost_model"), self.goalpost_var, self._available_goalpost_choices("GoalpostModel"), picker=lambda: self._pick_stadium_asset("goalpost"), preview3d=self._preview_goalpost_3d)
         self.goalpost_texture_var = tk.StringVar(value="None")
         self.goalpost_texture_var.trace_add("write", lambda *_: self._on_stadium_param_changed("goalposttexture"))
-        self.goalpost_texture_combo = self._add_combo_row(self.body, 6, self.tr("dialog.editor.field.goalpost_texture"), self.goalpost_texture_var, self._available_goalpost_choices("GoalpostColor"), picker=lambda: self._pick_stadium_asset("goalposttexture"))
+        self.goalpost_texture_combo = self._add_combo_row(self.body, 6, self.tr("dialog.editor.field.goalpost_texture"), self.goalpost_texture_var, self._available_goalpost_choices("GoalpostColor"), picker=lambda: self._pick_stadium_asset("goalposttexture"), preview3d=self._preview_goalpost_3d)
         self.net_mesh_var = tk.StringVar(value="None")
         self.net_mesh_var.trace_add("write", lambda *_: self._on_stadium_param_changed("netmesh"))
         self.net_mesh_combo = self._add_combo_row(self.body, 7, self.tr("dialog.editor.field.net_mesh"), self.net_mesh_var, self._available_net_mesh_choices(), picker=lambda: self._pick_stadium_asset("netmesh"))
@@ -1863,6 +1868,40 @@ class SettingsSectionFrame(tk.Frame):
 
         preview.show_pack(pack_dir, render_file)
 
+    # "simple" tabs whose value is a 3D asset pack get the "3D" button.
+    PREVIEW_3D_SECTIONS = ("stadiumgoalpost", "stadiumgoalposttexture", "ball")
+
+    def _open_preview_3d(self, target) -> None:
+        """Opens the 3D preview window (its own process, see rx3_preview), or
+        says there is nothing to show for the current selection."""
+        if not rx3_preview.launch(self.app, target):
+            messagebox.showinfo(self.tr("message.preview_3d"), self.tr("message.preview_3d.nothing"), parent=self)
+
+    def _preview_simple_3d(self) -> None:
+        value = self.value_var.get().strip()
+        exedir = self.app.exedir
+        section = self.spec.section
+        if section == "stadiumgoalpost":
+            target = rx3_preview.goalpost_target(exedir, value) if value and value != "None" else None
+        elif section == "stadiumgoalposttexture":
+            target = rx3_preview.goalpost_target(exedir, "None", value) if value and value != "None" else None
+        else:
+            target = rx3_preview.ball_target(exedir / (self.spec.directory or "") / value) if value else None
+        self._open_preview_3d(target)
+
+    def _preview_goalpost_3d(self) -> None:
+        # Model and color are previewed together, as they are installed together.
+        self._open_preview_3d(rx3_preview.goalpost_target(self.app.exedir, self.goalpost_var.get(), self.goalpost_texture_var.get()))
+
+    def _preview_stadium_3d(self) -> None:
+        name = ""
+        for listbox in (self.assigned_stadium_list, self.available_stadium_list):
+            selection = listbox.curselection()
+            if selection:
+                name = listbox.get(selection[0])
+                break
+        self._open_preview_3d(rx3_preview.stadium_target(self.app, name))
+
     def _pick_match_asset(self) -> None:
         """Opens the preview grid for this Match Assets tab and writes the choice
         into the Value combo (which then refreshes the texture preview like any
@@ -1926,12 +1965,13 @@ class SettingsSectionFrame(tk.Frame):
         parent.grid_columnconfigure(1, weight=1)
         return entry
 
-    def _add_combo_row(self, parent: tk.Misc, row: int, label: str, variable: tk.StringVar, values: list[str], picker=None):
+    def _add_combo_row(self, parent: tk.Misc, row: int, label: str, variable: tk.StringVar, values: list[str], picker=None, preview3d=None):
         """`picker`, when given, adds a small button right of the combo that
         calls it (used to open AssetGridPickerDialog). The button is reachable
-        as `combo.picker_button` so callers can enable/disable it with the combo."""
+        as `combo.picker_button` so callers can enable/disable it with the combo.
+        `preview3d` adds the "3D" button after it (`combo.preview3d_button`)."""
         tk.Label(parent, text=label, bg=self.app.card, fg=self.app.muted, font=("Bahnschrift", 10)).grid(row=row, column=0, sticky="w", pady=4, padx=(0, 10))
-        if picker is None:
+        if picker is None and preview3d is None:
             combo = ttk.Combobox(parent, textvariable=variable, values=values, font=("Consolas", 10), style="Server16.TCombobox")
             combo.grid(row=row, column=1, sticky="ew", pady=4)
         else:
@@ -1942,8 +1982,12 @@ class SettingsSectionFrame(tk.Frame):
             field.grid_columnconfigure(0, weight=1)
             combo = ttk.Combobox(field, textvariable=variable, values=values, font=("Consolas", 10), style="Server16.TCombobox")
             combo.grid(row=0, column=0, sticky="ew")
-            combo.picker_button = make_picker_button(field, self.app, picker)
-            combo.picker_button.grid(row=0, column=1, padx=(6, 0))
+            if picker is not None:
+                combo.picker_button = make_picker_button(field, self.app, picker)
+                combo.picker_button.grid(row=0, column=1, padx=(6, 0))
+            if preview3d is not None:
+                combo.preview3d_button = make_preview3d_button(field, self.app, preview3d)
+                combo.preview3d_button.grid(row=0, column=2, padx=(6, 0))
         parent.grid_columnconfigure(1, weight=1)
         return combo
 

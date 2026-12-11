@@ -3487,7 +3487,7 @@ class UIMixin:
     def _build_stadium_card(self, parent: tk.Misc, row: int) -> None:
         card = self._card(parent, "card.stadium.title", "card.stadium.subtitle")
         card.grid(row=row, column=0, sticky="nsew", pady=(0, 12))
-        card.configure(height=358)
+        card.configure(height=400)   # 358 + the "Generate previews" button
         card.grid_propagate(False)
         preview = tk.Label(
             card,
@@ -3509,6 +3509,7 @@ class UIMixin:
         self._build_stat(body, 1, 0, "stat.stadium_id", "stadid", "-")
         ttk.Button(card, text=self.tr("button.assign_stadium"), command=self.assign_stadium).pack(fill="x", padx=12, pady=(0, 10))
         ttk.Button(card, text=self.tr("button.edit_stadium_settings"), command=self.open_stadium_settings_editor).pack(fill="x", padx=12, pady=(0, 10))
+        ttk.Button(card, text=self.tr("button.generate_stadium_previews"), command=self.open_stadium_preview_batch).pack(fill="x", padx=12, pady=(0, 10))
         self.progress_text_label = tk.Label(card, text=self.display_value("idle"), bg=self.card, fg=self.muted, font=("Bahnschrift", 9))
         self.progress_text_label.pack(anchor="w", padx=12, pady=(0, 4))
         self.progress_value = tk.DoubleVar(value=0)
@@ -3516,6 +3517,20 @@ class UIMixin:
         self.progress_bar.pack(fill="x", padx=12, pady=(0, 12))
         self._set_progress(0, self.display_value("idle"))
         self._update_stadium_preview(self.labels["stadium"].cget("text"))
+
+    def open_stadium_preview_batch(self) -> None:
+        """STADIUM BAY "Generate previews": one dialog at a time; when a run ends
+        the current stadium's preview box is refreshed (it may have a new image)."""
+        from .dialogs import StadiumPreviewBatchDialog
+        existing = getattr(self, "_stadium_preview_batch_dialog", None)
+        if existing is not None and existing.winfo_exists():
+            existing.deiconify()
+            existing.lift()
+            return
+        stadium_gbd = getattr(self, "targetpath", None) or (self.exedir / "StadiumGBD")
+        self._stadium_preview_batch_dialog = StadiumPreviewBatchDialog(
+            self, stadium_gbd, on_finished=lambda: self._update_stadium_preview(self.labels["stadium"].cget("text")),
+        )
 
     def _build_modules_card(self, parent: tk.Misc, row: int) -> None:
         card = self._card(parent, "card.modules.title", "card.modules.subtitle")

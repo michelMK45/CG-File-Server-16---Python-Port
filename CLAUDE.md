@@ -108,6 +108,7 @@ chronology is in `docs/history/<same name>.md` — grep it for `**Part N` only w
 | in-game CGFS16 menu (FIFA's own UI), `ingame_*` modules, continuing its work (sibling `cgfs-ingame` project) | `docs/ingame-menu.md` (§0 first) |
 | Safe Loading (Play Match greyed while the stadium copies; `safe_loading*.py`) | `docs/safe-loading.md` |
 | Plugins tab, FIFA Plugin Loader (`winmm.dll`, `plugins\*.asi`), plugin inis | `docs/plugins-tab.md` |
+| 3D preview buttons, stadium preview generator (STADIUM BAY), `.rx3` geometry (`rx3_model/_viewer/_preview/_packs/_gl.py`, `--rx3-viewer`) | `docs/rx3-viewer.md` |
 | goal-net ropes plugin (`server16_py/ropes_plugin/`, `SERVER16_Ropes.asi`) | `docs/ropes-plugin.md` |
 | substitutions plugin (`server16_py/subs_plugin/`, `SERVER16_Subs.asi`) | `docs/substitution-hook.md` (last section) |
 | goal-net physics presets (`net_physics.py`, attribdb soccernet records) | `docs/net-physics.md` |

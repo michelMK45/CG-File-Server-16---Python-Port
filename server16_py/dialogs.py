@@ -8,18 +8,20 @@ from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from .asset_grid_items import goalpost_model_items, goalpost_texture_items, make_picker_button, net_mesh_items, png_items
+from .asset_grid_items import goalpost_model_items, goalpost_texture_items, make_picker_button, make_preview3d_button, net_mesh_items, png_items
 from .input_bindings import PAD_ALL_BUTTONS
 from .net_mesh import resolve_net_mesh_preview_path
 from .file_tools import (
+    STADIUM_PREVIEW_SUFFIXES,
     discover_stadium_names,
     resolve_asset_thumbnail_path,
     resolve_goalpost_model_preview_path,
     resolve_goalpost_texture_rx3_path,
     resolve_stadium_preview_path,
+    stadium_preview_dir,
     stadium_preview_fallback_path,
 )
-from . import plugin_ini
+from . import plugin_ini, rx3_preview
 from .stadium_catalog import build_catalog, country_chips, filter_catalog
 from .stadium_runtime import StadiumRuntime
 from .video_preview import MoviePreviewPanel
@@ -416,6 +418,7 @@ class StadiumDialog(BaseDialog):
         self.pitch_source = self._first_existing(exedir / "FSW" / "Images" / "PitchMowPattern", exedir / "FSW" / "PitchMowPattern")
         self.net_source = self._first_existing(exedir / "FSW" / "Images" / "Nets", exedir / "FSW" / "Nets")
         self.police_source = self._first_existing(exedir / "FSW" / "Images" / "Police", exedir / "FSW" / "Police")
+        self._exedir = exedir
         self.goalpost_model_source = exedir / "FSW" / "Goalpost" / "GoalpostModel"
         self.goalpost_texture_source = exedir / "FSW" / "Goalpost" / "GoalpostColor"
         self.entrance_cam_source = exedir / "FSW" / "Camera" / "EntranceScene"
@@ -549,6 +552,8 @@ class StadiumDialog(BaseDialog):
         self._dark_label(selected_card, self.tr("dialog.stadium.current_selection"), bg=self.card_soft, muted=True, font=("Bahnschrift", 10)).grid(row=0, column=0, sticky="w", padx=12, pady=(10, 2))
         self.selection_value = self._dark_label(selected_card, "None", bg=self.card_soft, font=("Consolas", 11, "bold"), anchor="w", justify="left", wraplength=420)
         self.selection_value.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+        # 3D preview of the (first) selected stadium pack, in its own window.
+        make_preview3d_button(selected_card, self.app, self._preview_stadium_3d).grid(row=0, column=1, rowspan=2, padx=(0, 12))
 
         stadium_preview_row = tk.Frame(right_body, bg=self.card)
         stadium_preview_row.grid(row=1, column=0, sticky="nsew", pady=(0, 12))
@@ -610,6 +615,7 @@ class StadiumDialog(BaseDialog):
             self.selectedgoalpost,
             self._on_goalpost_model_changed,
             picker=lambda: self._pick_asset("goalpost"),
+            preview3d=self._preview_goalpost_3d,
         )
         self._build_preview(goalpost_model_wrap, 0, self.tr("dialog.stadium.preview.goalpost_model"), "goalpost_model", image_size=(155, 135), row=2)
 
@@ -624,6 +630,7 @@ class StadiumDialog(BaseDialog):
             self.selectedgoalposttexture,
             self._on_goalpost_texture_changed,
             picker=lambda: self._pick_asset("goalposttexture"),
+            preview3d=self._preview_goalpost_3d,
         )
         self._build_preview(goalpost_texture_wrap, 0, self.tr("dialog.stadium.preview.goalpost_texture"), "goalpost_texture", image_size=(155, 135), row=2)
 
@@ -703,14 +710,14 @@ class StadiumDialog(BaseDialog):
         self._on_net_mesh_changed()
         self._on_entrance_cam_changed()
 
-    def _combo(self, parent: tk.Misc, row: int, label: str, values: list[str], variable: tk.StringVar, callback=None, picker=None) -> None:
+    def _combo(self, parent: tk.Misc, row: int, label: str, values: list[str], variable: tk.StringVar, callback=None, picker=None, preview3d=None) -> None:
         """`picker`, when given, puts the small grid-picker button right of the
-        combo (see _pick_asset)."""
+        combo (see _pick_asset); `preview3d` adds the "3D" button after it."""
         self._dark_label(parent, label, muted=True, font=("Bahnschrift", 10), anchor="w").grid(row=row, column=0, sticky="w", pady=(0 if row == 0 else 12, 0))
         # With a picker the combo shares its grid cell with the button through a
         # wrapper frame, so the parent's single-column layout stays as it was.
         host = parent
-        if picker is not None:
+        if picker is not None or preview3d is not None:
             host = tk.Frame(parent, bg=self.card)
             host.grid(row=row + 1, column=0, sticky="ew", pady=(6, 0))
             host.grid_columnconfigure(0, weight=1)
@@ -721,11 +728,14 @@ class StadiumDialog(BaseDialog):
             values=values or ["0"],
             style="Server16.TCombobox",
         )
-        if picker is None:
+        if host is parent:
             combo.grid(row=row + 1, column=0, sticky="ew", pady=(6, 0))
         else:
             combo.grid(row=0, column=0, sticky="ew")
-            make_picker_button(host, self.app, picker).grid(row=0, column=1, padx=(6, 0))
+            if picker is not None:
+                make_picker_button(host, self.app, picker).grid(row=0, column=1, padx=(6, 0))
+            if preview3d is not None:
+                make_preview3d_button(host, self.app, preview3d).grid(row=0, column=2, padx=(6, 0))
         if callback is not None:
             combo.bind("<<ComboboxSelected>>", callback)
 
@@ -1015,6 +1025,21 @@ class StadiumDialog(BaseDialog):
             if len(selected) > 6:
                 text += f" ... (+{len(selected) - 6})"
         self.selection_value.configure(text=text)
+
+    def _open_preview_3d(self, target) -> None:
+        """Opens the 3D preview window (its own process, see rx3_preview), or
+        says there is nothing to show for the current selection."""
+        if not rx3_preview.launch(self.app, target):
+            messagebox.showinfo(self.tr("message.preview_3d"), self.tr("message.preview_3d.nothing"), parent=self)
+
+    def _preview_stadium_3d(self) -> None:
+        selected = [self.stadiums.get(i) for i in self.stadiums.curselection()]
+        name = next((n for n in selected if n and n != "None"), "")
+        self._open_preview_3d(rx3_preview.stadium_target(self.app, name))
+
+    def _preview_goalpost_3d(self) -> None:
+        # Model and color are previewed together, as they are installed together.
+        self._open_preview_3d(rx3_preview.goalpost_target(self._exedir, self.selectedgoalpost.get(), self.selectedgoalposttexture.get()))
 
     def _resolve_stadium_preview_path(self, stadium_name: str) -> Path | None:
         return resolve_stadium_preview_path(self.stadium_source, stadium_name)
@@ -1360,6 +1385,293 @@ class ImportModeDialog(BaseDialog):
 
         _option("dialog.settings_io.mode_replace", "dialog.settings_io.mode_replace_desc", "replace")
         _option("dialog.settings_io.mode_merge", "dialog.settings_io.mode_merge_desc", "merge")
+
+
+class StadiumPreviewBatchDialog(BaseDialog):
+    """STADIUM BAY "Generate previews": renders a preview image for the ticked
+    StadiumGBD packs from their 3D models (rx3_preview.PreviewBatch, its own
+    process). Not modal, so the server stays usable during a long run.
+
+    The list ticks the stadiums without a preview by default; the search box
+    filters it and "Select all" ticks/unticks what is shown. A ticked stadium
+    that already has a preview (often the pack author's) is only re-rendered
+    with "replace existing" on. `on_finished` runs on the Tk thread after a run."""
+
+    POLL_MS = 150
+    CHECKED, UNCHECKED = "\u2611", "\u2610"
+
+    def __init__(self, master: tk.Misc, stadium_gbd: Path, on_finished=None) -> None:
+        super().__init__(master, "dialog.stadium_previews.title")
+        self.grab_release()   # long job: keep the main window usable
+        self.stadium_gbd = Path(stadium_gbd)
+        self.on_finished = on_finished
+        self.batch = None
+        self.overwrite_var = tk.BooleanVar(value=False)
+        self.search_var = tk.StringVar()
+        self.select_all_var = tk.BooleanVar(value=False)
+        self.status_var = tk.StringVar(value="")
+        self.count_var = tk.StringVar(value="")
+        self.progress_var = tk.DoubleVar(value=0)
+        self._counts = {"ok": 0, "skip": 0, "error": 0}
+        self._failures: list[str] = []
+        self._bad_format: list[str] = []
+        self.names: list[str] = discover_stadium_names(self.stadium_gbd)
+        self.has_preview: set[str] = set()
+        self._refresh_has_preview()
+        self.checked: set[str] = {n for n in self.names if n not in self.has_preview}
+
+        body = tk.Frame(self, bg=self.bg, padx=20, pady=16)
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_rowconfigure(3, weight=1)
+        tk.Label(
+            body, text=self.tr("dialog.stadium_previews.intro"), bg=self.bg, fg=self.fg,
+            justify="left", wraplength=520, font=("Bahnschrift", 10),
+        ).grid(row=0, column=0, sticky="w")
+
+        search_row = tk.Frame(body, bg=self.bg)
+        search_row.grid(row=1, column=0, sticky="ew", pady=(12, 6))
+        search_row.grid_columnconfigure(1, weight=1)
+        tk.Label(search_row, text=self.tr("dialog.stadium_previews.search"), bg=self.bg, fg=self.muted,
+                 font=("Bahnschrift", 9, "bold")).grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.search_entry = tk.Entry(
+            search_row, textvariable=self.search_var, bg=self.panel_alt, fg=self.fg,
+            insertbackground=self.fg, relief="flat", font=("Consolas", 10),
+        )
+        self.search_entry.grid(row=0, column=1, sticky="ew", ipady=3)
+        self.search_var.trace_add("write", lambda *_a: self._fill_tree())
+
+        select_row = tk.Frame(body, bg=self.bg)
+        select_row.grid(row=2, column=0, sticky="ew", pady=(0, 4))
+        self.select_all_check = tk.Checkbutton(
+            select_row, text=self.tr("dialog.stadium_previews.select_all"), variable=self.select_all_var,
+            command=self._on_select_all, bg=self.bg, fg=self.fg, selectcolor=self.panel,
+            activebackground=self.bg, activeforeground=self.fg, anchor="w",
+        )
+        self.select_all_check.pack(side="left")
+        tk.Label(select_row, textvariable=self.count_var, bg=self.bg, fg=self.muted,
+                 font=("Bahnschrift", 9)).pack(side="right")
+
+        tree_frame = tk.Frame(body, bg=self.card)
+        tree_frame.grid(row=3, column=0, sticky="nsew")
+        self.tree = ttk.Treeview(tree_frame, show="tree", columns=("preview",), selectmode="browse",
+                                 style="Server16.Treeview", height=14)
+        self.tree.column("#0", stretch=True, width=400)
+        self.tree.column("preview", stretch=False, width=110, anchor="e")
+        self.tree.tag_configure("unchecked", foreground=self.muted)
+        scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview, style="Server16.Vertical.TScrollbar")
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.bind("<Button-1>", self._on_tree_click)
+        self.tree.bind("<space>", self._on_tree_space)
+
+        self.overwrite_check = tk.Checkbutton(
+            body, text=self.tr("dialog.stadium_previews.overwrite"), variable=self.overwrite_var,
+            bg=self.bg, fg=self.fg, selectcolor=self.panel, activebackground=self.bg, activeforeground=self.fg,
+            justify="left", wraplength=500, anchor="w",
+        )
+        self.overwrite_check.grid(row=4, column=0, sticky="w", pady=(10, 6))
+        # same accent bar as the main window's (style configured in app_ui)
+        self.progress_bar = ttk.Progressbar(
+            body, maximum=100, variable=self.progress_var, length=520, style="Accent.Horizontal.TProgressbar",
+        )
+        self.progress_bar.grid(row=5, column=0, sticky="ew", pady=(6, 4))
+        tk.Label(
+            body, textvariable=self.status_var, bg=self.bg, fg=self.muted, justify="left",
+            wraplength=520, anchor="w", font=("Bahnschrift", 9),
+        ).grid(row=6, column=0, sticky="ew")
+
+        buttons = tk.Frame(body, bg=self.bg)
+        buttons.grid(row=7, column=0, sticky="ew", pady=(14, 0))
+        self.close_button = ttk.Button(buttons, text=self.tr("dialog.stadium_previews.close"), command=self._close)
+        self.close_button.pack(side="right")
+        self.stop_button = ttk.Button(buttons, text=self.tr("dialog.stadium_previews.stop"), command=self._stop, state="disabled")
+        self.stop_button.pack(side="right", padx=(0, 8))
+        self.start_button = ttk.Button(buttons, text=self.tr("dialog.stadium_previews.start"), command=self._start)
+        self.start_button.pack(side="right", padx=(0, 8))
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self._fill_tree()
+        self._set_geometry(580, 700, 480, 520)
+        self.search_entry.focus_set()
+
+    # ------------------------------------------------------------------ list
+
+    def _refresh_has_preview(self) -> None:
+        """Stadiums with a preview image (one listing of the preview folder, not
+        one stat per stadium and extension)."""
+        folder = stadium_preview_dir(self.stadium_gbd)
+        stems = set()
+        if folder.is_dir():
+            stems = {p.stem.casefold() for p in folder.iterdir()
+                     if p.is_file() and p.suffix.lower() in STADIUM_PREVIEW_SUFFIXES}
+        self.has_preview = {n for n in self.names if n.casefold() in stems}
+
+    def _visible_names(self) -> list[str]:
+        query = self.search_var.get().strip().casefold()
+        return [n for n in self.names if not query or query in n.casefold()]
+
+    def _fill_tree(self) -> None:
+        self.tree.delete(*self.tree.get_children())
+        self._visible = self._visible_names()
+        for index in range(len(self._visible)):
+            self.tree.insert("", "end", iid=f"s{index}", text="", values=("",))
+        self._redraw_rows()
+
+    def _redraw_rows(self) -> None:
+        has = self.tr("dialog.stadium_previews.has_preview")
+        for index, name in enumerate(self._visible):
+            checked = name in self.checked
+            self.tree.item(
+                f"s{index}", text=f"{self.CHECKED if checked else self.UNCHECKED}  {name}",
+                values=(has if name in self.has_preview else "",), tags=() if checked else ("unchecked",),
+            )
+        self._update_counts()
+
+    def _update_counts(self) -> None:
+        visible = getattr(self, "_visible", [])
+        self.select_all_var.set(bool(visible) and all(n in self.checked for n in visible))
+        self.count_var.set(self.tr("dialog.stadium_previews.count", checked=len(self.checked), total=len(self.names)))
+
+    def _toggle(self, item: str) -> None:
+        if self.batch is not None or not item.startswith("s"):
+            return
+        name = self._visible[int(item[1:])]
+        if name in self.checked:
+            self.checked.discard(name)
+        else:
+            self.checked.add(name)
+        self._redraw_rows()
+
+    def _on_tree_click(self, event):
+        item = self.tree.identify_row(event.y)
+        if item:
+            self.tree.selection_set(item)
+            self._toggle(item)
+        return "break"
+
+    def _on_tree_space(self, _event):
+        for item in self.tree.selection():
+            self._toggle(item)
+        return "break"
+
+    def _on_select_all(self) -> None:
+        if self.batch is not None:
+            self._update_counts()
+            return
+        if self.select_all_var.get():
+            self.checked.update(self._visible)
+        else:
+            self.checked.difference_update(self._visible)
+        self._redraw_rows()
+
+    # ------------------------------------------------------------------ run
+
+    def _log(self, message: str) -> None:
+        log = getattr(self.app, "log", None)
+        if log:
+            log(message)
+
+    def _start(self) -> None:
+        from . import rx3_preview
+        if not self.stadium_gbd.is_dir():
+            self.status_var.set(self.tr("dialog.stadium_previews.no_folder", path=self.stadium_gbd))
+            return
+        names = [n for n in self.names if n in self.checked]
+        if not names:
+            self.status_var.set(self.tr("dialog.stadium_previews.none_selected"))
+            return
+        self._counts = {"ok": 0, "skip": 0, "error": 0}
+        self._failures = []
+        self._bad_format = []
+        self.progress_var.set(0)
+        try:
+            self.batch = rx3_preview.PreviewBatch(self.app, self.stadium_gbd, overwrite=self.overwrite_var.get(), names=names)
+        except OSError as exc:
+            self._log(f"Stadium previews: could not start the renderer ({exc})")
+            self.status_var.set(self.tr("dialog.stadium_previews.failed_start"))
+            return
+        self._log(f"Stadium previews: started for {len(names)} stadium(s) (replace existing: {self.overwrite_var.get()})")
+        self.status_var.set(self.tr("dialog.stadium_previews.starting"))
+        self._set_running(True)
+        self.after(self.POLL_MS, self._poll)
+
+    def _set_running(self, running: bool) -> None:
+        state = "disabled" if running else "normal"
+        self.start_button.configure(state=state)
+        self.overwrite_check.configure(state=state)
+        self.select_all_check.configure(state=state)
+        self.stop_button.configure(state="normal" if running else "disabled")
+
+    def _poll(self) -> None:
+        batch = self.batch
+        if batch is None:
+            return
+        for event in batch.poll():
+            self._handle(event)
+        if self.batch is not None and self.winfo_exists():
+            self.after(self.POLL_MS, self._poll)
+
+    def _handle(self, event: dict) -> None:
+        kind = event.get("t")
+        if kind == "start":
+            self.status_var.set(self.tr("dialog.stadium_previews.progress", done=0, total=event.get("total", 0), name=""))
+        elif kind == "progress":
+            total = max(1, int(event.get("total") or 1))
+            done = int(event.get("i") or 0)
+            status = event.get("status", "")
+            self._counts[status] = self._counts.get(status, 0) + 1
+            if status == "error":
+                # "format": not a Server 16 pack (no model.rx3 + texture_day.rx3), said apart
+                bucket = self._bad_format if event.get("reason") == "format" else self._failures
+                bucket.append(str(event.get("name", "")))
+                self._log(f"Stadium previews: {event.get('name')}: {event.get('error')}")
+            self.progress_var.set(done * 100.0 / total)
+            self.status_var.set(self.tr("dialog.stadium_previews.progress", done=done, total=total, name=event.get("name", "")))
+        elif kind == "exit":
+            self._finished(stopped=False, code=event.get("code"))
+
+    def _summary(self) -> str:
+        return self.tr(
+            "dialog.stadium_previews.summary",
+            made=self._counts.get("ok", 0), skipped=self._counts.get("skip", 0), failed=self._counts.get("error", 0),
+        )
+
+    def _finished(self, stopped: bool, code=None) -> None:
+        self.batch = None
+        text = self._summary()
+        if stopped:
+            text = self.tr("dialog.stadium_previews.stopped") + " " + text
+        elif code not in (0, None):
+            text = self.tr("dialog.stadium_previews.failed_start")
+        if self._bad_format and not stopped:
+            text += "\n" + self.tr("dialog.stadium_previews.bad_format", names=", ".join(self._bad_format[:5]))
+        if self._failures and not stopped:
+            text += "\n" + self.tr("dialog.stadium_previews.failed_list", names=", ".join(self._failures[:5]))
+        self.status_var.set(text)
+        self._log(f"Stadium previews: {'stopped' if stopped else 'finished'} (exit {code}); {self._counts}")
+        if self.winfo_exists():
+            self._set_running(False)
+            self._refresh_has_preview()
+            self._redraw_rows()
+        if self.on_finished is not None:
+            try:
+                self.on_finished()
+            except Exception:
+                pass
+
+    def _stop(self) -> None:
+        batch = self.batch
+        if batch is not None:
+            batch.cancel()
+            for event in batch.poll():   # what arrived before the stop
+                if event.get("t") != "exit":
+                    self._handle(event)
+            self._finished(stopped=True)
+
+    def _close(self) -> None:
+        self._stop()
+        self.destroy()
 
 
 class ImgbbApiKeyDialog(BaseDialog):

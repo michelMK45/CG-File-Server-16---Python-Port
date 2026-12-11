@@ -36,7 +36,23 @@ def _claim_single_instance():
         return True  # the check itself failed: never block startup over it
 
 
+def _run_rx3_viewer_if_asked():
+    # The 3D preview window (server16_py/rx3_viewer.py) is this same program
+    # started again with --rx3-viewer (see rx3_preview.launch): it must not take
+    # the single-instance lock nor show the splash, so it is handled first.
+    import sys
+
+    if "--rx3-viewer" not in sys.argv[1:]:
+        return
+    _close_bootloader_splash()
+    from server16_py.rx3_viewer import main as viewer_main
+
+    args = sys.argv[sys.argv.index("--rx3-viewer") + 1:]
+    raise SystemExit(viewer_main(args))
+
+
 if __name__ == "__main__":
+    _run_rx3_viewer_if_asked()
     _instance_lock = _claim_single_instance()
     if _instance_lock is None:
         _close_bootloader_splash()

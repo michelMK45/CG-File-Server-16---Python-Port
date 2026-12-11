@@ -102,7 +102,17 @@ class StadiumDialogAssetPickerTests(unittest.TestCase):
     def test_each_of_the_seven_visual_combos_has_a_picker_button(self) -> None:
         buttons = [w for w in _walk(self.dialog) if isinstance(w, ttk.Button) and w.cget("text") == PICKER_ICON]
         self.assertEqual(len(buttons), 7)
-        self.assertEqual([key for _, key in self.tooltips], ["tooltip.asset_grid_picker"] * 7)
+        self.assertEqual([key for _, key in self.tooltips if key == "tooltip.asset_grid_picker"], ["tooltip.asset_grid_picker"] * 7)
+
+    def test_3d_preview_buttons_for_stadium_and_goalpost(self) -> None:
+        # Stadium card + goalpost model + goalpost color (see rx3_preview): the only 3D assets here.
+        buttons = [w for w in _walk(self.dialog) if isinstance(w, ttk.Button) and w.cget("text") == "3D"]
+        self.assertEqual(len(buttons), 3)
+        self.assertEqual([key for _, key in self.tooltips if key != "tooltip.asset_grid_picker"], ["tooltip.preview_3d"] * 3)
+        with mock.patch("server16_py.rx3_preview.launch", return_value=True) as launch:
+            self.dialog.selectedgoalpost.set("None")
+            self.dialog._preview_goalpost_3d()
+        launch.assert_called_once()
 
     def test_buttons_sit_beside_their_combo_not_below_it(self) -> None:
         for button in (w for w in _walk(self.dialog) if isinstance(w, ttk.Button) and w.cget("text") == PICKER_ICON):

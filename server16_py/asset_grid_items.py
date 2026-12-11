@@ -108,6 +108,17 @@ def _match_asset_item(kind: str, pack_dir: Path, name: str, assets_runtime) -> A
     return AssetGridItem(name, name, render=render)
 
 
+def make_preview3d_button(parent: tk.Misc, app, command: Callable[[], None]) -> ttk.Button:
+    """The small "3D" button placed beside a 3D asset (stadium, goalpost, ball)
+    that opens the rx3 preview window (see rx3_preview.launch); same compact
+    style and tooltip mechanism as make_picker_button."""
+    button = ttk.Button(parent, text="3D", width=3, style="Server16.Picker.TButton", command=command)
+    add_tooltip = getattr(app, "_add_tooltip", None)
+    if add_tooltip is not None:
+        add_tooltip(button, "tooltip.preview_3d")
+    return button
+
+
 def make_picker_button(parent: tk.Misc, app, command: Callable[[], None]) -> ttk.Button:
     """The small `▦` button placed right of a combo to open the grid picker
     (compact `Server16.Picker.TButton` style from app_ui.py, with a hover
