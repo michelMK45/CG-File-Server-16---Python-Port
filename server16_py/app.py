@@ -307,19 +307,16 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         # False until _sync_kit_hotkeys has primed its trackers with the
         # current state of the keys and the pad after a pause in its reads.
         self._kit_input_primed = False
-        # Gamepad Y on the Stadiums tab: tap toggles the filter bubble
-        # (_toggle_stadium_filter_panel), a 0.6s hold clears the active
-        # filter (_clear_stadium_filter) instead — same press/hold-latch
-        # pattern as Start above, just resolved on release rather than open.
+        # Gamepad Y on the Stadiums list: tap opens the on-screen keyboard, a
+        # 0.6s hold clears search + country (_clear_stadium_browser) — same
+        # press/hold-latch pattern as Start above, resolved on release.
         self._overlay_gp_y_pressed_at = 0.0
         self._overlay_gp_y_hold_latched = False
         self._overlay_gp_rstick_repeat_at = 0.0
         self._overlay_gp_lstick_repeat_at = 0.0
         self._overlay_gp_lstick_prev_in_zone = False
-        # Left stick X axis, filter-grid left/right — same entered-zone-then-
-        # repeat pattern as the Y axis above, kept in its own state since it
-        # tracks a different axis/direction pair.
-        self._overlay_gp_lstick_lr_repeat_at = 0.0
+        # Left stick X axis (Team Kits editor left/right) — same entered-zone-
+        # then-repeat pattern as the Y axis above, in its own state.
         self._overlay_gp_lstick_lr_prev_in_zone = False
         self._active_gamepad_index = 0
         self._overlay_tab_names = ["scoreboards", "stadiums", "movies", "tvlogos", "kits"]
@@ -352,21 +349,22 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self._overlay_team_kit_job_lock = threading.Lock()
         self._overlay_team_kit_worker: threading.Thread | None = None
         self._overlay_list_header: str = ""
-        # Stadiums-tab country filter panel (Y button) — see
-        # _activate_filter_row / _update_menu_content in app_overlay.py.
-        # Session-scoped by design: reset whenever the overlay opens/closes
-        # or the tab changes, never persisted to settings.
-        self._overlay_filter_phase = False
-        self._overlay_stadium_country_filter: set[str] = set()
-        self._overlay_stadium_sort_desc = False
-        self._overlay_filter_rows: list[tuple[str, str]] = []
+        # Stadiums list step: country strip + search + on-screen keyboard
+        # (_publish_stadium_browser in app_overlay.py). Session-scoped: reset
+        # whenever the overlay opens/closes or the tab changes. group None =
+        # All, "" = names with no country prefix.
+        self._overlay_stadium_group: str | None = None
+        self._overlay_stadium_query = ""
+        self._overlay_osk_open = False
+        self._overlay_osk_focus = 10
+        self._overlay_chip_window_base = 0
+        # (cache key, catalog entries, country chips) — see
+        # _overlay_stadium_catalog_and_chips; dropped on every F12 open.
+        self._overlay_stadium_catalog_cache = None
         self._d3d_menu_visible = False
         self._overlay_items: list[str] = []
-        # Parallel to _overlay_items — True marks a row as "checked" (lit up
-        # in the RmlUi row via .row-checked). Only populated meaningfully by
-        # the Stadiums filter panel branch of _update_menu_content; all-False
-        # for every other tab/phase.
-        self._overlay_item_checked: list[bool] = []
+        # Real stadium name per row of the Stadiums list (rows show a title).
+        self._overlay_stadium_names: list[str] = []
         # Resolved row-thumbnail path per stadium name, for the Stadiums tab's
         # per-row image (Phase 3 visual redesign) — stadium names/preview
         # images are stable for the lifetime of a session, so this is a
@@ -378,12 +376,6 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self._overlay_scroll_offset  = 0
         self._overlay_window_base    = 0
         self._overlay_visible_rows   = 20
-        # Real Stadiums filter-grid column count, as reported by
-        # cgfs16_rmlui_menu.cpp (see get_filter_grid_cols() /
-        # menu_filter_grid_cols) — falls back to _FILTER_GRID_COLS_FALLBACK
-        # in app_overlay.py until the menu has opened at least once this
-        # session and RmlMenu_Sync has had a chance to compute a real value.
-        self._overlay_filter_grid_cols = 0
         self._overlay_nav_ready_at   = 0.0
         self._overlay_nav_repeat_at  = 0.0
         self._fifa_hwnd = 0

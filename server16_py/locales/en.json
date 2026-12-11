@@ -1332,5 +1332,11 @@
   "country.ZAM": "Zambia",
   "country.ZIM": "Zimbabwe",
   "overlay.stadiums.other": "Other",
-  "overlay.stadiums.all": "All"
+  "overlay.stadiums.all": "All",
+  "overlay.stadiums.count": "{shown} of {total} stadiums",
+  "overlay.stadiums.search_placeholder": "Search stadium, country or club",
+  "overlay.osk.space": "Space",
+  "overlay.osk.back": "Delete",
+  "overlay.osk.clear": "Clear",
+  "overlay.osk.done": "Done"
 }

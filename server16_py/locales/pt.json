@@ -1296,5 +1296,11 @@
   "country.ZAM": "Zâmbia",
   "country.ZIM": "Zimbábue",
   "overlay.stadiums.other": "Outros",
-  "overlay.stadiums.all": "Todos"
+  "overlay.stadiums.all": "Todos",
+  "overlay.stadiums.count": "{shown} de {total} estádios",
+  "overlay.stadiums.search_placeholder": "Buscar estádio, país ou clube",
+  "overlay.osk.space": "Espaço",
+  "overlay.osk.back": "Apagar",
+  "overlay.osk.clear": "Limpar",
+  "overlay.osk.done": "OK"
 }

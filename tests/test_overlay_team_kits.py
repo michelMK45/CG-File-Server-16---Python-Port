@@ -67,9 +67,6 @@ class FakeInjector:
     def get_menu_metrics(self):
         return 1, 0, 0, 20
 
-    def get_filter_grid_cols(self) -> int:
-        return 0
-
     def __getattr__(self, _name):
         return lambda *_a, **_k: None
 
@@ -168,19 +165,21 @@ class FakeOverlayApp(OverlayMixin):
         self._rmlui_menu_event_last_seq = 0
         self._overlay_list_header = ""
         self._overlay_scope_phase = True
-        self._overlay_filter_phase = False
-        self._overlay_stadium_country_filter: set[str] = set()
-        self._overlay_stadium_sort_desc = False
+        self._overlay_stadium_group = None
+        self._overlay_stadium_query = ""
+        self._overlay_osk_open = False
+        self._overlay_osk_focus = 10
+        self._overlay_chip_window_base = 0
+        self._overlay_stadium_catalog_cache = None
+        self._overlay_stadium_names: list[str] = []
         self._overlay_stadium_thumb_cache: dict[str, str] = {}
         self._d3d_menu_visible = True
         self._overlay_items: list[str] = []
-        self._overlay_item_checked: list[bool] = []
         self._overlay_item_count = 0
         self._overlay_selected_index = 0
         self._overlay_scroll_offset = 0
         self._overlay_window_base = 0
         self._overlay_visible_rows = 20
-        self._overlay_filter_grid_cols = 0
         self._overlay_nav_repeat_at = 0.0
         self._clear_overlay_wizard_state()
 

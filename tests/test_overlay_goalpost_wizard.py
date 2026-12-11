@@ -74,18 +74,21 @@ class FakeOverlayApp(OverlayMixin):
         self._overlay_tab_index = 1
         self._overlay_scope_phase = False
         self._overlay_selected_scope = "0"
-        self._overlay_filter_phase = False
         # Leaving the wizard lands back on the Stadiums leaf list, which reads
-        # these (the list itself comes from `targetpath`, left unset here).
-        self._overlay_stadium_country_filter: set[str] = set()
-        self._overlay_stadium_sort_desc = False
+        # the browser state (the list itself comes from `targetpath`, unset).
+        self._overlay_stadium_group = None
+        self._overlay_stadium_query = ""
+        self._overlay_osk_open = False
+        self._overlay_osk_focus = 10
+        self._overlay_chip_window_base = 0
+        self._overlay_stadium_catalog_cache = None
+        self._overlay_stadium_names: list[str] = []
         self._overlay_stadium_thumb_cache: dict[str, str] = {}
         self._overlay_visible_rows = 20
         self._overlay_selected_index = 0
         self._overlay_scroll_offset = 0
         self._overlay_items: list[str] = ["Anfield"]
         self._overlay_item_count = 1
-        self._overlay_item_checked: list[bool] = [False]
         self._overlay_window_base = 0
         self._overlay_list_header = ""
         self._overlay_kit_preview_cache: dict[str, str] = {}
@@ -103,6 +106,9 @@ class FakeOverlayApp(OverlayMixin):
         self._clear_overlay_wizard_state()
 
     # --- stand-ins for the parts of the app this test doesn't exercise ---
+    def tr(self, key: str, **_kwargs) -> str:
+        return key
+
     def log(self, *_args, **_kwargs) -> None:
         pass
 
