@@ -24,6 +24,7 @@ def _state(**overrides) -> StadiumBrowserState:
         chips=[("All 677", ""), ("Argentina 20", r"C:\flags\ar.png")], selected_slot=1,
         can_left=False, can_right=True, keyboard_visible=True, keyboard_focus=12,
         key_labels=list(KEYS), strip_hints=("PgUp", "PgDn"),
+        reset_hints=("Hold: reset filters", "Reset filters", "Del"),
     )
     values.update(overrides)
     return StadiumBrowserState(**values)
@@ -45,9 +46,10 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(block.search_placeholder.offset, 4 + 96 * 2)
         self.assertEqual(block.count_text.offset, 4 + 96 * 2 + 64 * 2)
         self.assertEqual(block.strip_hint_left.offset, 10784)    # appended after key_labels
+        self.assertEqual(block.reset_hint_gamepad.offset, 10848)  # appended after strip_hint_right
         self.assertEqual(
             ctypes.sizeof(block),
-            4 + (96 + 64 + 64) * 2 + 5 * 4 + 8 * 48 * 2 + 8 * 512 * 2 + 2 * 4 + 42 * 16 * 2 + 2 * 16 * 2,
+            4 + (96 + 64 + 64) * 2 + 5 * 4 + 8 * 48 * 2 + 8 * 512 * 2 + 2 * 4 + 42 * 16 * 2 + 2 * 16 * 2 + (32 + 32 + 16) * 2,
         )
         self.assertEqual(d3d_injector._MAX_COUNTRY_CHIPS, 8)
         self.assertEqual(d3d_injector._OSK_KEYS, len(KEYS))
@@ -70,6 +72,8 @@ class SetterTests(unittest.TestCase):
         self.assertEqual((block.keyboard_visible, block.keyboard_focus_key), (1, 12))
         self.assertEqual(block.key_labels[41].value, "DONE")
         self.assertEqual((block.strip_hint_left, block.strip_hint_right), ("PgUp", "PgDn"))
+        self.assertEqual((block.reset_hint_gamepad, block.reset_hint_keyboard, block.reset_key),
+                         ("Hold: reset filters", "Reset filters", "Del"))
 
     def test_long_values_are_truncated_and_extra_chips_dropped(self) -> None:
         inj = _injector()

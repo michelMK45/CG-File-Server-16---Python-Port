@@ -96,6 +96,7 @@ _BROWSER_SEARCH = 96
 _BROWSER_SHORT = 64
 _BROWSER_CHIP_LABEL = 48
 _BROWSER_KEY_LABEL = 16
+_BROWSER_RESET_LABEL = 32
 
 
 class _StadiumBrowserShared(ctypes.Structure):
@@ -119,6 +120,13 @@ class _StadiumBrowserShared(ctypes.Structure):
         # Appended 2026-12-11: nothing above moves.
         ("strip_hint_left",    ctypes.c_wchar * _BROWSER_KEY_LABEL),
         ("strip_hint_right",   ctypes.c_wchar * _BROWSER_KEY_LABEL),
+        # "Reset filters" hint inside the search field, shown only while a
+        # search or a country is set: gamepad label (Y glyph, "hold"),
+        # keyboard label and the keyboard key's name (Del). Empty = hidden.
+        # Appended 2026-12-11: nothing above moves.
+        ("reset_hint_gamepad", ctypes.c_wchar * _BROWSER_RESET_LABEL),
+        ("reset_hint_keyboard", ctypes.c_wchar * _BROWSER_RESET_LABEL),
+        ("reset_key",          ctypes.c_wchar * _BROWSER_KEY_LABEL),
     ]
 
 
@@ -137,6 +145,7 @@ class StadiumBrowserState:
     keyboard_focus: int = 0
     key_labels: list = field(default_factory=list)  # one per stadium_keyboard.KEYS entry
     strip_hints: tuple = ("", "")                   # previous / next country key names
+    reset_hints: tuple = ("", "", "")               # gamepad label, keyboard label, key name
 
 
 class _OverlayShared(ctypes.Structure):
@@ -562,6 +571,10 @@ class D3DOverlayInjector:
         hints = tuple(state.strip_hints or ("", "")) + ("", "")
         block.strip_hint_left = text(hints[0], _BROWSER_KEY_LABEL)
         block.strip_hint_right = text(hints[1], _BROWSER_KEY_LABEL)
+        reset = tuple(state.reset_hints or ()) + ("", "", "")
+        block.reset_hint_gamepad = text(reset[0], _BROWSER_RESET_LABEL)
+        block.reset_hint_keyboard = text(reset[1], _BROWSER_RESET_LABEL)
+        block.reset_key = text(reset[2], _BROWSER_KEY_LABEL)
         block.keyboard_focus_key = max(0, min(int(state.keyboard_focus), _OSK_KEYS - 1))
         block.keyboard_visible = 1 if state.keyboard_visible else 0
         block.active = 1

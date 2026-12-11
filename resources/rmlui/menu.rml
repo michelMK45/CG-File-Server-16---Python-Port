@@ -589,6 +589,29 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+#stadium-search .reset-hint {
+    display: none;
+    position: absolute;
+    right: 8px;
+    top: 3px;
+    height: 24px;
+    flex-direction: row;
+    align-items: center;
+    column-gap: 6px;
+    padding-left: 8px;
+}
+#stadium-search .reset-hint img {
+    display: none;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+}
+#stadium-search .reset-hint .label {
+    display: block;
+    font-size: 13px;
+    color: #8B9BB4FF;
+    white-space: nowrap;
+}
 #stadium-count {
     display: none;
     position: absolute;
@@ -618,20 +641,27 @@ body {
     border-radius: 4px;
 }
 .strip-arrow:hover { background-color: #FFFFFF1A; }
+/* Laid out like .chip (a flex box around an img that starts hidden): as a
+   plain block it measured 0 wide and the ‹ arrow was drawn over the LT glyph. */
 .strip-hint {
-    display: block;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
     flex-shrink: 0;
+    margin: 0px 2px;
 }
 .strip-hint img {
     display: none;
     width: 26px;
     height: 26px;
+    flex-shrink: 0;
 }
-.strip-hint .cap {
+.keycap {
     display: none;
-    padding: 0 6px;
-    line-height: 24px;
-    font-size: 14px;
+    flex-shrink: 0;
+    padding: 0px 6px;
+    line-height: 22px;
+    font-size: 13px;
     color: #CCD8EAFF;
     white-space: nowrap;
     background-color: #FFFFFF0D;
@@ -1040,9 +1070,9 @@ body {
 <img id="tab-hint-r"/>
 <div id="content-bg"></div>
 <div id="wizard-header"><div id="wizard-header-text"></div></div>
-<div id="stadium-search"><img class="search-icon"/><div class="text"></div><div class="caret"></div><div class="placeholder"></div></div>
+<div id="stadium-search"><img class="search-icon"/><div class="text"></div><div class="caret"></div><div class="placeholder"></div><div class="reset-hint"><img/><div class="keycap"></div><div class="label"></div></div></div>
 <div id="stadium-count"></div>
-<div id="country-strip"><div id="strip-hint-l" class="strip-hint"><img/><div class="cap"></div></div><div id="strip-left" class="strip-arrow">‹</div>
+<div id="country-strip"><div id="strip-hint-l" class="strip-hint"><img/><div class="keycap"></div></div><div id="strip-left" class="strip-arrow">‹</div>
 <div id="chip0" class="chip"><img class="flag"/><div class="chip-label"></div></div>
 <div id="chip1" class="chip"><img class="flag"/><div class="chip-label"></div></div>
 <div id="chip2" class="chip"><img class="flag"/><div class="chip-label"></div></div>
@@ -1050,7 +1080,7 @@ body {
 <div id="chip4" class="chip"><img class="flag"/><div class="chip-label"></div></div>
 <div id="chip5" class="chip"><img class="flag"/><div class="chip-label"></div></div>
 <div id="chip6" class="chip"><img class="flag"/><div class="chip-label"></div></div>
-<div id="chip7" class="chip"><img class="flag"/><div class="chip-label"></div></div><div id="strip-right" class="strip-arrow">›</div><div id="strip-hint-r" class="strip-hint"><img/><div class="cap"></div></div></div>
+<div id="chip7" class="chip"><img class="flag"/><div class="chip-label"></div></div><div id="strip-right" class="strip-arrow">›</div><div id="strip-hint-r" class="strip-hint"><img/><div class="keycap"></div></div></div>
 <div id="osk"><div id="key0" class="osk-key"></div><div id="key1" class="osk-key"></div><div id="key2" class="osk-key"></div><div id="key3" class="osk-key"></div><div id="key4" class="osk-key"></div><div id="key5" class="osk-key"></div><div id="key6" class="osk-key"></div><div id="key7" class="osk-key"></div><div id="key8" class="osk-key"></div><div id="key9" class="osk-key"></div><div id="key10" class="osk-key"></div><div id="key11" class="osk-key"></div><div id="key12" class="osk-key"></div><div id="key13" class="osk-key"></div><div id="key14" class="osk-key"></div><div id="key15" class="osk-key"></div><div id="key16" class="osk-key"></div><div id="key17" class="osk-key"></div><div id="key18" class="osk-key"></div><div id="key19" class="osk-key"></div><div id="key20" class="osk-key"></div><div id="key21" class="osk-key"></div><div id="key22" class="osk-key"></div><div id="key23" class="osk-key"></div><div id="key24" class="osk-key"></div><div id="key25" class="osk-key"></div><div id="key26" class="osk-key"></div><div id="key27" class="osk-key"></div><div id="key28" class="osk-key"></div><div id="key29" class="osk-key"></div><div id="key30" class="osk-key"></div><div id="key31" class="osk-key"></div><div id="key32" class="osk-key"></div><div id="key33" class="osk-key"></div><div id="key34" class="osk-key"></div><div id="key35" class="osk-key"></div><div id="key36" class="osk-key"></div><div id="key37" class="osk-key"></div><div id="key38" class="osk-key"></div><div id="key39" class="osk-key"></div><div id="key40" class="osk-key"></div><div id="key41" class="osk-key"></div></div>
 <div id="list-area">
 <div id="row0" class="row"><img class="row-thumb"/><div class="row-text"></div></div>

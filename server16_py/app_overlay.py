@@ -71,6 +71,7 @@ _MAX_COUNTRY_CHIPS = 8
 _OSK_START_KEY = 10
 _VK_BACK = 0x08
 _VK_TAB = 0x09
+_VK_DELETE = 0x2E
 _VK_SHIFT = 0x10
 _OSK_SPECIAL_LABELS = {"SPACE": "overlay.osk.space", "BACK": "overlay.osk.back",
                        "CLEAR": "overlay.osk.clear", "DONE": "overlay.osk.done"}
@@ -1706,7 +1707,7 @@ class OverlayMixin:
         self._update_menu_content(show_loading=False)
 
     def _clear_stadium_browser(self) -> None:
-        """Search and country back to empty/All (gamepad Y held)."""
+        """Search and country back to empty/All (gamepad Y held, Delete)."""
         if not self._overlay_stadium_query and self._overlay_stadium_group is None:
             return
         self._overlay_stadium_query = ""
@@ -1752,11 +1753,20 @@ class OverlayMixin:
                 key_labels=[self.tr(_OSK_SPECIAL_LABELS[key]) if key in _OSK_SPECIAL_LABELS else key.upper()
                             for key in OSK_KEYS],
                 strip_hints=(self.tr("overlay.stadiums.prev_country_key"), self.tr("overlay.stadiums.next_country_key")),
+                reset_hints=self._stadium_reset_hints(),
             )
         try:
             inj.set_stadium_browser(state)
         except Exception:
             pass
+
+    def _stadium_reset_hints(self) -> tuple:
+        """How to clear the search and the country (Y held / Delete), shown
+        only while there is something to clear."""
+        if not self._overlay_stadium_query and self._overlay_stadium_group is None:
+            return ("", "", "")
+        return (self.tr("overlay.stadiums.reset_hold"), self.tr("overlay.stadiums.reset"),
+                self.tr("overlay.stadiums.reset_key"))
 
     def _set_osk_open(self, value: bool) -> None:
         """Shows/hides the Stadiums on-screen keyboard; opening puts the focus
@@ -1824,7 +1834,8 @@ class OverlayMixin:
     def _drain_overlay_typing(self) -> None:
         """Applies the keys _keyboard_proc captured on the Stadiums list
         step: characters and Backspace edit the search, Tab / Shift+Tab
-        change the country. Dropped if the list step was left meanwhile."""
+        change the country, Delete clears both (like Y held). Dropped if the
+        list step was left meanwhile."""
         queue = self._overlay_typed_queue
         if not queue:
             return
@@ -1840,6 +1851,10 @@ class OverlayMixin:
             self._overlay_input_mode = "keyboard"
             if vk == _VK_TAB:
                 self._cycle_stadium_country(-1 if shift else 1)
+            elif vk == _VK_DELETE:
+                self._set_stadium_query(text)
+                self._clear_stadium_browser()
+                text = ""
             elif vk == _VK_BACK:
                 text = text[:-1]
             else:

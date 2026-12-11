@@ -105,6 +105,7 @@ struct KitEditorSide {
 #define BROWSER_SHORT       64
 #define BROWSER_CHIP_LABEL  48
 #define BROWSER_KEY_LABEL   16
+#define BROWSER_RESET_LABEL 32
 struct StadiumBrowserShared {
     volatile LONG active;
     wchar_t search_text[BROWSER_SEARCH];
@@ -124,6 +125,11 @@ struct StadiumBrowserShared {
     // beside the strip in keyboard mode. Appended 2026-12-11 (was 10784).
     wchar_t strip_hint_left[BROWSER_KEY_LABEL];
     wchar_t strip_hint_right[BROWSER_KEY_LABEL];
+    // "Reset filters" hint inside the search field (Y held / Delete), empty
+    // while there is nothing to clear. Appended 2026-12-11 (was 10848).
+    wchar_t reset_hint_gamepad[BROWSER_RESET_LABEL];
+    wchar_t reset_hint_keyboard[BROWSER_RESET_LABEL];
+    wchar_t reset_key[BROWSER_KEY_LABEL];
 };
 
 struct KitEditorShared {
@@ -333,7 +339,7 @@ struct OverlayShared {
 static_assert(offsetof(OverlayShared, kit_editor) == 402564, "kit_editor moved");
 static_assert(offsetof(OverlayShared, kit_carousel_crest) == 416636, "kit_carousel_crest moved");
 static_assert(offsetof(OverlayShared, stadium_browser) == 417660, "stadium_browser offset");
-static_assert(sizeof(StadiumBrowserShared) == 10848, "StadiumBrowserShared size");
+static_assert(sizeof(StadiumBrowserShared) == 11008, "StadiumBrowserShared size");
 #endif
 
 static HANDLE        g_hMap  = NULL;
@@ -594,6 +600,12 @@ const wchar_t *RmlOverlay_BrowserKeyLabel(int key) {
 const wchar_t *RmlOverlay_BrowserStripHint(int side) {
     if (!Browser()) return L"";
     return side ? Browser()->strip_hint_right : Browser()->strip_hint_left;
+}
+// which: 0 gamepad label, 1 keyboard label, 2 keyboard key name.
+const wchar_t *RmlOverlay_BrowserResetHint(int which) {
+    if (!Browser()) return L"";
+    if (which == 0) return Browser()->reset_hint_gamepad;
+    return which == 1 ? Browser()->reset_hint_keyboard : Browser()->reset_key;
 }
 // Kits tab, Team Kits editor — see KitEditorShared. side 0 = home, 1 = away;
 // out-of-range indexes read as empty/false.

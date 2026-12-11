@@ -350,6 +350,9 @@
   "toggle.auto_clean_cache": "Limpiar la caché de la sesión anterior al iniciar",
   "tooltip.auto_clean_cache": "Cada vez que se inicia Server 16, elimina en segundo plano las imágenes de vista previa y los archivos en caché que dejaron las sesiones anteriores (se conserva lo que cree esta sesión y se saltan los archivos en uso). Las imágenes tardarán algo más en mostrarse la primera vez que vuelvan a aparecer, mientras se regeneran.",
   "tooltip.asset_grid_picker": "Ver todas las opciones con su vista previa",
+  "tooltip.preview_3d": "Abrir el modelo 3D en una ventana de vista previa (gíralo con el ratón)",
+  "message.preview_3d": "Vista previa 3D",
+  "message.preview_3d.nothing": "No hay ningún modelo 3D que mostrar para esta selección.",
   "overlay.stadium_picker.header": "Elige un estadio para este partido",
   "overlay.kits.mode_team": "Kits del equipo",
   "overlay.kits.mode_custom": "Kits personalizados",
@@ -1264,5 +1267,8 @@
   "overlay.osk.clear": "Limpiar",
   "overlay.osk.done": "Listo",
   "overlay.stadiums.prev_country_key": "RePág",
-  "overlay.stadiums.next_country_key": "AvPág"
+  "overlay.stadiums.next_country_key": "AvPág",
+  "overlay.stadiums.reset_hold": "Mantener: reiniciar filtros",
+  "overlay.stadiums.reset": "Reiniciar filtros",
+  "overlay.stadiums.reset_key": "Supr"
 }

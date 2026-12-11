@@ -95,9 +95,11 @@ BINDABLE_VKS = frozenset(
 # What types into the F12 Stadiums search (app_overlay._keyboard_proc): the
 # hook eats these only on the Stadiums list step, and never one that is bound
 # to an overlay action above (a bound key keeps its action). Letters, digits,
-# space, Backspace, Tab (next/previous country) and the "-" / "'" keys.
+# space, Backspace, Tab (next/previous country), Delete (clears the search and
+# the country) and the "-" / "'" keys.
 TYPING_VKS = frozenset(
-    tuple(range(0x41, 0x5B)) + tuple(range(0x30, 0x3A)) + (VK_SPACE, _VK_BACKSPACE, _VK_TAB, 0xBD, 0xDE)
+    tuple(range(0x41, 0x5B)) + tuple(range(0x30, 0x3A))
+    + (VK_SPACE, _VK_BACKSPACE, _VK_TAB, _VK_DELETE, 0xBD, 0xDE)
 )
 
 # What the capture dialog listens for: every bindable key, plus the reserved

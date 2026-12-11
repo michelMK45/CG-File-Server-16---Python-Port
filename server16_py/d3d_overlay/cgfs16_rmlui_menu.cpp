@@ -77,6 +77,7 @@ bool RmlOverlay_BrowserKeyboardVisible();
 int  RmlOverlay_BrowserKeyboardFocus();
 const wchar_t *RmlOverlay_BrowserKeyLabel(int key);
 const wchar_t *RmlOverlay_BrowserStripHint(int side);  // 0 = previous, 1 = next
+const wchar_t *RmlOverlay_BrowserResetHint(int which); // 0 gamepad label, 1 keyboard label, 2 key
 // Kits tab, Team Kits editor — see KitEditorShared in cgfs16_overlay.cpp.
 #define KIT_EDITOR_ROWS   6
 #define KIT_EDITOR_LAYERS 3
@@ -379,6 +380,14 @@ static Rml::Element *g_stripHintCap[2] = {};
 static wchar_t        g_stripHintIconLoaded[2][MAX_IMG] = {};
 static std::wstring   g_stripHintCapCache[2];
 static int            g_stripHintIconShown[2] = {-1, -1}, g_stripHintCapShown[2] = {-1, -1};
+// "Reset filters" hint at the right of the search field: Y glyph + "Hold:
+// reset filters" with a gamepad, Del keycap + "Reset filters" with the
+// keyboard; hidden while nothing is filtered. Optional like the strip hints.
+static Rml::Element *g_resetHint = nullptr, *g_resetHintIcon = nullptr;
+static Rml::Element *g_resetHintCap = nullptr, *g_resetHintLabel = nullptr;
+static wchar_t        g_resetHintIconLoaded[MAX_IMG] = {};
+static std::wstring   g_resetHintCapCache, g_resetHintLabelCache;
+static int            g_resetHintShown = -1, g_resetHintIconShown = -1, g_resetHintCapShown = -1;
 static bool           g_browserReady = false;
 static wchar_t        g_searchIconLoaded[MAX_IMG] = {};
 static std::wstring   g_searchTextCache, g_searchPlaceholderCache, g_countTextCache;
@@ -688,12 +697,21 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
     for (int s = 0; s < 2; s++) {
         g_stripHint[s] = g_menuDoc->GetElementById(s ? "strip-hint-r" : "strip-hint-l");
         g_stripHintIcon[s] = g_stripHint[s] ? g_stripHint[s]->QuerySelector("img") : nullptr;
-        g_stripHintCap[s] = g_stripHint[s] ? g_stripHint[s]->QuerySelector(".cap") : nullptr;
+        g_stripHintCap[s] = g_stripHint[s] ? g_stripHint[s]->QuerySelector(".keycap") : nullptr;
         if (!g_stripHintIcon[s] || !g_stripHintCap[s]) g_stripHint[s] = nullptr;
         g_stripHintIconLoaded[s][0] = L'\0';
         g_stripHintCapCache[s].clear();
         g_stripHintIconShown[s] = g_stripHintCapShown[s] = -1;
     }
+    g_resetHint = g_stadiumSearch ? g_stadiumSearch->QuerySelector(".reset-hint") : nullptr;
+    g_resetHintIcon = g_resetHint ? g_resetHint->QuerySelector("img") : nullptr;
+    g_resetHintCap = g_resetHint ? g_resetHint->QuerySelector(".keycap") : nullptr;
+    g_resetHintLabel = g_resetHint ? g_resetHint->QuerySelector(".label") : nullptr;
+    if (!g_resetHintIcon || !g_resetHintCap || !g_resetHintLabel) g_resetHint = nullptr;
+    g_resetHintIconLoaded[0] = L'\0';
+    g_resetHintCapCache.clear();
+    g_resetHintLabelCache.clear();
+    g_resetHintShown = g_resetHintIconShown = g_resetHintCapShown = -1;
     if (g_stadiumSearch) {
         g_searchIcon = g_stadiumSearch->QuerySelector(".search-icon");
         g_searchText = g_stadiumSearch->QuerySelector(".text");
@@ -1248,6 +1266,21 @@ static void SyncStadiumBrowser(bool active, bool oskOn, float x, float y, float 
     const bool showY = gamepadMode && !focused;
     if (showY) SetIconSrcCached(g_searchIcon, g_searchIconLoaded, MAX_IMG, gpDir, kGpIconFiles[GP_Y]);
     SetVisibleCached(g_searchIcon, showY, "block", g_searchIconShown);
+    // Reset hint (right of the field): only while a search or country is set.
+    if (g_resetHint) {
+        const wchar_t *label = RmlOverlay_BrowserResetHint(gamepadMode ? 0 : 1);
+        const bool resetOn = label[0] != L'\0';
+        SetVisibleCached(g_resetHint, resetOn, "flex", g_resetHintShown);
+        if (resetOn) {
+            if (gamepadMode)
+                SetIconSrcCached(g_resetHintIcon, g_resetHintIconLoaded, MAX_IMG, gpDir, kGpIconFiles[GP_Y]);
+            else
+                SetTextCached(g_resetHintCap, g_resetHintCapCache, RmlOverlay_BrowserResetHint(2));
+            SetVisibleCached(g_resetHintIcon, gamepadMode, "block", g_resetHintIconShown);
+            SetVisibleCached(g_resetHintCap, !gamepadMode, "block", g_resetHintCapShown);
+            SetTextCached(g_resetHintLabel, g_resetHintLabelCache, label);
+        }
+    }
 
     // Country strip: ‹ chips › — Python sends the window of chips to show
     // (the selected one always inside it) and whether there are more on

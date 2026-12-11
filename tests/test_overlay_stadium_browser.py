@@ -246,6 +246,18 @@ class StadiumBrowserListTests(unittest.TestCase):
         self.assertEqual(state.strip_hints,
                          (EN["overlay.stadiums.prev_country_key"], EN["overlay.stadiums.next_country_key"]))
 
+    def test_reset_hint_only_while_a_filter_is_active(self) -> None:
+        self.assertEqual(self.app.last_browser().reset_hints, ("", "", ""))
+        self.app._cycle_stadium_country(1)
+        self.assertEqual(self.app.last_browser().reset_hints,
+                         (EN["overlay.stadiums.reset_hold"], EN["overlay.stadiums.reset"],
+                          EN["overlay.stadiums.reset_key"]))
+        self.app._cycle_stadium_country(-1)
+        self.app._set_stadium_query("mar")
+        self.assertEqual(self.app.last_browser().reset_hints[2], EN["overlay.stadiums.reset_key"])
+        self.app._set_stadium_query("")
+        self.assertEqual(self.app.last_browser().reset_hints, ("", "", ""))
+
     def test_browser_hidden_off_the_list_step(self) -> None:
         self.app._overlay_selected_index = 0
         self.app._activate_overlay_selected_item("test")   # into the wizard
@@ -310,7 +322,7 @@ class ChipWindowTests(unittest.TestCase):
             self.assertFalse(app.last_browser().can_right)
 
 
-VK_A, VK_M, VK_R, VK_BACK, VK_TAB, VK_SHIFT = 0x41, 0x4D, 0x52, 0x08, 0x09, 0x10
+VK_A, VK_M, VK_R, VK_BACK, VK_TAB, VK_SHIFT, VK_DELETE = 0x41, 0x4D, 0x52, 0x08, 0x09, 0x10, 0x2E
 
 
 class HookUser32:
@@ -501,7 +513,7 @@ class KeyboardTypingHookTests(_InputTestBase):
         return int(self.app.user32.proc(HC_ACTION, msg, ctypes.addressof(info)))
 
     def test_typing_vks(self) -> None:
-        for vk in (0x41, 0x5A, 0x30, 0x39, 0x20, VK_BACK, VK_TAB, 0xBD, 0xDE):
+        for vk in (0x41, 0x5A, 0x30, 0x39, 0x20, VK_BACK, VK_TAB, VK_DELETE, 0xBD, 0xDE):
             self.assertIn(vk, TYPING_VKS)
         self.assertNotIn(VK_RETURN, TYPING_VKS)
 
@@ -581,6 +593,18 @@ class TypingTests(_InputTestBase):
         self.assertEqual(app._overlay_stadium_group, "")
         app.type_keys(VK_TAB, shift=True)
         self.assertIsNone(app._overlay_stadium_group)
+
+    def test_delete_clears_search_and_country(self) -> None:
+        app = self.app
+        app.type_keys(VK_TAB)
+        app.type_keys(VK_M, VK_A)
+        self.assertEqual((app._overlay_stadium_group, app._overlay_stadium_query), ("", "ma"))
+        app.type_keys(VK_DELETE)
+        self.assertIsNone(app._overlay_stadium_group)
+        self.assertEqual(app._overlay_stadium_query, "")
+        self.assertEqual(len(app._overlay_items), len(STADIUMS))
+        app.type_keys(VK_DELETE, VK_R)                 # typing goes on from empty
+        self.assertEqual(app._overlay_stadium_query, "r")
 
     def test_typing_off_the_list_step_is_dropped(self) -> None:
         self.app._overlay_tab_index = 2

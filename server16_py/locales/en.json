@@ -368,6 +368,9 @@
   "toggle.auto_clean_cache": "Clean the previous session's cache on startup",
   "tooltip.auto_clean_cache": "Every time Server 16 starts, deletes in the background the preview images and cached files left by earlier sessions (whatever this session creates is kept, and files in use are skipped). Images will take a little longer to show the first time they appear again, while they are regenerated.",
   "tooltip.asset_grid_picker": "Browse every option with its preview",
+  "tooltip.preview_3d": "Open the 3D model in a preview window (rotate with the mouse)",
+  "message.preview_3d": "3D preview",
+  "message.preview_3d.nothing": "There is no 3D model to show for this selection.",
   "overlay.stadium_picker.header": "Choose a stadium for this match",
   "overlay.kits.mode_team": "Team Kits",
   "overlay.kits.mode_custom": "Custom Kits",
@@ -1340,5 +1343,8 @@
   "overlay.osk.clear": "Clear",
   "overlay.osk.done": "Done",
   "overlay.stadiums.prev_country_key": "PgUp",
-  "overlay.stadiums.next_country_key": "PgDn"
+  "overlay.stadiums.next_country_key": "PgDn",
+  "overlay.stadiums.reset_hold": "Hold: reset filters",
+  "overlay.stadiums.reset": "Reset filters",
+  "overlay.stadiums.reset_key": "Del"
 }
