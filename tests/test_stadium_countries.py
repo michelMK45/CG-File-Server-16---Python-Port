@@ -10,6 +10,7 @@ from server16_py.stadium_countries import (
     OTHER_GROUP,
     country_name,
     english_country_name,
+    flag_path,
     is_country,
     split_prefix,
 )
@@ -118,6 +119,29 @@ class CountryNameTests(unittest.TestCase):
     def test_english_name(self) -> None:
         self.assertEqual(english_country_name("BRA"), "Brazil")
         self.assertEqual(english_country_name("WC26"), "")
+
+
+class FlagTests(unittest.TestCase):
+    RESOURCES = REPO / "resources"
+
+    def test_every_flag_code_has_a_png(self) -> None:
+        missing = []
+        for iso in sorted(set(FIFA_FLAGS.values())):
+            path = self.RESOURCES / "rmlui" / "flags" / f"{iso}.png"
+            if not path.is_file() or not path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+                missing.append(iso)
+        self.assertEqual(missing, [])
+
+    def test_flag_path_for_a_country_and_an_alias(self) -> None:
+        self.assertEqual(flag_path("ESP", self.RESOURCES), self.RESOURCES / "rmlui" / "flags" / "es.png")
+        self.assertEqual(flag_path(split_prefix("SPA - Camp Nou")[0], self.RESOURCES).name, "es.png")
+
+    def test_flag_path_none_for_unknown_and_other(self) -> None:
+        self.assertIsNone(flag_path("WC26", self.RESOURCES))
+        self.assertIsNone(flag_path(OTHER_GROUP, self.RESOURCES))
+
+    def test_flag_path_none_when_the_file_is_missing(self) -> None:
+        self.assertIsNone(flag_path("ESP", REPO / "does-not-exist"))
 
 
 if __name__ == "__main__":
