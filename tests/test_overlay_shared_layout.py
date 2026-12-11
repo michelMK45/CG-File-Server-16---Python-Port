@@ -24,7 +24,7 @@ def _state(**overrides) -> StadiumBrowserState:
         chips=[("All 677", ""), ("Argentina 20", r"C:\flags\ar.png")], selected_slot=1,
         can_left=False, can_right=True, keyboard_visible=True, keyboard_focus=12,
         key_labels=list(KEYS), strip_hints=("PgUp", "PgDn"),
-        reset_hints=("Hold: reset filters", "Reset filters", "Del"),
+        reset_hints=("Hold: reset filters", "Reset filters", "Del"), flag_dir=r"C:\res\rmlui\flags",
     )
     values.update(overrides)
     return StadiumBrowserState(**values)
@@ -47,9 +47,11 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(block.count_text.offset, 4 + 96 * 2 + 64 * 2)
         self.assertEqual(block.strip_hint_left.offset, 10784)    # appended after key_labels
         self.assertEqual(block.reset_hint_gamepad.offset, 10848)  # appended after strip_hint_right
+        self.assertEqual(block.row_flag.offset, 11008)            # appended after reset_key
+        self.assertEqual(block.flag_dir.offset, 11008 + 256 * 8 * 2)
         self.assertEqual(
             ctypes.sizeof(block),
-            4 + (96 + 64 + 64) * 2 + 5 * 4 + 8 * 48 * 2 + 8 * 512 * 2 + 2 * 4 + 42 * 16 * 2 + 2 * 16 * 2 + (32 + 32 + 16) * 2,
+            4 + (96 + 64 + 64) * 2 + 5 * 4 + 8 * 48 * 2 + 8 * 512 * 2 + 2 * 4 + 42 * 16 * 2 + 2 * 16 * 2 + (32 + 32 + 16) * 2 + 256 * 8 * 2 + 512 * 2,
         )
         self.assertEqual(d3d_injector._MAX_COUNTRY_CHIPS, 8)
         self.assertEqual(d3d_injector._OSK_KEYS, len(KEYS))
@@ -74,6 +76,7 @@ class SetterTests(unittest.TestCase):
         self.assertEqual((block.strip_hint_left, block.strip_hint_right), ("PgUp", "PgDn"))
         self.assertEqual((block.reset_hint_gamepad, block.reset_hint_keyboard, block.reset_key),
                          ("Hold: reset filters", "Reset filters", "Del"))
+        self.assertEqual(block.flag_dir, r"C:\res\rmlui\flags")
 
     def test_long_values_are_truncated_and_extra_chips_dropped(self) -> None:
         inj = _injector()
@@ -92,6 +95,14 @@ class SetterTests(unittest.TestCase):
         self.assertEqual(block.chip_count, 1)
         self.assertEqual(block.chip_label[1].value, "")
         self.assertEqual(block.chip_flag[1].value, "")
+
+    def test_row_flags_follow_the_menu_window(self) -> None:
+        inj = _injector()
+        inj.set_menu_content(["a", "b", "c"], row_flags=["ar", "", "gb-eng"])
+        block = inj._shared.stadium_browser
+        self.assertEqual([block.row_flag[i].value for i in range(4)], ["ar", "", "gb-eng", ""])
+        inj.set_menu_content(["a", "b"])                  # another tab / a country chosen
+        self.assertEqual([block.row_flag[i].value for i in range(3)], ["", "", ""])
 
     def test_none_hides_the_block(self) -> None:
         inj = _injector()

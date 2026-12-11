@@ -78,6 +78,8 @@ int  RmlOverlay_BrowserKeyboardFocus();
 const wchar_t *RmlOverlay_BrowserKeyLabel(int key);
 const wchar_t *RmlOverlay_BrowserStripHint(int side);  // 0 = previous, 1 = next
 const wchar_t *RmlOverlay_BrowserResetHint(int which); // 0 gamepad label, 1 keyboard label, 2 key
+const wchar_t *RmlOverlay_BrowserRowFlag(int index);   // flag stem per menu_items[] slot, "" = none
+const wchar_t *RmlOverlay_BrowserFlagDir();
 // Kits tab, Team Kits editor — see KitEditorShared in cgfs16_overlay.cpp.
 #define KIT_EDITOR_ROWS   6
 #define KIT_EDITOR_LAYERS 3
@@ -290,6 +292,11 @@ static Rml::Element *g_row[ROW_POOL] = {};
 // which would wipe out the sibling <img class="row-thumb"> every frame.
 static Rml::Element *g_rowText[ROW_POOL] = {};
 static Rml::Element *g_rowThumb[ROW_POOL] = {};
+// .row-flag (F12 Stadiums under All): the country flag before the name.
+static const int     BROWSER_ROW_FLAG_FILE = 16;   // "<iso>.png"
+static Rml::Element *g_rowFlag[ROW_POOL] = {};
+static wchar_t        g_rowFlagLoaded[ROW_POOL][MAX_IMG] = {};
+static int            g_rowFlagShown[ROW_POOL];
 static std::wstring  g_rowTextCache[ROW_POOL];
 static std::wstring  g_rowThumbPathLoaded[ROW_POOL];
 static bool           g_rowShown[ROW_POOL] = {};
@@ -759,7 +766,10 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
         if (g_row[i]) {
             g_rowText[i]  = g_row[i]->QuerySelector(".row-text");
             g_rowThumb[i] = g_row[i]->QuerySelector(".row-thumb");
+            g_rowFlag[i]  = g_row[i]->QuerySelector(".row-flag");
         }
+        g_rowFlagLoaded[i][0] = L'\0';
+        g_rowFlagShown[i] = -1;
     }
     g_emptyState = g_menuDoc->GetElementById("empty-state");
     g_rowActionHint = g_menuDoc->GetElementById("row-action-hint");
@@ -1721,6 +1731,18 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
                     g_rowThumb[k]->SetProperty("display", "none");
                 }
             }
+        }
+        // Country flag before the name (Stadiums under All; Python leaves
+        // row_flag empty everywhere else).
+        if (g_rowFlag[k]) {
+            const wchar_t *flag = stadiumRow ? RmlOverlay_BrowserRowFlag((int)realIndex) : L"";
+            const bool flagOn = flag[0] != L'\0' && RmlOverlay_BrowserFlagDir()[0] != L'\0';
+            if (flagOn) {
+                wchar_t file[BROWSER_ROW_FLAG_FILE] = {};
+                _snwprintf_s(file, BROWSER_ROW_FLAG_FILE, _TRUNCATE, L"%s.png", flag);
+                SetIconSrcCached(g_rowFlag[k], g_rowFlagLoaded[k], MAX_IMG, RmlOverlay_BrowserFlagDir(), file);
+            }
+            SetVisibleCached(g_rowFlag[k], flagOn, "block", g_rowFlagShown[k]);
         }
     }
 

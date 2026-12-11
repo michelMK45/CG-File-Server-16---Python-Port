@@ -34,6 +34,7 @@ class FakeInjector:
         self.header = ""
         self.browser: list = []          # every set_stadium_browser() argument, in order
         self.content: list = []          # (items, thumbs) of every set_menu_content()
+        self.row_flags: list = []        # row_flags of every set_menu_content()
         self.preview_paths: list[str] = []
         self.events: list[tuple[int, int, int]] = []
         self.loading: list[bool] = []    # every set_menu_loading() value, in order
@@ -47,6 +48,7 @@ class FakeInjector:
 
     def set_menu_content(self, items, _sel, _scroll, thumb_paths=None, **_kwargs) -> None:
         self.content.append((list(items), list(thumb_paths) if thumb_paths is not None else None))
+        self.row_flags.append(_kwargs.get("row_flags"))
 
     def set_window_info(self, *_args) -> None:
         pass
@@ -115,6 +117,7 @@ class FakeOverlayApp(OverlayMixin):
         self._overlay_osk_open = False
         self._overlay_osk_focus = 10
         self._overlay_stadium_names: list[str] = []
+        self._overlay_stadium_row_flags: list[str] = []
         self._overlay_stadium_catalog_cache = None
         self._overlay_chip_window_base = 0
         self._overlay_stadium_thumb_cache: dict[str, str] = {}
@@ -245,6 +248,24 @@ class StadiumBrowserListTests(unittest.TestCase):
         self.assertEqual(state.key_labels[41], EN["overlay.osk.done"])
         self.assertEqual(state.strip_hints,
                          (EN["overlay.stadiums.prev_country_key"], EN["overlay.stadiums.next_country_key"]))
+
+    def test_all_rows_start_with_their_country_flag(self) -> None:
+        # STADIUMS order: ARG, ARG, BRA, no prefix.
+        self.assertEqual(self.app.inj.row_flags[-1], ["ar", "ar", "br", ""])
+        self.assertTrue(self.app.last_browser().flag_dir.endswith("flags"))
+
+    def test_rows_have_no_flag_once_a_country_is_chosen(self) -> None:
+        self.app._cycle_stadium_country(1)                 # Other
+        self.assertIsNone(self.app.inj.row_flags[-1])
+        self.app._cycle_stadium_country(1)                 # Argentina
+        self.assertIsNone(self.app.inj.row_flags[-1])
+        self.app._cycle_stadium_country(-1)
+        self.app._cycle_stadium_country(-1)                # All again
+        self.assertEqual(self.app.inj.row_flags[-1], ["ar", "ar", "br", ""])
+
+    def test_search_in_all_keeps_the_flags(self) -> None:
+        self.app._set_stadium_query("maracana")
+        self.assertEqual(self.app.inj.row_flags[-1], ["br"])
 
     def test_reset_hint_only_while_a_filter_is_active(self) -> None:
         self.assertEqual(self.app.last_browser().reset_hints, ("", "", ""))

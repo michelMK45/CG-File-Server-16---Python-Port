@@ -52,6 +52,7 @@ from .stadium_catalog import (
     catalog_cache_key,
     country_chips,
     filter_catalog,
+    row_flags as stadium_row_flags,
     row_label,
 )
 from .stadium_keyboard import KEYS as OSK_KEYS, MAX_QUERY_LEN, apply_key as osk_apply_key, char_for_vk, move as osk_move
@@ -1166,6 +1167,7 @@ class OverlayMixin:
         try:
             items: list[str] = []
             stadium_names: list[str] = []
+            stadium_flags: list[str] = []
             try:
                 def _list_dirs(base) -> list[str]:
                     if base is None:
@@ -1232,6 +1234,11 @@ class OverlayMixin:
                         )
                         stadium_names = [entry.name for entry in entries]
                         items = [row_label(entry) for entry in entries]
+                        # Under All every row starts with its country's flag
+                        # (none for stadiums without one); a chosen country
+                        # would only repeat the same flag on every row.
+                        if self._overlay_stadium_group is None:
+                            stadium_flags = stadium_row_flags(entries, self._overlay_resources_dir())
                     elif tab_name == "movies":
                         items = _list_dirs(getattr(self, "Movies", None))
                     elif tab_name == "tvlogos":
@@ -1257,6 +1264,7 @@ class OverlayMixin:
                 self.log(f"Menu content error (wizard={self._overlay_wizard_phase}): {exc}")
             self._overlay_items = items
             self._overlay_stadium_names = stadium_names if len(stadium_names) == len(items) else []
+            self._overlay_stadium_row_flags = stadium_flags if len(stadium_flags) == len(items) else []
             if preserve_position:
                 max_index = max(0, len(items) - 1)
                 self._overlay_selected_index = max(0, min(self._overlay_selected_index, max_index))
@@ -1366,8 +1374,10 @@ class OverlayMixin:
         window_sel = max(0, sel - base)
         window_names = [self._overlay_item_name(i) for i in range(base, min(total, base + _WIN))]
         window_thumbs = self._resolve_stadium_row_thumbs(window_names)
+        window_flags = self._overlay_stadium_row_flags[base:base + _WIN] or None
         try:
-            inj.set_menu_content(window_items, window_sel, window_scroll, thumb_paths=window_thumbs)
+            inj.set_menu_content(window_items, window_sel, window_scroll, thumb_paths=window_thumbs,
+                                 row_flags=window_flags)
             inj.set_window_info(total, base)
         except Exception:
             pass
@@ -1760,6 +1770,7 @@ class OverlayMixin:
                             for key in OSK_KEYS],
                 strip_hints=(self.tr("overlay.stadiums.prev_country_key"), self.tr("overlay.stadiums.next_country_key")),
                 reset_hints=self._stadium_reset_hints(),
+                flag_dir=str(self._overlay_resources_dir() / "rmlui" / "flags"),
             )
         try:
             inj.set_stadium_browser(state)

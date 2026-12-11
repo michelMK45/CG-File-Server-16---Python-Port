@@ -97,6 +97,7 @@ _BROWSER_SHORT = 64
 _BROWSER_CHIP_LABEL = 48
 _BROWSER_KEY_LABEL = 16
 _BROWSER_RESET_LABEL = 32
+_BROWSER_ROW_FLAG = 8
 
 
 class _StadiumBrowserShared(ctypes.Structure):
@@ -127,6 +128,12 @@ class _StadiumBrowserShared(ctypes.Structure):
         ("reset_hint_gamepad", ctypes.c_wchar * _BROWSER_RESET_LABEL),
         ("reset_hint_keyboard", ctypes.c_wchar * _BROWSER_RESET_LABEL),
         ("reset_key",          ctypes.c_wchar * _BROWSER_KEY_LABEL),
+        # Under All, the flag before each row's name: the flag file's stem
+        # (ISO code, "" = none) per menu_items[] slot, windowed identically
+        # (set_menu_content writes both), and the folder holding the PNGs.
+        # Appended 2026-12-11: nothing above moves.
+        ("row_flag",           (ctypes.c_wchar * _BROWSER_ROW_FLAG) * _MAX_MENU_ITEMS),
+        ("flag_dir",           ctypes.c_wchar * _MAX_IMG),
     ]
 
 
@@ -146,6 +153,7 @@ class StadiumBrowserState:
     key_labels: list = field(default_factory=list)  # one per stadium_keyboard.KEYS entry
     strip_hints: tuple = ("", "")                   # previous / next country key names
     reset_hints: tuple = ("", "", "")               # gamepad label, keyboard label, key name
+    flag_dir: str = ""                              # folder of the row flags (<iso>.png)
 
 
 class _OverlayShared(ctypes.Structure):
@@ -509,6 +517,7 @@ class D3DOverlayInjector:
         selected: int = 0,
         scroll: int = 0,
         thumb_paths: list | None = None,
+        row_flags: list | None = None,
     ) -> None:
         """thumb_paths, if given, must be the same length/order as items —
         one row-thumbnail path per item (empty string = no thumbnail for
@@ -518,6 +527,12 @@ class D3DOverlayInjector:
         if not self._ready or self._shared is None:
             return
         count = min(len(items), _MAX_MENU_ITEMS)
+        # Row flags (F12 Stadiums under All) ride with the items so the
+        # window can never pair a row with another row's flag.
+        flags = self._shared.stadium_browser.row_flag
+        for i in range(_MAX_MENU_ITEMS):
+            flag = str(row_flags[i]) if row_flags and i < count and i < len(row_flags) and row_flags[i] else ""
+            flags[i].value = flag[:_BROWSER_ROW_FLAG - 1]
         for i in range(count):
             text = str(items[i])[:_MAX_MENU_ITEM_LEN - 1]
             self._shared.menu_items[i].value = text
@@ -575,6 +590,7 @@ class D3DOverlayInjector:
         block.reset_hint_gamepad = text(reset[0], _BROWSER_RESET_LABEL)
         block.reset_hint_keyboard = text(reset[1], _BROWSER_RESET_LABEL)
         block.reset_key = text(reset[2], _BROWSER_KEY_LABEL)
+        block.flag_dir = text(state.flag_dir, _MAX_IMG)
         block.keyboard_focus_key = max(0, min(int(state.keyboard_focus), _OSK_KEYS - 1))
         block.keyboard_visible = 1 if state.keyboard_visible else 0
         block.active = 1

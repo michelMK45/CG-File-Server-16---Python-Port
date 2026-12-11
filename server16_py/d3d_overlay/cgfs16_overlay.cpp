@@ -106,6 +106,7 @@ struct KitEditorSide {
 #define BROWSER_CHIP_LABEL  48
 #define BROWSER_KEY_LABEL   16
 #define BROWSER_RESET_LABEL 32
+#define BROWSER_ROW_FLAG    8
 struct StadiumBrowserShared {
     volatile LONG active;
     wchar_t search_text[BROWSER_SEARCH];
@@ -130,6 +131,11 @@ struct StadiumBrowserShared {
     wchar_t reset_hint_gamepad[BROWSER_RESET_LABEL];
     wchar_t reset_hint_keyboard[BROWSER_RESET_LABEL];
     wchar_t reset_key[BROWSER_KEY_LABEL];
+    // Under All, the flag before each row's name: flag file stem (ISO code,
+    // "" = none) per menu_items[] slot, same window, plus the folder of the
+    // PNGs. Appended 2026-12-11 (was 11008).
+    wchar_t row_flag[MAX_MENU_ITEMS][BROWSER_ROW_FLAG];
+    wchar_t flag_dir[MAX_IMG];
 };
 
 struct KitEditorShared {
@@ -339,7 +345,7 @@ struct OverlayShared {
 static_assert(offsetof(OverlayShared, kit_editor) == 402564, "kit_editor moved");
 static_assert(offsetof(OverlayShared, kit_carousel_crest) == 416636, "kit_carousel_crest moved");
 static_assert(offsetof(OverlayShared, stadium_browser) == 417660, "stadium_browser offset");
-static_assert(sizeof(StadiumBrowserShared) == 11008, "StadiumBrowserShared size");
+static_assert(sizeof(StadiumBrowserShared) == 16128, "StadiumBrowserShared size");
 #endif
 
 static HANDLE        g_hMap  = NULL;
@@ -601,6 +607,10 @@ const wchar_t *RmlOverlay_BrowserStripHint(int side) {
     if (!Browser()) return L"";
     return side ? Browser()->strip_hint_right : Browser()->strip_hint_left;
 }
+const wchar_t *RmlOverlay_BrowserRowFlag(int index) {
+    return (Browser() && index >= 0 && index < MAX_MENU_ITEMS) ? Browser()->row_flag[index] : L"";
+}
+const wchar_t *RmlOverlay_BrowserFlagDir() { return Browser() ? Browser()->flag_dir : L""; }
 // which: 0 gamepad label, 1 keyboard label, 2 keyboard key name.
 const wchar_t *RmlOverlay_BrowserResetHint(int which) {
     if (!Browser()) return L"";

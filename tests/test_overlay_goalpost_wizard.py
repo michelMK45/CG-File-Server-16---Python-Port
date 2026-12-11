@@ -83,6 +83,7 @@ class FakeOverlayApp(OverlayMixin):
         self._overlay_chip_window_base = 0
         self._overlay_stadium_catalog_cache = None
         self._overlay_stadium_names: list[str] = []
+        self._overlay_stadium_row_flags: list[str] = []
         self._overlay_stadium_thumb_cache: dict[str, str] = {}
         self._overlay_visible_rows = 20
         self._overlay_selected_index = 0

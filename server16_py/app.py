@@ -377,6 +377,7 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self._overlay_items: list[str] = []
         # Real stadium name per row of the Stadiums list (rows show a title).
         self._overlay_stadium_names: list[str] = []
+        self._overlay_stadium_row_flags: list[str] = []
         # Resolved row-thumbnail path per stadium name, for the Stadiums tab's
         # per-row image (Phase 3 visual redesign) — stadium names/preview
         # images are stable for the lifetime of a session, so this is a

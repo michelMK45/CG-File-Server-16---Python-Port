@@ -133,6 +133,19 @@ def filter_catalog(entries: list[StadiumEntry], query: str = "", group: str | No
     return [entry for _score, entry in scored]
 
 
+def row_flags(entries: list[StadiumEntry], resources_dir: Path) -> list[str]:
+    """Flag file stem (ISO code, e.g. "ar", "gb-eng") per entry, "" when the
+    entry has no country or its flag file is missing. One lookup per group."""
+    stems: dict[str, str] = {}
+    flags = []
+    for entry in entries:
+        if entry.group not in stems:
+            path = flag_path(entry.group, resources_dir)
+            stems[entry.group] = path.stem if path else ""
+        flags.append(stems[entry.group])
+    return flags
+
+
 def country_chips(entries: list[StadiumEntry], translate: Callable[[str], str], resources_dir: Path) -> list[CountryChip]:
     counts: dict[str, int] = {}
     for entry in entries:
