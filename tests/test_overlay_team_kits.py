@@ -148,6 +148,7 @@ class FakeOverlayApp(OverlayMixin):
         self._overlay_country_repeat_at = 0.0
         self._overlay_osk_repeat_at = 0.0
         self._overlay_gp_osk_prev_dir = ""
+        self._overlay_activate_is_typing = False
         self._overlay_blocked_key_down: set[int] = set()
         self._overlay_key_edge_pending: set[int] = set()
         self._overlay_tab_names = ["scoreboards", "stadiums", "movies", "tvlogos", "kits"]

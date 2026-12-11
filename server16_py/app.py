@@ -370,6 +370,9 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self._overlay_country_repeat_at = 0.0
         self._overlay_osk_repeat_at = 0.0
         self._overlay_gp_osk_prev_dir = ""
+        # A / Enter press that began on the on-screen keyboard: no "select"
+        # button animation until released (see set_menu_activate_down).
+        self._overlay_activate_is_typing = False
         self._d3d_menu_visible = False
         self._overlay_items: list[str] = []
         # Real stadium name per row of the Stadiums list (rows show a title).

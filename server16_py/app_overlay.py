@@ -562,7 +562,15 @@ class OverlayMixin:
                 # RmlUi's own :active pseudo-class, but Enter/A never touch
                 # the real mouse button state, so C++ has no other way to
                 # know they're currently held.
-                inj.set_menu_activate_down(bool(key_enter_down or a_down))
+                # Not for a press that began with the Stadiums on-screen
+                # keyboard open: A / Enter type its focused key there (and
+                # Done closes it mid-press), they don't select a stadium.
+                activate_down = bool(key_enter_down or a_down)
+                if activate_down and self._overlay_osk_open and self._stadium_list_step_active():
+                    self._overlay_activate_is_typing = True
+                elif not activate_down:
+                    self._overlay_activate_is_typing = False
+                inj.set_menu_activate_down(activate_down and not self._overlay_activate_is_typing)
             except Exception:
                 pass
 

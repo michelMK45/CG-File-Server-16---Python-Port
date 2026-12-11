@@ -35,6 +35,7 @@ class FakeInjector:
         self.preview_paths: list[str] = []
         self.events: list[tuple[int, int, int]] = []
         self.loading: list[bool] = []    # every set_menu_loading() value, in order
+        self.activate_down: list[bool] = []  # every set_menu_activate_down() value
 
     def set_menu_loading(self, value) -> None:
         self.loading.append(bool(value))
@@ -71,6 +72,9 @@ class FakeInjector:
 
     def get_menu_metrics(self):
         return 0, 0, 0, 0
+
+    def set_menu_activate_down(self, down) -> None:
+        self.activate_down.append(bool(down))
 
     def __getattr__(self, _name):
         return lambda *_a, **_k: None
@@ -207,11 +211,11 @@ class StadiumBrowserListTests(unittest.TestCase):
             self.app._cycle_stadium_country(1)
             seen.append(self.app._overlay_stadium_group)
             self.assertEqual(self.app._overlay_selected_index, 0)
-        # Argentina, Brazil, Other, then back to All.
-        self.assertEqual(seen, ["ARG", "BRA", "", None])
+        # Other (no country) right after All, then Argentina, Brazil, back to All.
+        self.assertEqual(seen, ["", "ARG", "BRA", None])
         self.app._cycle_stadium_country(-1)
-        self.assertEqual(self.app._overlay_stadium_group, "")
-        self.assertEqual(self.app._overlay_stadium_names, ["Anfield"])
+        self.assertEqual(self.app._overlay_stadium_group, "BRA")
+        self.assertEqual(self.app._overlay_stadium_names, ["BRA - Maracana"])
 
     def test_no_match_gives_empty_list_and_activate_is_noop(self) -> None:
         self.app._set_stadium_query("zzzz")
@@ -230,8 +234,9 @@ class StadiumBrowserListTests(unittest.TestCase):
         self.assertEqual(state.count_text, "4 of 4 stadiums")
         self.assertEqual(state.placeholder, EN["overlay.stadiums.search_placeholder"])
         self.assertEqual([label for label, _flag in state.chips],
-                         ["All (4)", "Argentina (2)", "Brazil (1)", "Other (1)"])
-        self.assertTrue(state.chips[1][1].endswith("ar.png"))
+                         ["All (4)", "Other (1)", "Argentina (2)", "Brazil (1)"])
+        self.assertEqual(state.chips[1][1], "")
+        self.assertTrue(state.chips[2][1].endswith("ar.png"))
         self.assertEqual(state.selected_slot, 0)
         self.assertEqual(len(state.key_labels), 42)
         self.assertEqual(state.key_labels[10], "Q")
@@ -387,6 +392,7 @@ class InputApp(FakeOverlayApp):
         self._overlay_country_repeat_at = 0.0
         self._overlay_osk_repeat_at = 0.0
         self._overlay_gp_osk_prev_dir = ""
+        self._overlay_activate_is_typing = False
 
     # --- the parts of the input tick these tests don't exercise ---
     def _ensure_d3d_overlay_injected(self, log_errors: bool = True) -> bool:
@@ -568,7 +574,7 @@ class TypingTests(_InputTestBase):
         self.assertEqual(app._overlay_stadium_query, "m")
         app.type_keys(VK_BACK)
         app.type_keys(VK_TAB)
-        self.assertEqual(app._overlay_stadium_group, "ARG")
+        self.assertEqual(app._overlay_stadium_group, "")
         app.type_keys(VK_TAB, shift=True)
         self.assertIsNone(app._overlay_stadium_group)
 
@@ -587,7 +593,7 @@ class GamepadBrowserTests(_InputTestBase):
     def test_dpad_cycles_country_on_list_step_only(self) -> None:
         app = self.app
         app.press_button(XINPUT_GAMEPAD_DPAD_RIGHT)
-        self.assertEqual(app._overlay_stadium_group, "ARG")
+        self.assertEqual(app._overlay_stadium_group, "")
         self.assertEqual(app._overlay_tab_index, 1)
         app.press_button(XINPUT_GAMEPAD_DPAD_LEFT)
         self.assertIsNone(app._overlay_stadium_group)
@@ -598,12 +604,12 @@ class GamepadBrowserTests(_InputTestBase):
     def test_dpad_right_held_repeats(self) -> None:
         app = self.app
         app.gp_edge = app.gp_raw = XINPUT_GAMEPAD_DPAD_RIGHT
-        app.tick(0.30)              # the press: Argentina
+        app.tick(0.30)              # the press: Other
         app.gp_edge = 0
         app.tick(0.15)              # 0.30 s held: no repeat yet
-        self.assertEqual(app._overlay_stadium_group, "ARG")
+        self.assertEqual(app._overlay_stadium_group, "")
         app.tick(0.01)              # 0.45 s held: first repeat
-        self.assertEqual(app._overlay_stadium_group, "BRA")
+        self.assertEqual(app._overlay_stadium_group, "ARG")
 
     def test_keyboard_right_still_switches_tab(self) -> None:
         self.app.press_key(VK_RIGHT)
@@ -650,6 +656,38 @@ class GamepadBrowserTests(_InputTestBase):
         self.assertFalse(app._overlay_osk_open)
         self.assertEqual(app._overlay_stadium_query, "a")
 
+    def test_a_on_the_keyboard_does_not_press_the_select_button(self) -> None:
+        # set_menu_activate_down drives #hero-btn's press animation: A / Enter
+        # typing a key must not animate "select stadium".
+        app = self.app
+        app.press_button(XINPUT_GAMEPAD_Y)
+        app.inj.activate_down.clear()
+        app.press_button(XINPUT_GAMEPAD_A)
+        app.press_key(VK_RETURN)
+        self.assertEqual(app._overlay_stadium_query, "qq")
+        self.assertNotIn(True, app.inj.activate_down)
+        app._set_osk_open(False)
+        app.gp_edge = app.gp_raw = XINPUT_GAMEPAD_A   # keyboard closed: A still presses it
+        app.tick()
+        self.assertIn(True, app.inj.activate_down)
+
+    def test_a_held_after_done_does_not_press_the_select_button(self) -> None:
+        app = self.app
+        app.press_button(XINPUT_GAMEPAD_Y)
+        app._overlay_osk_focus = 41                   # Done
+        app.inj.activate_down.clear()
+        app.gp_edge = app.gp_raw = XINPUT_GAMEPAD_A
+        app.tick()                                    # Done: the keyboard closes
+        self.assertFalse(app._overlay_osk_open)
+        app.gp_edge = 0
+        app.tick()                                    # A still held
+        self.assertNotIn(True, app.inj.activate_down)
+        app.gp_raw = 0
+        app.tick()                                    # released
+        app.gp_edge = app.gp_raw = XINPUT_GAMEPAD_A
+        app.tick()                                    # a new press does
+        self.assertIn(True, app.inj.activate_down)
+
     def test_b_closes_the_keyboard_first(self) -> None:
         app = self.app
         app.press_button(XINPUT_GAMEPAD_Y)
@@ -689,14 +727,14 @@ class GamepadBrowserTests(_InputTestBase):
 class MouseBrowserEventTests(_InputTestBase):
     def test_mouse_chip_and_key_events(self) -> None:
         app = self.app
-        app.click(12, 2)                     # third chip: Brazil
-        self.assertEqual(app._overlay_stadium_group, "BRA")
+        app.click(12, 2)                     # third chip: Argentina
+        self.assertEqual(app._overlay_stadium_group, "ARG")
         app.click(13, 1)                     # ▶
-        self.assertEqual(app._overlay_stadium_group, "")
+        self.assertEqual(app._overlay_stadium_group, "BRA")
         app.click(13, 0)                     # ◀
-        self.assertEqual(app._overlay_stadium_group, "BRA")
+        self.assertEqual(app._overlay_stadium_group, "ARG")
         app.click(12, 7)                     # empty slot: nothing
-        self.assertEqual(app._overlay_stadium_group, "BRA")
+        self.assertEqual(app._overlay_stadium_group, "ARG")
         app.click(14, 0)                     # the search field
         self.assertTrue(app._overlay_osk_open)
         app.click(15, 12)                    # "e"
