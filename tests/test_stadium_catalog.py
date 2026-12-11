@@ -155,16 +155,19 @@ class OrderAndChipTests(unittest.TestCase):
         self.assertEqual([e.group for e in build_catalog(names, {}, {}, ES)], ["GER", "ARG", "BRA"])
         self.assertEqual([e.group for e in build_catalog(names, {}, {}, EN)], ["ARG", "BRA", "GER"])
 
-    def test_chips_all_first_other_last_with_counts(self) -> None:
-        names = ["SPA - Camp Nou", "ESP - Bernabeu", "HOL - Kuip", "NED - Arena", "WC26 - Atlanta", "Anfield"]
+    def test_chips_all_then_no_country_groups_then_countries(self) -> None:
+        names = ["SPA - Camp Nou", "ESP - Bernabeu", "HOL - Kuip", "NED - Arena", "WC26 - Atlanta", "Anfield",
+                 "GENERIC - Stadium 1"]
         chips = country_chips(build_catalog(names, {}, {}, EN), EN, RESOURCES)
         self.assertEqual([(c.group, c.label, c.count) for c in chips], [
-            (None, "All", 6), ("NED", "Netherlands", 2), ("ESP", "Spain", 2), ("WC26", "WC26", 1), ("", "Other", 1),
+            (None, "All", 7), ("", "Other", 1), ("GENERIC", "GENERIC", 1), ("WC26", "WC26", 1),
+            ("NED", "Netherlands", 2), ("ESP", "Spain", 2),
         ])
         self.assertIsInstance(chips[0], CountryChip)
         self.assertIsNone(chips[0].flag)
-        self.assertEqual(chips[1].flag, RESOURCES / "rmlui" / "flags" / "nl.png")
+        self.assertIsNone(chips[1].flag)
         self.assertIsNone(chips[3].flag)
+        self.assertEqual(chips[4].flag, RESOURCES / "rmlui" / "flags" / "nl.png")
 
     def test_chips_of_an_empty_catalog_is_just_all(self) -> None:
         self.assertEqual([(c.group, c.count) for c in country_chips([], EN, RESOURCES)], [(None, 0)])

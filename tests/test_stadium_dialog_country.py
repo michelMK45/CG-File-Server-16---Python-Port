@@ -66,7 +66,7 @@ class StadiumDialogCountryTests(unittest.TestCase):
     def test_country_values_are_full_names_with_aliases_merged(self) -> None:
         all_label = EN["dialog.stadium.all_countries"]
         self.assertEqual(list(self.dialog.country_group_combo.cget("values")),
-                         [f"{all_label} (5)", "Netherlands (2)", "Spain (2)", "Other (1)"])
+                         [f"{all_label} (5)", "Other (1)", "Netherlands (2)", "Spain (2)"])
 
     def test_picking_a_country_lists_its_real_names(self) -> None:
         self.dialog.country_group_var.set("Spain (2)")

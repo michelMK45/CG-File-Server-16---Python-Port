@@ -22,6 +22,7 @@ from .stadium_countries import (
     country_name,
     english_country_name,
     flag_path,
+    is_country,
     split_prefix,
 )
 
@@ -137,7 +138,9 @@ def country_chips(entries: list[StadiumEntry], translate: Callable[[str], str], 
     for entry in entries:
         counts[entry.group] = counts.get(entry.group, 0) + 1
     chips = [CountryChip(None, translate("overlay.stadiums.all"), None, len(entries))]
-    groups = sorted(counts, key=lambda g: (g == OTHER_GROUP, normalize(country_name(g, translate))))
+    # Right after All: Other (no prefix), then prefixes that are no country
+    # (GENERIC, WC26, ...), then the countries — all by name.
+    groups = sorted(counts, key=lambda g: (g != OTHER_GROUP, is_country(g), normalize(country_name(g, translate))))
     chips.extend(CountryChip(g, country_name(g, translate), flag_path(g, resources_dir), counts[g]) for g in groups)
     return chips
 
