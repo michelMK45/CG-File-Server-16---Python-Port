@@ -1331,5 +1331,6 @@
   "country.YEM": "Yemen",
   "country.ZAM": "Zambia",
   "country.ZIM": "Zimbabwe",
-  "overlay.stadiums.other": "Other"
+  "overlay.stadiums.other": "Other",
+  "overlay.stadiums.all": "All"
 }

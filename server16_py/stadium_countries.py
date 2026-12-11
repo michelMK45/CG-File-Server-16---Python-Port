@@ -106,13 +106,13 @@ ALIASES: dict[str, str] = {
     "BRN": "BHR", "BAR": "BRB", "ESA": "SLV", "LAT": "LVA", "SAU": "KSA",
 }
 
-_PREFIX = re.compile(r"^([A-Za-z0-9]{2,7}) ?- (.+)$")
+PREFIX_PATTERN = re.compile(r"^([A-Za-z0-9]{2,7}) ?- (.+)$")
 
 
 def split_prefix(name: str) -> tuple[str, str]:
     """(group, title) for a stadium folder/archive name."""
     name = (name or "").strip()
-    match = _PREFIX.match(name)
+    match = PREFIX_PATTERN.match(name)
     if not match:
         return OTHER_GROUP, name
     prefix = match.group(1).upper()
