@@ -96,6 +96,32 @@ struct KitEditorSide {
     volatile LONG row_pending[KIT_EDITOR_ROWS]; // 1 = garment changed, not saved yet
 };
 
+// F12 Stadiums list step: search field, country strip and on-screen keyboard.
+// MUST match _StadiumBrowserShared in d3d_injector.py (set_stadium_browser,
+// `active` written last). Drawn by cgfs16_rmlui_menu.cpp's SyncStadiumBrowser.
+#define MAX_COUNTRY_CHIPS   8
+#define OSK_KEYS            42   // len(stadium_keyboard.KEYS); menu.rml key0..key41
+#define BROWSER_SEARCH      96
+#define BROWSER_SHORT       64
+#define BROWSER_CHIP_LABEL  48
+#define BROWSER_KEY_LABEL   16
+struct StadiumBrowserShared {
+    volatile LONG active;
+    wchar_t search_text[BROWSER_SEARCH];
+    wchar_t search_placeholder[BROWSER_SHORT];
+    wchar_t count_text[BROWSER_SHORT];
+    volatile LONG search_focused;
+    volatile LONG chip_count;          // chips in this window (<= MAX_COUNTRY_CHIPS)
+    volatile LONG chip_selected_slot;  // -1 = selected chip outside the window
+    volatile LONG strip_can_left;
+    volatile LONG strip_can_right;
+    wchar_t chip_label[MAX_COUNTRY_CHIPS][BROWSER_CHIP_LABEL];
+    wchar_t chip_flag[MAX_COUNTRY_CHIPS][MAX_IMG];   // abs PNG path or empty
+    volatile LONG keyboard_visible;
+    volatile LONG keyboard_focus_key;  // index into stadium_keyboard.KEYS
+    wchar_t key_labels[OSK_KEYS][BROWSER_KEY_LABEL];
+};
+
 struct KitEditorShared {
     volatile LONG active;      // 1 = draw the editor instead of the Kits list; written LAST by Python
     volatile LONG editable;    // 0 = read only (no Rev Mod V1.3.5 player.lua): arrows/save dimmed
@@ -318,7 +344,18 @@ struct OverlayShared {
     // crest). Appended after kit_editor (2026-12-08) so every earlier offset
     // stays put; set by show_kit_carousel() before it bumps the cycle seq.
     wchar_t kit_carousel_crest[MAX_IMG];
+    // F12 Stadiums search/country strip/on-screen keyboard — see
+    // StadiumBrowserShared. Appended after kit_carousel_crest (2026-12-11) so
+    // every earlier offset stays put.
+    StadiumBrowserShared stadium_browser;
 };
+#ifdef CGFS16_LAYOUT_CHECK
+// Same numbers ctypes gives (tests/test_overlay_shared_layout.py).
+static_assert(offsetof(OverlayShared, kit_editor) == 402564, "kit_editor moved");
+static_assert(offsetof(OverlayShared, kit_carousel_crest) == 416636, "kit_carousel_crest moved");
+static_assert(offsetof(OverlayShared, stadium_browser) == 417660, "stadium_browser offset");
+static_assert(sizeof(StadiumBrowserShared) == 10784, "StadiumBrowserShared size");
+#endif
 
 static HANDLE        g_hMap  = NULL;
 static OverlayShared *g_data = NULL;
@@ -564,6 +601,35 @@ bool RmlOverlay_StadiumFilterPanelOpen() {
 bool RmlOverlay_MenuItemChecked(int index) {
     if (!g_data || index < 0 || index >= MAX_MENU_ITEMS) return false;
     return InterlockedCompareExchange(&g_data->menu_item_checked[index], 0, 0) != 0;
+}
+// F12 Stadiums search/country strip/keyboard — see StadiumBrowserShared.
+// Out-of-range indexes read as empty/false/-1.
+static const StadiumBrowserShared *Browser() { return g_data ? &g_data->stadium_browser : nullptr; }
+bool RmlOverlay_BrowserActive() {
+    return g_data && InterlockedCompareExchange(&g_data->stadium_browser.active, 0, 0) != 0;
+}
+const wchar_t *RmlOverlay_BrowserSearchText()  { return Browser() ? Browser()->search_text        : L""; }
+const wchar_t *RmlOverlay_BrowserPlaceholder() { return Browser() ? Browser()->search_placeholder : L""; }
+const wchar_t *RmlOverlay_BrowserCountText()   { return Browser() ? Browser()->count_text         : L""; }
+bool RmlOverlay_BrowserSearchFocused() { return Browser() && Browser()->search_focused != 0; }
+int  RmlOverlay_BrowserChipCount() {
+    if (!Browser()) return 0;
+    LONG n = Browser()->chip_count;
+    return n < 0 ? 0 : (n > MAX_COUNTRY_CHIPS ? MAX_COUNTRY_CHIPS : (int)n);
+}
+int  RmlOverlay_BrowserChipSelectedSlot() { return Browser() ? (int)Browser()->chip_selected_slot : -1; }
+bool RmlOverlay_BrowserStripCanLeft()  { return Browser() && Browser()->strip_can_left != 0; }
+bool RmlOverlay_BrowserStripCanRight() { return Browser() && Browser()->strip_can_right != 0; }
+const wchar_t *RmlOverlay_BrowserChipLabel(int slot) {
+    return (Browser() && slot >= 0 && slot < MAX_COUNTRY_CHIPS) ? Browser()->chip_label[slot] : L"";
+}
+const wchar_t *RmlOverlay_BrowserChipFlag(int slot) {
+    return (Browser() && slot >= 0 && slot < MAX_COUNTRY_CHIPS) ? Browser()->chip_flag[slot] : L"";
+}
+bool RmlOverlay_BrowserKeyboardVisible() { return Browser() && Browser()->keyboard_visible != 0; }
+int  RmlOverlay_BrowserKeyboardFocus()   { return Browser() ? (int)Browser()->keyboard_focus_key : 0; }
+const wchar_t *RmlOverlay_BrowserKeyLabel(int key) {
+    return (Browser() && key >= 0 && key < OSK_KEYS) ? Browser()->key_labels[key] : L"";
 }
 // Kits tab, Team Kits editor — see KitEditorShared. side 0 = home, 1 = away;
 // out-of-range indexes read as empty/false.

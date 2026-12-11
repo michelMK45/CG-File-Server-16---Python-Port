@@ -19,6 +19,7 @@ import ctypes.wintypes as wintypes
 import logging
 import os
 import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -85,6 +86,51 @@ class _KitEditorShared(ctypes.Structure):
         ("row_names",  (ctypes.c_wchar * _KIT_EDITOR_LABEL) * _KIT_EDITOR_ROWS),
         ("sides",      _KitEditorSide * 2),   # home, away
     ]
+
+
+# F12 Stadiums list step: search field, country strip and on-screen keyboard
+# (see set_stadium_browser). MUST match StadiumBrowserShared in cgfs16_overlay.cpp.
+_MAX_COUNTRY_CHIPS = 8   # chips drawn at once; Python publishes a window of them
+_OSK_KEYS = 42           # len(stadium_keyboard.KEYS); menu.rml has key0..key41
+_BROWSER_SEARCH = 96
+_BROWSER_SHORT = 64
+_BROWSER_CHIP_LABEL = 48
+_BROWSER_KEY_LABEL = 16
+
+
+class _StadiumBrowserShared(ctypes.Structure):
+    _fields_ = [
+        ("active",             ctypes.c_long),   # written LAST by set_stadium_browser()
+        ("search_text",        ctypes.c_wchar * _BROWSER_SEARCH),
+        ("search_placeholder", ctypes.c_wchar * _BROWSER_SHORT),
+        ("count_text",         ctypes.c_wchar * _BROWSER_SHORT),
+        ("search_focused",     ctypes.c_long),   # caret + highlight on the field
+        ("chip_count",         ctypes.c_long),   # chips in this window (<= _MAX_COUNTRY_CHIPS)
+        ("chip_selected_slot", ctypes.c_long),   # -1 = the selected chip is outside the window
+        ("strip_can_left",     ctypes.c_long),
+        ("strip_can_right",    ctypes.c_long),
+        ("chip_label",         (ctypes.c_wchar * _BROWSER_CHIP_LABEL) * _MAX_COUNTRY_CHIPS),
+        ("chip_flag",          (ctypes.c_wchar * _MAX_IMG) * _MAX_COUNTRY_CHIPS),  # abs PNG path or ""
+        ("keyboard_visible",   ctypes.c_long),
+        ("keyboard_focus_key", ctypes.c_long),   # index into stadium_keyboard.KEYS
+        ("key_labels",         (ctypes.c_wchar * _BROWSER_KEY_LABEL) * _OSK_KEYS),
+    ]
+
+
+@dataclass
+class StadiumBrowserState:
+    """What set_stadium_browser() publishes for the F12 Stadiums list step."""
+    search_text: str = ""
+    placeholder: str = ""
+    count_text: str = ""
+    search_focused: bool = False
+    chips: list = field(default_factory=list)   # [(label, flag path or "")], at most 8 used
+    selected_slot: int = -1
+    can_left: bool = False
+    can_right: bool = False
+    keyboard_visible: bool = False
+    keyboard_focus: int = 0
+    key_labels: list = field(default_factory=list)  # one per stadium_keyboard.KEYS entry
 
 
 class _OverlayShared(ctypes.Structure):
@@ -269,6 +315,10 @@ class _OverlayShared(ctypes.Structure):
         # after kit_editor (2026-12-08) so every earlier offset stays put —
         # MUST match OverlayShared::kit_carousel_crest in cgfs16_overlay.cpp.
         ("kit_carousel_crest", ctypes.c_wchar * _MAX_IMG),
+        # F12 Stadiums search/country strip/on-screen keyboard — see
+        # _StadiumBrowserShared / set_stadium_browser(). Appended after
+        # kit_carousel_crest (2026-12-11) so every earlier offset stays put.
+        ("stadium_browser", _StadiumBrowserShared),
     ]
 
 
@@ -498,6 +548,39 @@ class D3DOverlayInjector:
         safe_scroll = max(0, min(int(scroll), safe_selected))
         self._shared.menu_selected_index = safe_selected
         self._shared.menu_scroll_offset = safe_scroll
+
+    def set_stadium_browser(self, state: StadiumBrowserState | None) -> None:
+        """F12 Stadiums list step: search field, country strip window and
+        on-screen keyboard; None hides them. `active` is written last."""
+        if not self._ready or self._shared is None:
+            return
+        block = self._shared.stadium_browser
+        if state is None:
+            block.active = 0
+            return
+
+        def text(value, limit: int) -> str:
+            return str(value or "")[:limit - 1]
+
+        block.search_text = text(state.search_text, _BROWSER_SEARCH)
+        block.search_placeholder = text(state.placeholder, _BROWSER_SHORT)
+        block.count_text = text(state.count_text, _BROWSER_SHORT)
+        block.search_focused = 1 if state.search_focused else 0
+        chips = list(state.chips or [])[:_MAX_COUNTRY_CHIPS]
+        for slot in range(_MAX_COUNTRY_CHIPS):
+            label, flag = chips[slot] if slot < len(chips) else ("", "")
+            block.chip_label[slot].value = text(label, _BROWSER_CHIP_LABEL)
+            block.chip_flag[slot].value = text(flag, _MAX_IMG)
+        block.chip_count = len(chips)
+        block.chip_selected_slot = int(state.selected_slot) if 0 <= state.selected_slot < len(chips) else -1
+        block.strip_can_left = 1 if state.can_left else 0
+        block.strip_can_right = 1 if state.can_right else 0
+        labels = list(state.key_labels or [])
+        for key in range(_OSK_KEYS):
+            block.key_labels[key].value = text(labels[key] if key < len(labels) else "", _BROWSER_KEY_LABEL)
+        block.keyboard_focus_key = max(0, min(int(state.keyboard_focus), _OSK_KEYS - 1))
+        block.keyboard_visible = 1 if state.keyboard_visible else 0
+        block.active = 1
 
     def set_kit_editor(self, state: dict | None) -> None:
         """Kits tab, Team Kits editor (see _KitEditorShared); None hides it.
@@ -1014,6 +1097,7 @@ class D3DOverlayInjector:
         self._shared.kit_carousel_detail = ""
         self._shared.kit_carousel_hint = ""
         self._shared.kit_carousel_crest = ""
+        self._shared.stadium_browser.active = 0
         self._shared.kit_carousel_image_prev = ""
         self._shared.kit_carousel_image_current = ""
         self._shared.kit_carousel_image_next = ""
