@@ -400,6 +400,50 @@ class DeviceInfo:
     # True when SDL's GameController database recognizes this pad, i.e. the
     # bridge will use the standard Xbox layout for it (PROFILE_STANDARD).
     is_controller: bool = False
+    # Display-only number among present pads with the same name (see
+    # assign_pad_numbers) and the name shown in the UI ("Pro Controller #2"
+    # when two identical pads are connected, the bare name otherwise).
+    number: int = 1
+    label: str = ""
+
+    def display_name(self) -> str:
+        return self.label or self.name
+
+
+def assign_pad_numbers(devices: list["DeviceInfo"], previous: dict[int, int]) -> dict[int, int]:
+    """Numbers pads that share a name (#1, #2, ...) so identical controllers
+    can be told apart in the Gamepads tab, and sets each device's
+    `number`/`label`. A pad keeps its number for as long as it stays
+    connected (`previous`, keyed by SDL instance id); a newly connected one
+    takes the lowest number its name group has free. Returns the new map.
+    Purely visual -- nothing is saved, and slots still persist only the GUID."""
+    numbers: dict[int, int] = {}
+    groups: dict[str, list[DeviceInfo]] = {}
+    for device in devices:
+        groups.setdefault(device.name, []).append(device)
+    for group in groups.values():
+        group.sort(key=lambda d: d.instance_id)
+        used: set[int] = set()
+        for device in group:
+            kept = previous.get(device.instance_id)
+            if kept is not None and kept not in used:
+                numbers[device.instance_id] = kept
+                used.add(kept)
+        for device in group:
+            if device.instance_id in numbers:
+                continue
+            number = 1
+            while number in used:
+                number += 1
+            numbers[device.instance_id] = number
+            used.add(number)
+        for device in group:
+            device.number = numbers[device.instance_id]
+            if len(group) > 1 or device.number > 1:
+                device.label = f"{device.name} #{device.number}"
+            else:
+                device.label = device.name
+    return numbers
 
 
 @dataclass
@@ -427,6 +471,15 @@ class SlotState:
     # _virtual_pad_driver_index for why it is not the XInput player (written
     # by the SDL thread under the runtime lock, _refresh_virtual_driver_indices).
     driver_index: int | None = None
+    # Which physical pad (SDL instance id) the user picked in the combo when
+    # several share this GUID ("Pro Controller #2"). Set by the UI thread
+    # under the lock (prefer_pad), never saved: instance ids change on every
+    # reconnect, so after a replug or relaunch the slot takes any free pad
+    # of its model again, exactly as before.
+    preferred_instance: int | None = None
+    # SDL-thread-only: the "no pad for this slot" line was already logged
+    # for the current binding (see _log_missing_pad).
+    missing_logged: bool = False
 
 
 def _guid_signature(guid: str) -> int:
@@ -589,6 +642,8 @@ class GamepadBridgeRuntime:
         # SDL-thread-only: SDL GameController handle per open instance id,
         # for pads SDL's mapping database recognizes (see _open_device).
         self._controllers: dict[int, object] = {}
+        # SDL-thread-only: display number per instance id (assign_pad_numbers).
+        self._pad_numbers: dict[int, int] = {}
 
     # ------------------------------------------------------------------
     # Dependency / driver state
@@ -937,6 +992,35 @@ class GamepadBridgeRuntime:
                 "hide_from_fifa": slot.hide_from_fifa,
             }
 
+    def prefer_pad(self, index: int, instance_id: int | None) -> None:
+        """Makes slot `index` use that physical pad (picked as "#N" in the
+        combo) instead of whichever free pad of the model comes first. If
+        another slot is bridging it, the two swap on the SDL thread's next
+        tick; virtual pads stay where they are, so FIFA's player order
+        doesn't change. Runtime only -- see SlotState.preferred_instance."""
+        if not (0 <= index < SLOT_COUNT):
+            return
+        with self._lock:
+            for other_index, other in enumerate(self._slots):
+                if other_index != index and instance_id is not None and other.preferred_instance == instance_id:
+                    other.preferred_instance = None
+            self._slots[index].preferred_instance = instance_id
+        self._wake_event.set()
+
+    def slot_device(self, index: int) -> DeviceInfo | None:
+        """The connected pad slot `index` is bridging -- or, while it isn't,
+        the one it would take (same rules as its Test button); None when no
+        pad of its model is connected."""
+        if not (0 <= index < SLOT_COUNT):
+            return None
+        with self._lock:
+            devices = {d.instance_id: d for d in self._devices}
+            configs = [(s.enabled, s.device_guid, s.profile) for s in self._slots]
+            guid = self._slots[index].device_guid
+        if not guid:
+            return None
+        return self._device_for_watch((guid, index), devices, {}, configs)
+
     def set_slot_config(
         self,
         index: int,
@@ -959,6 +1043,8 @@ class GamepadBridgeRuntime:
         slot = self._slots[index]
         with self._lock:
             slot.enabled = enabled
+            if device_guid != slot.device_guid:
+                slot.preferred_instance = None
             slot.device_guid = device_guid
             slot.profile = profile
             previous_hide = slot.hide_from_fifa
@@ -990,6 +1076,7 @@ class GamepadBridgeRuntime:
             was_hidden = slot.hide_from_fifa
             slot.enabled = False
             slot.device_guid = ""
+            slot.preferred_instance = None
             slot.profile = PROFILE_AUTO
             slot.hide_from_fifa = False
             still_hidden_by_another_slot = any(
@@ -1273,6 +1360,7 @@ class GamepadBridgeRuntime:
             if instance_id not in present:
                 present[instance_id] = device
         bridgeable = [d for d in present.values() if not is_xinput_device(d.guid)]
+        self._pad_numbers = assign_pad_numbers(bridgeable, self._pad_numbers)
         with self._lock:
             self._devices = bridgeable
         return present
@@ -1296,7 +1384,31 @@ class GamepadBridgeRuntime:
             configs = [(s.enabled, s.device_guid, s.profile) for s in self._slots]
             watched = {k for k, seen in self._raw_watch.items() if now - seen < RAW_WATCH_TIMEOUT_SECONDS}
             self._raw_watch = {k: seen for k, seen in self._raw_watch.items() if k in watched}
+            for slot in self._slots:
+                pref = slot.preferred_instance
+                if pref is not None and (pref not in present or present[pref].guid != slot.device_guid):
+                    # Unplugged (instance ids are never reused) or a different
+                    # model picked since: back to "any free pad of the model".
+                    slot.preferred_instance = None
+            preferred = [s.preferred_instance for s in self._slots]
         busy: set[str] = set()
+
+        # A pad the user picked for one slot ("#2") is taken off whichever
+        # slot holds it now, and that slot's own pick is honoured too; the
+        # loser re-claims a free pad below, keeping its virtual pad. Only for
+        # slots that are bridging: a disabled slot's pick takes nothing away.
+        def _bridging(i: int) -> bool:
+            return configs[i][0] and bool(configs[i][1]) and VGAMEPAD_AVAILABLE
+
+        for index, slot in enumerate(self._slots):
+            pref = preferred[index]
+            if pref is None or slot.instance_id == pref or not _bridging(index):
+                continue
+            slot.instance_id = None
+            for other in self._slots:
+                if other is not slot and other.instance_id == pref:
+                    other.instance_id = None
+        reserved = {pref for i, pref in enumerate(preferred) if pref is not None and _bridging(i)}
 
         claimed: set[int] = set()
         for index, slot in enumerate(self._slots):
@@ -1312,20 +1424,22 @@ class GamepadBridgeRuntime:
                 slot.bound_guid = guid
                 slot.was_connected = False
                 slot.busy_logged = False
+                slot.missing_logged = False
             if not wanted:
                 self._release_pad(index, slot)
                 continue
             if slot.instance_id is None:
-                candidate = next(
-                    (
-                        d
-                        for d in present.values()
-                        if d.guid == guid and d.instance_id not in claimed
-                        and not any(s.instance_id == d.instance_id for s in self._slots)
-                    ),
-                    None,
-                )
+                own = preferred[index]
+                free = [
+                    d
+                    for d in present.values()
+                    if d.guid == guid and d.instance_id not in claimed
+                    and not any(s.instance_id == d.instance_id for s in self._slots)
+                    and (d.instance_id not in reserved or d.instance_id == own)
+                ]
+                candidate = next((d for d in free if d.instance_id == own), None) or next(iter(free), None)
                 if candidate is None:
+                    self._log_missing_pad(index, slot, guid, present)
                     with self._lock:
                         slot.status = "disconnected"
                     continue
@@ -1334,15 +1448,16 @@ class GamepadBridgeRuntime:
                     if not slot.busy_logged:
                         slot.busy_logged = True
                         self.app.log(
-                            f"Gamepad slot {index + 1}: '{candidate.name}' is present but could not be opened "
+                            f"Gamepad slot {index + 1}: '{candidate.display_name()}' is present but could not be opened "
                             "-- another program (usually Steam) is using it; retrying"
                         )
                     with self._lock:
                         slot.status = "busy"
                     continue
                 slot.instance_id = candidate.instance_id
-                slot.device_name = candidate.name
+                slot.device_name = candidate.display_name()
                 slot.busy_logged = False
+                slot.missing_logged = False
                 if not self._activate_slot(index, slot, candidate, opened[candidate.instance_id], profile):
                     slot.instance_id = None
                     continue
@@ -1367,6 +1482,33 @@ class GamepadBridgeRuntime:
             self._close_device(instance_id, opened)
         with self._lock:
             self._busy_guids = busy
+
+    def _log_missing_pad(self, index: int, slot: SlotState, guid: str, present: dict[int, DeviceInfo]) -> None:
+        """Logs once per binding why an enabled slot has no pad to bridge, so
+        a "one of my two pads never became virtual" report can be told apart
+        from the log: no pad at all, every identical pad already taken by
+        other slots, or the same model connected under a DIFFERENT SDL GUID
+        (SDL's GUID includes the bus -- the same Switch pad has one GUID on a
+        USB cable and another over Bluetooth -- and a slot only takes a pad
+        with exactly the GUID it saved)."""
+        if slot.missing_logged:
+            return
+        slot.missing_logged = True
+        same_guid = [d for d in present.values() if d.guid == guid]
+        others = [
+            d for d in present.values()
+            if d.guid != guid and _same_model(d.guid, guid) and not is_xinput_device(d.guid)
+        ]
+        detail = f"no connected pad has its saved GUID {guid}"
+        if same_guid:
+            taken = sorted(
+                i + 1 for i, s in enumerate(self._slots) if s.instance_id in {d.instance_id for d in same_guid}
+            )
+            detail = f"all {len(same_guid)} pad(s) with its GUID {guid} are already used by slot(s) {taken}"
+        if others:
+            listed = ", ".join(f"'{d.display_name()}' {d.guid}" for d in others)
+            detail += f"; same model connected with a different GUID (USB vs Bluetooth?): {listed}"
+        self.app.log(f"Gamepad slot {index + 1}: waiting for its controller -- {detail}")
 
     def _device_for_watch(
         self,
@@ -1397,12 +1539,25 @@ class GamepadBridgeRuntime:
         if slot_index is None or not (0 <= slot_index < len(self._slots)):
             return next((d for d in matches if d.instance_id in opened), matches[0])
 
+        # The pad picked for this slot as "#N" in the combo comes first: an
+        # enabled slot switches to it on the SDL thread's next tick (the combo
+        # mustn't flick back to the old pad meanwhile), a disabled one would
+        # take it when enabled.
+        picked_id = self._slots[slot_index].preferred_instance
+        picked = present.get(picked_id) if picked_id is not None else None
+        if picked is not None and picked.guid == guid:
+            return picked
         bound_id = self._slots[slot_index].instance_id
         bound = present.get(bound_id) if bound_id is not None else None
         if bound is not None and bound.guid == guid:
             return bound
 
         taken = {s.instance_id for i, s in enumerate(self._slots) if i != slot_index and s.instance_id is not None}
+        taken |= {
+            s.preferred_instance
+            for i, s in enumerate(self._slots)
+            if i != slot_index and s.preferred_instance is not None
+        }
         free = [d for d in matches if d.instance_id not in taken]
         if not free:
             # Every pad of this model is bridged by other slots -- show one
@@ -1555,7 +1710,7 @@ class GamepadBridgeRuntime:
         verb = "reconnected, bridging" if slot.was_connected else "bridging"
         slot.was_connected = True
         self.app.log(
-            f"Gamepad slot {index + 1}: {verb} '{device.name}' as a virtual Xbox 360 controller "
+            f"Gamepad slot {index + 1}: {verb} '{device.display_name()}' as a virtual Xbox 360 controller "
             f"(profile: {profile_name})"
         )
         return True

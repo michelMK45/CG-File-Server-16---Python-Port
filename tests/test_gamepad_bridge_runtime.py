@@ -486,6 +486,159 @@ class IdenticalPadsWatchTests(unittest.TestCase):
         self.assertEqual(runtime._raw_states[(self.GUID, 1)]["buttons"], [False, True])
 
 
+class AssignPadNumbersTests(unittest.TestCase):
+    """Identical pads get a visual #N so they can be told apart (requested
+    2026-12-13 after a two-Switch-pad session)."""
+
+    @staticmethod
+    def _pad(iid: int, name: str = "Nintendo Switch Pro Controller") -> gbr.DeviceInfo:
+        return gbr.DeviceInfo(index=0, name=name, guid="g", instance_id=iid)
+
+    def test_a_lone_pad_keeps_its_bare_name(self) -> None:
+        pad = self._pad(5)
+        gbr.assign_pad_numbers([pad], {})
+        self.assertEqual(pad.display_name(), "Nintendo Switch Pro Controller")
+
+    def test_identical_pads_are_numbered_in_connection_order(self) -> None:
+        a, b, other = self._pad(7), self._pad(4), self._pad(9, name="Wireless Gamepad")
+        gbr.assign_pad_numbers([a, b, other], {})
+        self.assertEqual(b.display_name(), "Nintendo Switch Pro Controller #1")
+        self.assertEqual(a.display_name(), "Nintendo Switch Pro Controller #2")
+        self.assertEqual(other.display_name(), "Wireless Gamepad")
+
+    def test_a_pad_keeps_its_number_while_the_other_one_is_away(self) -> None:
+        one, two = self._pad(1), self._pad(2)
+        numbers = gbr.assign_pad_numbers([one, two], {})
+        two_again = self._pad(2)
+        numbers = gbr.assign_pad_numbers([two_again], numbers)
+        self.assertEqual(two_again.display_name(), "Nintendo Switch Pro Controller #2")
+        # The replugged pad (new instance id) takes the free number back.
+        back, two_third = self._pad(3), self._pad(2)
+        gbr.assign_pad_numbers([two_third, back], numbers)
+        self.assertEqual(back.number, 1)
+        self.assertEqual(two_third.number, 2)
+
+
+class PreferPadTests(unittest.TestCase):
+    """Picking "#2" in a slot's combo makes that slot bridge that very pad;
+    without a pick, identical pads are still handed out in slot order."""
+
+    GUID = "030056fb7e0500000920000010026803"
+    BT_GUID = "050056fb7e0500000920000001806803"
+
+    def setUp(self) -> None:
+        patcher = mock.patch.object(gbr, "VGAMEPAD_AVAILABLE", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.logged: list[str] = []
+        self.released: list[int] = []
+        runtime = gbr.GamepadBridgeRuntime.__new__(gbr.GamepadBridgeRuntime)
+        runtime.app = SimpleNamespace(log=self.logged.append)
+        runtime._lock = threading.Lock()
+        runtime._wake_event = threading.Event()
+        runtime._slots = [gbr.SlotState() for _ in range(gbr.SLOT_COUNT)]
+        runtime._raw_watch = {}
+        runtime._watch_targets = {}
+        runtime._busy_guids = set()
+        runtime._devices = []
+        runtime._open_device = lambda device, opened, now: opened.setdefault(device.instance_id, object()) is not None
+        runtime._close_device = lambda instance_id, opened: opened.pop(instance_id, None)
+        runtime._release_pad = lambda index, slot: self.released.append(index)
+
+        def _activate(index, slot, device, joystick, profile):
+            slot.pad = slot.pad or object()
+            return True
+
+        runtime._activate_slot = _activate
+        self.runtime = runtime
+        self.opened: dict[int, object] = {}
+
+    def _present(self, *pads: tuple[int, str]) -> dict[int, gbr.DeviceInfo]:
+        present = {
+            iid: gbr.DeviceInfo(index=n, name="Nintendo Switch Pro Controller", guid=guid, instance_id=iid)
+            for n, (iid, guid) in enumerate(pads)
+        }
+        gbr.assign_pad_numbers(list(present.values()), {})
+        self.runtime._devices = list(present.values())
+        return present
+
+    def _enable(self, index: int, guid: str | None = None) -> None:
+        slot = self.runtime._slots[index]
+        slot.enabled = True
+        slot.device_guid = guid or self.GUID
+
+    def _sync(self, present) -> list[int | None]:
+        self.runtime._sync_devices(present, self.opened, 100.0)
+        return [s.instance_id for s in self.runtime._slots[:2]]
+
+    def test_without_a_pick_slots_take_identical_pads_in_order(self) -> None:
+        self._enable(0)
+        self._enable(1)
+        self.assertEqual(self._sync(self._present((11, self.GUID), (12, self.GUID))), [11, 12])
+
+    def test_picking_the_other_pad_swaps_and_keeps_both_virtual_pads(self) -> None:
+        self._enable(0)
+        self._enable(1)
+        present = self._present((11, self.GUID), (12, self.GUID))
+        self._sync(present)
+        pads = [s.pad for s in self.runtime._slots[:2]]
+
+        self.runtime.prefer_pad(0, 12)
+        self.assertEqual(self._sync(present), [12, 11])
+        self.assertEqual([s.pad for s in self.runtime._slots[:2]], pads)
+        self.assertEqual(self._sync(present), [12, 11])  # stable on later ticks
+
+    def test_a_pick_on_a_disabled_slot_takes_nothing_away(self) -> None:
+        self._enable(0)
+        self.runtime._slots[1].device_guid = self.GUID
+        present = self._present((11, self.GUID), (12, self.GUID))
+        self._sync(present)
+        self.runtime.prefer_pad(1, 11)
+        self.assertEqual(self._sync(present), [11, None])
+        self.assertEqual(self.runtime.slot_device(1).instance_id, 11)
+
+    def test_the_same_pick_on_another_slot_moves_it(self) -> None:
+        self.runtime.prefer_pad(0, 12)
+        self.runtime.prefer_pad(1, 12)
+        self.assertIsNone(self.runtime._slots[0].preferred_instance)
+        self.assertEqual(self.runtime._slots[1].preferred_instance, 12)
+
+    def test_pick_is_forgotten_when_that_pad_is_unplugged(self) -> None:
+        self._enable(0)
+        self.runtime.prefer_pad(0, 12)
+        self._sync(self._present((11, self.GUID), (12, self.GUID)))
+        self._sync(self._present((11, self.GUID)))
+        self.assertIsNone(self.runtime._slots[0].preferred_instance)
+        self.assertEqual(self._sync(self._present((11, self.GUID))), [11, None])
+
+    def test_choosing_another_model_drops_the_pick(self) -> None:
+        self._enable(0)
+        self.runtime.prefer_pad(0, 12)
+        self.runtime._persist_slot = lambda index: None
+        self.runtime._ensure_thread = lambda: False
+        self.runtime.set_slot_config(0, enabled=True, device_guid=self.BT_GUID)
+        self.assertIsNone(self.runtime._slots[0].preferred_instance)
+
+    def test_slot_with_no_free_pad_logs_why_once(self) -> None:
+        self._enable(0)
+        self._enable(1)
+        present = self._present((11, self.GUID))
+        self._sync(present)
+        self._sync(present)
+        waiting = [line for line in self.logged if "waiting for its controller" in line]
+        self.assertEqual(len(waiting), 1)
+        self.assertIn("Gamepad slot 2", waiting[0])
+        self.assertIn("already used by slot(s) [1]", waiting[0])
+
+    def test_missing_pad_log_names_the_same_model_under_another_guid(self) -> None:
+        self._enable(0)
+        self._sync(self._present((21, self.BT_GUID)))
+        waiting = [line for line in self.logged if "waiting for its controller" in line]
+        self.assertEqual(len(waiting), 1)
+        self.assertIn("no connected pad has its saved GUID", waiting[0])
+        self.assertIn(self.BT_GUID, waiting[0])
+
+
 class ResolveProfileTests(unittest.TestCase):
     def setUp(self) -> None:
         self.runtime = gbr.GamepadBridgeRuntime.__new__(gbr.GamepadBridgeRuntime)

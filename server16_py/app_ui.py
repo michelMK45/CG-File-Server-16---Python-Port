@@ -4905,7 +4905,9 @@ class UIMixin:
         if not getattr(self, "gamepad_slot_widgets", None):
             return
         devices = self.gamepad_bridge.list_devices()
-        display_values = [d.name for d in devices]
+        # Identical pads read "Name #1" / "Name #2" (assign_pad_numbers) and
+        # picking one makes the slot use that very pad (prefer_pad).
+        display_values = [d.display_name() for d in devices]
         hidhide_installed = self.hidhide.is_hidhide_installed()
         slot_device_names: dict[int, str] = {}
         for idx in range(4):
@@ -4917,10 +4919,10 @@ class UIMixin:
             widgets["combo"].configure(values=display_values)
             snapshot = self.gamepad_bridge.get_slot_snapshot(idx)
             vars_["enabled"].set(snapshot["enabled"])
-            match = next((d for d in devices if d.guid == snapshot["device_guid"]), None)
+            match = self.gamepad_bridge.slot_device(idx) if snapshot["device_guid"] else None
             if match is not None:
-                slot_device_names[idx] = match.name
-                vars_["device"].set(match.name)
+                slot_device_names[idx] = match.display_name()
+                vars_["device"].set(match.display_name())
             elif not snapshot["device_guid"]:
                 vars_["device"].set("")
             status_key = {
@@ -5009,9 +5011,10 @@ class UIMixin:
             return
         selected_name = vars_["device"].get()
         devices = self.gamepad_slot_devices.get(index, [])
-        match = next((d for d in devices if d.name == selected_name), None)
+        match = next((d for d in devices if d.display_name() == selected_name), None)
         guid = match.guid if match is not None else ""
         self.gamepad_bridge.set_slot_config(index, enabled=vars_["enabled"].get(), device_guid=guid)
+        self.gamepad_bridge.prefer_pad(index, match.instance_id if match is not None else None)
         self._refresh_gamepad_slot_rows()
 
     def _on_gamepad_slot_toggle(self, index: int) -> None:
@@ -5048,8 +5051,7 @@ class UIMixin:
 
     def _on_gamepad_slot_test(self, index: int) -> None:
         snapshot = self.gamepad_bridge.get_slot_snapshot(index)
-        devices = self.gamepad_slot_devices.get(index, [])
-        match = next((d for d in devices if d.guid == snapshot["device_guid"]), None)
+        match = self.gamepad_bridge.slot_device(index)
         if match is None:
             self.log(f"Gamepad slot {index + 1}: no device selected to test")
             return
@@ -5059,7 +5061,7 @@ class UIMixin:
             profile_name = self.gamepad_bridge.resolve_profile(match.name, match.guid, snapshot["profile"])
         from .gamepad_test_dialog import GamepadTestDialog
 
-        GamepadTestDialog(self, self.gamepad_bridge, match.guid, match.name, profile_name, slot_index=index)
+        GamepadTestDialog(self, self.gamepad_bridge, match.guid, match.display_name(), profile_name, slot_index=index)
 
     def _gamepad_tab_tick(self) -> None:
         """Self-rescheduling ~1Hz refresh, only while the Gamepads tab is
