@@ -37,7 +37,7 @@ One Tkinter process, `App` (`app.py`) composed of mixins. Full per-module table:
 - **32-bit bridges** (`FifaLibrary16.dll` is x86-only): `*_worker.py` run under `bin/python32/`,
   standalone `KitExtractorHost.exe`. Newline-delimited JSON on stdout (`{"t":"ready"|"progress"|"done"|"error"}`).
 - **Settings:** `runtime/settings.json` (app) vs `FSW/settings.ini` (game assignments) — never conflate.
-  Strings in `server16_py/locales/{en,es,pt}.json` (`locales_data.py` is generated).
+  Strings in `server16_py/locales/{en,es,pt,zh}.json` (`locales_data.py` is generated).
 
 ## 3. Hard invariants (violating these caused real bugs)
 

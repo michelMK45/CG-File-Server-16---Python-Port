@@ -50,6 +50,9 @@ class FakeApp(GameMixin):
     def status_text(self, key) -> str:
         return key
 
+    def tr(self, key, **_kwargs) -> str:
+        return key
+
     def _set_process_status(self, *_args) -> None:
         pass
 

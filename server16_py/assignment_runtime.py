@@ -24,7 +24,14 @@ class AssignmentRuntime:
     def refresh_context_for_assignment(self) -> None:
         app = self.app
         page_name = app.labels["page"].cget("text")
-        if page_name and "Process not running" not in page_name and "Offsets" not in page_name:
+        # The page banner doubles as the "no page" placeholder, shown in the UI language:
+        # skip both the legacy English wording and the translated banners.
+        placeholders = (
+            app.tr("banner.process_not_running"),
+            app.tr("banner.offsets_missing"),
+        )
+        if (page_name and "Process not running" not in page_name and "Offsets" not in page_name
+                and page_name not in placeholders):
             app.refresh_live_context(page_name)
 
     def default_scope_for_scoreboard(self) -> str:

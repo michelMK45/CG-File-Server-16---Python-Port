@@ -86,7 +86,7 @@ class GameMixin:
             return
         try:
             if not self.offsets.is_configured():
-                self._sync_page_banner("Offsets nao configurados na classe Offsets")
+                self._sync_page_banner(self.tr("banner.offsets_missing"))
                 self._set_process_status(self.status_text("offsets_missing"), self.error)
                 self.log("Offsets are not configured")
                 self._poll_job = self.after(500, self.poll_process)
@@ -104,7 +104,7 @@ class GameMixin:
                 self._set_process_status(self.status_text("fifa_attached"), self.success)
                 self.update_page_name()
             else:
-                self._sync_page_banner("Process not running")
+                self._sync_page_banner(self.tr("banner.process_not_running"))
                 self._set_process_status(self.status_text("waiting_fifa"), self.accent)
                 if self._attached_once:
                     if self.keep_open_var.get():
@@ -119,7 +119,7 @@ class GameMixin:
                         return
                 self._reset_chants_state()
         except Exception as exc:
-            self._sync_page_banner(f"Polling error: {exc}")
+            self._sync_page_banner(self.tr("banner.polling_error", error=exc))
             self._set_process_status(self.status_text("polling_error"), self.error)
             self.log("Polling error", exc, exc_info=sys.exc_info())
         if not self._closing:
@@ -173,7 +173,7 @@ class GameMixin:
             if self._page_can_have_match_context(page_name):
                 self.refresh_live_context(page_name)
         except Exception as exc:
-            self._sync_page_banner(f"Offset pending: {exc}")
+            self._sync_page_banner(self.tr("banner.offset_pending", error=exc))
             self._set_process_status(self.status_text("reading_page"), self.gold)
             pid = int(self.memory.process_id or 0)
             if isinstance(exc, MemoryAccessError) and pid != self._fifa_page_ready_pid:

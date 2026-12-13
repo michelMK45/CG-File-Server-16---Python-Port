@@ -695,6 +695,7 @@ class ApplyStadiumRuntimePickerReentryTests(unittest.TestCase):
         (tmp_path / "StadiumA").mkdir()
         (tmp_path / "StadiumB").mkdir()
         app = SimpleNamespace(
+            tr=lambda key, **_kwargs: key,
             settings_ini=FakeSettingsIni({"stadium": {"Team123": "StadiumA,StadiumB,4,1,1"}}),
             targetpath=tmp_path,
             HID="Team123",
@@ -806,6 +807,7 @@ class ApplyStadiumRuntimeStuckPickerFlagTests(unittest.TestCase):
         for name in ("StadiumA", "StadiumB"):
             (tmp_path / name).mkdir()
         app = SimpleNamespace(
+            tr=lambda key, **_kwargs: key,
             settings_ini=FakeSettingsIni({"stadium": {"Team123": raw_value}}),
             targetpath=tmp_path,
             HID="Team123",

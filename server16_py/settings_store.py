@@ -289,10 +289,10 @@ class SettingsStore:
     @property
     def language(self) -> str:
         value = str(self.data.get("LANGUAGE", "en")).strip().lower()
-        return value if value in {"en", "pt", "es"} else "en"
+        return value if value in {"en", "pt", "es", "zh"} else "en"
 
     @language.setter
     def language(self, value: str) -> None:
         normalized = str(value or "en").strip().lower()
-        self.data["LANGUAGE"] = normalized if normalized in {"en", "pt", "es"} else "en"
+        self.data["LANGUAGE"] = normalized if normalized in {"en", "pt", "es", "zh"} else "en"
         self.save()

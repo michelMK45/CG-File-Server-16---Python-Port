@@ -155,22 +155,22 @@ class ScoreboardDialog(BaseDialog):
         topbar = tk.Frame(self, bg=self.bg)
         topbar.grid(row=0, column=0, columnspan=3, sticky="ew", padx=14, pady=(14, 10))
         topbar.grid_columnconfigure(0, weight=1)
-        self._dark_label(topbar, "TVLOGO / SCOREBOARD ASSIGN", bg=self.bg, font=("Bahnschrift", 18, "bold")).grid(row=0, column=0, sticky="w")
-        self._dark_label(topbar, "Choose the assignment scope, select a TV logo and a scoreboard.", bg=self.bg, muted=True, font=("Bahnschrift", 10)).grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self._dark_label(topbar, self.tr("dialog.scoreboard_dialog.title"), bg=self.bg, font=("Bahnschrift", 18, "bold")).grid(row=0, column=0, sticky="w")
+        self._dark_label(topbar, self.tr("dialog.scoreboard_dialog.subtitle"), bg=self.bg, muted=True, font=("Bahnschrift", 10)).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
-        tvlogo_card = self._card(self, "TV Logo", "Select a TV logo pack.")
+        tvlogo_card = self._card(self, self.tr("dialog.scoreboard_dialog.tvlogo_card"), self.tr("dialog.scoreboard_dialog.tvlogo_card_subtitle"))
         tvlogo_card.grid(row=1, column=0, sticky="nsew", padx=(14, 6), pady=(0, 14))
         tvlogo_card.pack_propagate(False)
         tvlogo_body = tk.Frame(tvlogo_card, bg=self.card)
         tvlogo_body.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         tvlogo_body.grid_columnconfigure(0, weight=1)
         tvlogo_body.grid_rowconfigure(3, weight=1)
-        self._dark_label(tvlogo_body, "Assignment Mode", muted=True, font=("Bahnschrift", 10), anchor="w").grid(row=0, column=0, sticky="w")
+        self._dark_label(tvlogo_body, self.tr("dialog.stadium.assignment_mode"), muted=True, font=("Bahnschrift", 10), anchor="w").grid(row=0, column=0, sticky="w")
         ttk.Combobox(tvlogo_body, state="readonly", textvariable=self.scope,
             values=tuple(self.scope_labels[k] for k, _ in SCOREBOARD_SCOPE_OPTIONS),
             style="Server16.TCombobox",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 12))
-        self._dark_label(tvlogo_body, "TV Logo", muted=True, font=("Bahnschrift", 10), anchor="w").grid(row=2, column=0, sticky="w")
+        self._dark_label(tvlogo_body, self.tr("dialog.scoreboard_dialog.tvlogo_card"), muted=True, font=("Bahnschrift", 10), anchor="w").grid(row=2, column=0, sticky="w")
         tvlogo_wrap = tk.Frame(tvlogo_body, bg=self.card)
         tvlogo_wrap.grid(row=3, column=0, sticky="nsew")
         tvlogo_wrap.grid_columnconfigure(0, weight=1)
@@ -183,14 +183,14 @@ class ScoreboardDialog(BaseDialog):
         self._populate_listbox(self._tvlogo_list, self._tvlogo_source, self.tvlogo)
         self._tvlogo_list.bind("<<ListboxSelect>>", lambda _e: self._on_tvlogo_select())
 
-        sb_card = self._card(self, "ScoreBoard", "Select a scoreboard pack.")
+        sb_card = self._card(self, self.tr("dialog.scoreboard_dialog.scoreboard_card"), self.tr("dialog.scoreboard_dialog.scoreboard_card_subtitle"))
         sb_card.grid(row=1, column=1, sticky="nsew", padx=(6, 6), pady=(0, 14))
         sb_card.pack_propagate(False)
         sb_body = tk.Frame(sb_card, bg=self.card)
         sb_body.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         sb_body.grid_columnconfigure(0, weight=1)
         sb_body.grid_rowconfigure(1, weight=1)
-        self._dark_label(sb_body, "ScoreBoard", muted=True, font=("Bahnschrift", 10), anchor="w").grid(row=0, column=0, sticky="w")
+        self._dark_label(sb_body, self.tr("dialog.scoreboard_dialog.scoreboard_card"), muted=True, font=("Bahnschrift", 10), anchor="w").grid(row=0, column=0, sticky="w")
         sb_wrap = tk.Frame(sb_body, bg=self.card)
         sb_wrap.grid(row=1, column=0, sticky="nsew")
         sb_wrap.grid_columnconfigure(0, weight=1)
@@ -203,7 +203,7 @@ class ScoreboardDialog(BaseDialog):
         self._populate_listbox(self._sb_list, self._scoreboard_source, self.scoreboard)
         self._sb_list.bind("<<ListboxSelect>>", lambda _e: self._on_sb_select())
 
-        right_card = self._card(self, "Preview", "Current selection and visual preview.")
+        right_card = self._card(self, self.tr("dialog.scoreboard_dialog.preview_card"), self.tr("dialog.scoreboard_dialog.preview_card_subtitle"))
         right_card.grid(row=1, column=2, sticky="nsew", padx=(6, 14), pady=(0, 14))
         right_card.pack_propagate(False)
         right_body = tk.Frame(right_card, bg=self.card)
@@ -213,14 +213,14 @@ class ScoreboardDialog(BaseDialog):
         sel_frame = tk.Frame(right_body, bg=self.card_soft, highlightthickness=1, highlightbackground="#243654")
         sel_frame.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         sel_frame.grid_columnconfigure(0, weight=1)
-        self._dark_label(sel_frame, "Current Selection", bg=self.card_soft, muted=True, font=("Bahnschrift", 10)).grid(row=0, column=0, sticky="w", padx=12, pady=(10, 2))
-        self._sel_tvlogo_lbl = self._dark_label(sel_frame, "TV Logo: default", bg=self.card_soft, font=("Consolas", 10, "bold"), anchor="w")
+        self._dark_label(sel_frame, self.tr("dialog.scoreboard_dialog.current_selection"), bg=self.card_soft, muted=True, font=("Bahnschrift", 10)).grid(row=0, column=0, sticky="w", padx=12, pady=(10, 2))
+        self._sel_tvlogo_lbl = self._dark_label(sel_frame, self.tr("dialog.scoreboard_dialog.tvlogo_line", name="default"), bg=self.card_soft, font=("Consolas", 10, "bold"), anchor="w")
         self._sel_tvlogo_lbl.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 2))
-        self._sel_sb_lbl = self._dark_label(sel_frame, "ScoreBoard: default", bg=self.card_soft, font=("Consolas", 10, "bold"), anchor="w")
+        self._sel_sb_lbl = self._dark_label(sel_frame, self.tr("dialog.scoreboard_dialog.scoreboard_line", name="default"), bg=self.card_soft, font=("Consolas", 10, "bold"), anchor="w")
         self._sel_sb_lbl.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 10))
 
-        self._build_preview_sb(right_body, 1, "TV Logo Preview", "tvlogo", image_size=(340, 180))
-        self._build_preview_sb(right_body, 2, "ScoreBoard Preview", "scoreboard", image_size=(340, 180))
+        self._build_preview_sb(right_body, 1, self.tr("dialog.editor.preview.tvlogo"), "tvlogo", image_size=(340, 180))
+        self._build_preview_sb(right_body, 2, self.tr("dialog.editor.preview.scoreboard"), "scoreboard", image_size=(340, 180))
 
         action_bar = tk.Frame(self, bg=self.bg)
         action_bar.grid(row=2, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 14))
@@ -249,7 +249,7 @@ class ScoreboardDialog(BaseDialog):
         if sel:
             val = self._tvlogo_list.get(sel[0])
             self.tvlogo.set(val)
-            self._sel_tvlogo_lbl.configure(text=f"TV Logo: {val}")
+            self._sel_tvlogo_lbl.configure(text=self.tr("dialog.scoreboard_dialog.tvlogo_line", name=val))
             self._update_preview_for("tvlogo", self._tvlogo_source / val)
 
     def _on_sb_select(self) -> None:
@@ -257,12 +257,12 @@ class ScoreboardDialog(BaseDialog):
         if sel:
             val = self._sb_list.get(sel[0])
             self.scoreboard.set(val)
-            self._sel_sb_lbl.configure(text=f"ScoreBoard: {val}")
+            self._sel_sb_lbl.configure(text=self.tr("dialog.scoreboard_dialog.scoreboard_line", name=val))
             self._update_preview_for("scoreboard", self._scoreboard_source / val)
 
     def _update_preview_for(self, key: str, folder: Path) -> None:
         image_path = resolve_asset_thumbnail_path(folder, key)
-        self._update_preview_sb(key, image_path, f"No preview for {folder.name}")
+        self._update_preview_sb(key, image_path, self.tr("dialog.scoreboard_dialog.no_preview_for", name=folder.name))
 
     def _build_preview_sb(self, parent: tk.Misc, row: int, title: str, key: str, image_size: tuple[int, int] = (340, 180)) -> None:
         # tk.Label's -width/-height are character/line counts while showing
@@ -279,7 +279,7 @@ class ScoreboardDialog(BaseDialog):
         frame.grid_columnconfigure(0, weight=1)
         frame.grid_rowconfigure(1, weight=1)
         self._dark_label(frame, title, bg=self.card_soft, muted=True, font=("Bahnschrift", 10)).grid(row=0, column=0, sticky="w", padx=10, pady=(8, 4))
-        preview = tk.Label(frame, text="No preview", bg=self.panel, fg=self.muted,
+        preview = tk.Label(frame, text=self.tr("placeholder.no_preview"), bg=self.panel, fg=self.muted,
             anchor="center", justify="center", relief="flat")
         preview.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
         preview.image_size = image_size

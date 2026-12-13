@@ -1,4 +1,4 @@
-"""Regenerate server16_py/locales_data.py from server16_py/locales/{en,es,pt}.json.
+"""Regenerate server16_py/locales_data.py from server16_py/locales/{en,es,pt,zh}.json.
 
 Byte-identical to the checked-in file when the JSONs are unchanged (CRLF, utf-8), so a diff after
 running it shows only the keys you added.
@@ -17,7 +17,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 PKG = REPO / "server16_py"
-LANGS = ("en", "es", "pt")
+LANGS = ("en", "es", "pt", "zh")
 
 
 def render() -> bytes:

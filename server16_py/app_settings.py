@@ -421,9 +421,9 @@ class SettingsMixin:
             self.team_db = None
             self.discord_rpc.set_team_name_resolver(None)
             if progress_callback is not None:
-                progress_callback(0, "Team database idle")
+                progress_callback(0, self.tr("progress.team_db_idle"))
             else:
-                self._set_progress(0, "Team database idle")
+                self._set_progress(0, self.tr("progress.team_db_idle"))
             return
 
         def _report_progress(value: float, text: str) -> None:
@@ -437,7 +437,7 @@ class SettingsMixin:
         fifa_root = Path(self.fifaEXE).parent
         self.team_db = None
         self.discord_rpc.set_team_name_resolver(None)
-        self._set_process_status("Loading Team DB", self.gold)
+        self._set_process_status(self.tr("progress.loading_team_db"), self.gold)
         _report_progress(10, self.progress_text("connecting_database"))
 
         def _apply_success(db: FifaDatabase, team_count: int) -> None:

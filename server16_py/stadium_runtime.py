@@ -732,7 +732,7 @@ class StadiumRuntime:
             else:
                 desired_stadium = self._random_stadium_choice(app.curstad, valid_stadiums)
             if stadium_signature == app._last_stadium_applied_signature and app.curstad == desired_stadium:
-                app._set_progress(100, f"Stadium already loaded: {desired_stadium}")
+                app._set_progress(100, app.tr("progress.stadium_already_loaded", name=desired_stadium))
                 return
             if app._stadium_task_running:
                 if task_request_key == app._stadium_task_request_key or stadium_signature == app._stadium_task_signature:
@@ -743,7 +743,7 @@ class StadiumRuntime:
             if desired_stadium == app.curstad:
                 app.CCount = inc_count(0, app.CCount)
             app.injID, app.PoliceNum = set_inj_id(app.CCount)
-            app._set_process_status("Loading Stadium", app.gold)
+            app._set_process_status(app.tr("progress.stadium_loading"), app.gold)
             self.start_stadium_task(
                 section_id,
                 section_name,
@@ -755,7 +755,7 @@ class StadiumRuntime:
             return
         app._last_stadium_applied_signature = None
         app._hide_stadium_loading_modal()
-        app._set_progress(25, "Restoring default stadium")
+        app._set_progress(25, app.tr("progress.stadium_restoring_default"))
         copy(app.exedir / "FSW" / "stadium", app.exedir / "data" / "sceneassets")
         clear_goalpost(app.exedir / "data" / "sceneassets" / "goalnet", app.exedir / "FSW" / ".goalpost_manifest", app.exedir / "FSW" / "GoalNet")
         cam_originals = ensure_vanilla_slot_cams(app)
@@ -767,7 +767,7 @@ class StadiumRuntime:
         app.stadmovie = False
         app._set_display("stadium", "-")
         app._update_audio_overview()
-        app._set_progress(100, "Default stadium restored")
+        app._set_progress(100, app.tr("progress.stadium_default_restored"))
         app.log("No stadium assignment found; default stadium restored")
 
     def _ingame_menu_choice(self, section_name: str, section_id, valid_stadiums: list[str]) -> str | None:
@@ -843,7 +843,7 @@ class StadiumRuntime:
         app._stadium_task_signature = stadium_signature
         app._stadium_task_request_key = task_request_key
         app._show_stadium_loading_modal(chosen_stadium or section_id, "Preparing stadium assets", progress=4)
-        app._set_progress(8, f"Preparing stadium {section_id}")
+        app._set_progress(8, app.tr("progress.stadium_preparing", code=section_id))
         app._update_stadium_loading_modal(10, f"Loading stadium from [{section_name}] {section_id}")
         # Write the stadium name to memory immediately — before file copying starts —
         # so it is already in place when FIFA renders the match intro screen.
@@ -1151,7 +1151,7 @@ class StadiumRuntime:
         app = self.app
         try:
             offsets = self.stadium_offsets(payload.get("stadium_type", "first"))
-            app._set_progress(90, "Writing stadium memory")
+            app._set_progress(90, app.tr("progress.stadium_writing_memory"))
             app.memory.write_int(app.offsets.ORISTADIDBASE, offsets, payload["injid"])
             try:
                 readback = str(app.memory.get_int(app.offsets.ORISTADIDBASE, offsets))
@@ -1197,9 +1197,9 @@ class StadiumRuntime:
             app.ScoreboardStadName = scoreboard_display_name  # Save display name for Discord RPC
             app.stadmovie = bool(payload["stadmovie"])
             app._set_display("stadium", stad_name)
-            app._set_display("audio_last_action", f"Stadium {stad_name}")
-            app._set_progress(100, f"Stadium applied: {stad_name}")
-            app._set_process_status("Stadium Ready", app.success)
+            app._set_display("audio_last_action", app.tr("display.stadium_prefix", name=stad_name))
+            app._set_progress(100, app.tr("progress.stadium_applied", name=stad_name))
+            app._set_process_status(app.tr("progress.stadium_ready"), app.success)
             self.play_stadium_loaded_sound()
             app._last_stadium_applied_signature = app._stadium_task_signature
             app._update_audio_overview()

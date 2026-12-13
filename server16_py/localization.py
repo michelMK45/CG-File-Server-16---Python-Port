@@ -6,11 +6,12 @@ from pathlib import Path
 from .locales_data import LOCALE_CATALOGS
 
 
-SUPPORTED_LANGUAGES = ("en", "pt", "es")
+SUPPORTED_LANGUAGES = ("en", "pt", "es", "zh")
 LANGUAGE_LABELS = {
     "en": "English",
     "pt": "Português",
     "es": "Español",
+    "zh": "简体中文",
 }
 
 

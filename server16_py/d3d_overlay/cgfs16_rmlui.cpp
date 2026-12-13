@@ -1844,6 +1844,13 @@ static bool EnsureInit(ID3D11Device *dev, int vpW, int vpH) {
     if (!Rml::LoadFontFace("C:\\Windows\\Fonts\\segoeui.ttf")) {
         Log("[RmlOverlay] LoadFontFace failed for C:\\Windows\\Fonts\\segoeui.ttf");
     }
+    // CJK fallback for the Simplified Chinese UI (zh locale): Segoe UI, Teko and
+    // Rajdhani have no Chinese glyphs, so RmlUi takes those from this face.
+    // Microsoft YaHei ships with every Windows install since Vista; it is only a
+    // fallback (glyphs rasterised on demand), so other languages render as before.
+    if (!Rml::LoadFontFace("C:\\Windows\\Fonts\\msyh.ttc", true)) {
+        Log("[RmlOverlay] LoadFontFace failed for C:\\Windows\\Fonts\\msyh.ttc (Chinese text will not render)");
+    }
 
     // Content dir is needed here (not just for documents below) because the
     // Phase 3 headline fonts (Teko/Rajdhani) ship as loose .ttf files under
