@@ -8,7 +8,13 @@ What the app asks for (decided on the Tk thread every TICK_MS, `_desired`):
   PREPARE_TIMEOUT_S, so a context that never resolves cannot keep Play locked;
 - "ready" on KickOffHub otherwise: the hook locks Play from the moment the hub appears (prueba 19o) until it
   sees a heartbeat newer than the first state it read, so the app keeps beating while the user is there;
-- nothing elsewhere (one "ready" after a "busy", so no "busy" is left behind).
+- "busy" + "PREPARING STADIUM" ("standby") anywhere else while FIFA is attached, so every hub visit opens on fresh
+  "busy" beats: the Tk thread does the hub arrival's work (context, apply_all_runtime, in-game menu data, the
+  worker queue) before its next tick, and on 2026-12-13 that took 6 s with the files still holding the last hub's
+  "ready": no newer beat within the hook's PENDING_POLLS, the hook took the app for gone and unlocked Play while
+  the stadium copied. The hook reads nothing off the hub, so these beats only matter on arrival; the Tk tick turns
+  them into "ready" within TICK_MS when it is free;
+- nothing once FIFA is gone (one "ready" after a "busy", so no "busy" is left behind).
 
 A writer thread (`_run`) writes what was asked for every BEAT_S with a new heartbeat, also while the Tk thread is
 busy: the stadium "done" handler copies net colour, goalposts and cameras on the Tk thread for a couple of seconds,
@@ -42,6 +48,7 @@ class SafeLoadingRuntime:
         self._hub_since: float | None = None
         self._was_running = False
         self._logged: str | None = None
+        self._kind: str | None = None  # what _desired asked for, for the log: preparing/busy/ready/standby
         # Shared with the writer thread (under _cond):
         self._cond = threading.Condition()
         self._want: tuple[str, str] | None = None
@@ -102,11 +109,19 @@ class SafeLoadingRuntime:
             self._checked = False      # a new copy
         self._was_running = running
         if running:
+            self._kind = "busy"
             return ("busy", self.label())
         if on_hub:
             if self._preparing(now):
+                self._kind = "preparing"
                 return ("busy", self.app.tr("safeload.label_preparing"))
+            self._kind = "ready"
             return ("ready", "")
+        if getattr(app, "_attached_once", False):
+            # FIFA is there: the next hub visit opens locked, whatever the Tk thread is doing then (docstring)
+            self._kind = "standby"
+            return ("busy", self.app.tr("safeload.label_preparing"))
+        self._kind = None
         return None
 
     def _tick(self) -> None:
@@ -137,7 +152,7 @@ class SafeLoadingRuntime:
         error, self._error = self._error, None
         if error:
             self.app.log(f"Safe Loading: state write failed: {error}")
-        kind = None if want is None else ("preparing" if want[0] == "busy" and not self._was_running else want[0])
+        kind = None if want is None else self._kind
         if kind != self._logged:
             self._logged = kind
             if kind is not None:

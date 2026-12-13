@@ -340,6 +340,45 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(writes[-1], ("ready", ""))
         self.assertFalse(rt._thread.is_alive())
 
+    def test_standby_off_the_hub_while_fifa_is_attached(self) -> None:
+        """2026-12-13: every hub visit must open on fresh "busy" beats, not on the last hub's "ready"."""
+        app, rt, writes = self.make()
+        app._attached_once = True
+        app.lastpagename = "game/screens/playNow/SelectTeam"
+        self.step(app, rt)
+        self.assertEqual(writes, [("busy", "PREPARING STADIUM")])
+        self.assertIn("Safe Loading: standby (PREPARING STADIUM)", app.logs)
+        app.lastpagename = self.HUB
+        app._kickoff_revisit = True                       # nothing to prepare: ready on the first tick
+        self.step(app, rt)
+        self.assertEqual(writes[-1], ("ready", ""))
+        app.lastpagename = "TV/bumper"
+        self.step(app, rt)
+        self.step(app, rt)
+        self.assertEqual(writes[-2:], [("busy", "PREPARING STADIUM")] * 2)   # beats on through the match
+        app._attached_once = False                        # FIFA closed: one "ready", then nothing
+        self.step(app, rt)
+        self.step(app, rt)
+        self.assertEqual(writes[-1], ("ready", ""))
+        self.assertEqual(len(writes), 5)
+
+    def test_hub_arrival_while_tk_is_stalled_stays_locked(self) -> None:
+        """2026-12-13: the Tk thread did the hub arrival's work for 6 s before its next tick; the writer must keep
+        beating "busy" all that time (the hook unlocks Play when no newer beat comes)."""
+        app, rt, writes = self.make(threaded=True)
+        app._attached_once = True
+        app.lastpagename = "game/screens/playNow/SelectTeam"
+        with unittest.mock.patch.object(safe_loading_runtime, "BEAT_S", 0.02):
+            rt._tick()                                    # last tick before the hub
+            app.lastpagename = self.HUB                   # FIFA on the hub, Tk busy: no tick
+            deadline = time.monotonic() + 2.0
+            while len(writes) < 4 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            snapshot = list(writes)
+            rt.shutdown()
+        self.assertGreaterEqual(len(snapshot), 4)
+        self.assertEqual(set(snapshot), {("busy", "PREPARING STADIUM")})
+
     def test_app_wires_the_runtime(self) -> None:
         import inspect
 
