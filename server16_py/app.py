@@ -172,6 +172,9 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self._match_prep_context: tuple[str, str, str, str] | None = None
         self._match_prep_ignored_context: tuple[str, str, str, str] | None = None
         self._kickoff_revisit = False
+        # Slot-id rewrites done during the current KickOffHub revisit (see
+        # GameMixin._keep_stadium_slot_id_on_revisit); capped per revisit.
+        self._revisit_slot_rewrites = 0
         # Set on Career/Tournament's post-match career/Results page; the next
         # FluxHub then restores the scoreboard crests (see app_game.py).
         self._career_results_seen = False

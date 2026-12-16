@@ -1222,6 +1222,19 @@ class StadiumRuntime:
         except Exception as exc:
             app.log("Net physics (stadium applied) error", exc)
 
+    def rewrite_slot_id(self, stadium_type: str, injid: str) -> str:
+        """Write the active slot id (176/261) to ORISTADIDBASE again and return
+        the readback ("" if unreadable). Same address, chain and 4-byte value as
+        finish_stadium_apply's write (no new footprint); used on a KickOffHub
+        revisit after FIFA's Game Settings put the team's own id back."""
+        app = self.app
+        offsets = self.stadium_offsets(stadium_type)
+        app.memory.write_int(app.offsets.ORISTADIDBASE, offsets, injid)
+        try:
+            return str(app.memory.get_int(app.offsets.ORISTADIDBASE, offsets))
+        except Exception:
+            return ""
+
     def stadium_offsets(self, stadium_type: str) -> list[int]:
         app = self.app
         if stadium_type == "alter":

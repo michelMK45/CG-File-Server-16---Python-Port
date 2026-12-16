@@ -480,6 +480,7 @@ class GameMixin:
         refresh_live_context keeps the context too (_match_prep_locked).
         """
         self._kickoff_revisit = True
+        self._revisit_slot_rewrites = 0
         self.pagechange = True
         self.skillgamechange = False
         self.bumperpagechange = False
@@ -489,6 +490,41 @@ class GameMixin:
             f"KickOffHub revisit for the same match (HID={hid} AID={aid} TOUR={tour or '-'} "
             f"ROUND={round_id or '-'}): keeping the runtime already applied (stadium: {stadium})"
         )
+
+    REVISIT_SLOT_REWRITE_LIMIT = 3
+
+    def _keep_stadium_slot_id_on_revisit(self, stadid: str | None) -> str | None:
+        """Write the applied stadium slot id (176/261) back on a KickOffHub revisit.
+
+        Leaving FIFA's Game Settings rebuilds the match setup and puts the team's
+        own stadium id back in ORISTADIDBASE, so the match loaded the vanilla
+        stadium although our files were in the slot (maintainer, 2026-12-16:
+        Freiburg STAD=179, in FIP and Infinity 9; Koln, whose own id is 176,
+        only looked fine because that is our slot). Same address and value that
+        finish_stadium_apply writes, on the chain the id was just read from; no
+        file copy. Skipped while the copy is still running (finish_stadium_apply
+        writes it then) and when this preparation applied no custom stadium.
+        Returns the id to keep as STADID.
+        """
+        if stadid in {None, "0"} or self._stadium_task_running:
+            return stadid
+        if not self.curstad or self._last_stadium_applied_signature is None:
+            return stadid
+        expected = str(self.injID)
+        if stadid == expected or self._revisit_slot_rewrites >= self.REVISIT_SLOT_REWRITE_LIMIT:
+            return stadid
+        self._revisit_slot_rewrites += 1
+        try:
+            readback = self.stadium_runtime.rewrite_slot_id(self.Stadiumtype, expected)
+        except Exception as exc:  # noqa: BLE001 - a failed read/write must not stop the poll
+            readback = ""
+            self.log(f"KickOffHub revisit: stadium slot id rewrite failed: {exc}")
+        self.log(
+            f"KickOffHub revisit: FIFA reset the stadium id to {stadid}; wrote slot {expected} again "
+            f"for {self.curstad} ({self.Stadiumtype} chain, readback {readback or 'unknown'}, "
+            f"attempt {self._revisit_slot_rewrites}/{self.REVISIT_SLOT_REWRITE_LIMIT})"
+        )
+        return readback if readback == expected else stadid
 
     def _end_match_preparation(self, page_name: str) -> None:
         if self._match_prep_context is None and not self._kickoff_revisit:
@@ -1104,7 +1140,9 @@ class GameMixin:
             if alter is not None:
                 stadid = alter
                 self.Stadiumtype = "alter"
-        tour = self._try_read_context_int("T-TOUR", self.offsets.ORITOURIDBASE, self.offsets.T[:5], page_name)
+        if self._kickoff_revisit and page_name == KICKOFF_HUB_PAGE:
+            stadid = self._keep_stadium_slot_id_on_revisit(stadid)
+        tour =self._try_read_context_int("T-TOUR", self.offsets.ORITOURIDBASE, self.offsets.T[:5], page_name)
         round_id = self._try_read_context_int("T-ROUND", self.offsets.ORITOURIDBASE, self.offsets.T[:4] + [self.offsets.T[5]], page_name)
         # The league graphics id the Lua builds its asset paths from (see
         # Offsets.TLEAGUE). Kept apart from TOUR/ROUND, which are only the keys of

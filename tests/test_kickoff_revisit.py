@@ -75,6 +75,21 @@ class FakeGame(GameMixin):
 
         self.substitution_runtime = _Subs()
 
+        self.injID = "176"
+        self.slot_writes: list[tuple[str, str]] = []
+        self.slot_write_sticks = True
+
+        class _Stadium:
+            def rewrite_slot_id(inner, stadium_type: str, injid: str) -> str:
+                # The real write targets the chain the id was read from.
+                self.slot_writes.append((stadium_type, injid))
+                trace = "S-ALTER" if stadium_type == "alter" else "S-FIRST"
+                if self.slot_write_sticks:
+                    self.reads[trace] = injid
+                return self.reads.get(trace) or ""
+
+        self.stadium_runtime = _Stadium()
+
     # --- collaborators of the real methods -------------------------------
     def log(self, *parts, **_kwargs) -> None:
         self.logs.append(" ".join(str(p) for p in parts))
@@ -143,6 +158,79 @@ class FakeGame(GameMixin):
         self._handle_page_transition(page)
         if self._page_can_have_match_context(page):
             self.refresh_live_context(page)
+
+
+class RevisitStadiumSlotIdTests(unittest.TestCase):
+    """Leaving FIFA's Game Settings puts the team's own stadium id back in
+    ORISTADIDBASE (maintainer, 2026-12-16: Freiburg STAD=179 -> vanilla stadium
+    in FIP and Infinity 9; Koln, whose own id is 176, looked fine only because
+    that is our slot). A revisit writes the applied slot id again."""
+
+    def enter_match_with_stadium(self, injid: str = "176") -> FakeGame:
+        game = FakeGame()
+        game.reads["S-FIRST"] = "179"  # the team's own stadium
+        game.goto(KICKOFF)
+        # What finish_stadium_apply leaves behind once the copy is verified.
+        game.injID = injid
+        game.curstad = "GER - SC Freiburg - Europa-Park Stadion"
+        game._last_stadium_applied_signature = ("sig",)
+        game.reads["S-FIRST"] = injid
+        game.goto(KICKOFF)
+        self.assertEqual(game.slot_writes, [])
+        return game
+
+    def test_settings_reset_is_written_back_to_the_applied_slot(self) -> None:
+        game = self.enter_match_with_stadium()
+        game.goto(SETTINGS)
+        game.reads["S-FIRST"] = "179"  # FIFA rebuilt the match setup
+        game.goto(KICKOFF)
+        self.assertEqual(game.slot_writes, [("first", "176")])
+        self.assertEqual(len(game.applies), 1)  # no stadium copy again
+        self.assertEqual(game.STADID, "176")
+        self.assertTrue(any("FIFA reset the stadium id to 179" in line for line in game.logs))
+        game.goto(KICKOFF)  # later polls: nothing more to do
+        self.assertEqual(len(game.slot_writes), 1)
+
+    def test_the_alter_chain_is_rewritten_when_the_id_was_read_there(self) -> None:
+        game = self.enter_match_with_stadium("261")
+        game.goto(SETTINGS)
+        game.reads["S-FIRST"] = None
+        game.reads["S-ALTER"] = "179"
+        game.goto(KICKOFF)
+        self.assertEqual(game.slot_writes, [("alter", "261")])
+
+    def test_an_unchanged_slot_id_is_not_written(self) -> None:
+        game = self.enter_match_with_stadium()
+        game.goto(TEAM_MANAGEMENT)
+        game.goto(KICKOFF)
+        game.goto(KICKOFF)
+        self.assertEqual(game.slot_writes, [])
+
+    def test_no_write_while_the_stadium_is_still_being_copied(self) -> None:
+        # finish_stadium_apply writes the id itself once the copy is verified.
+        game = self.enter_match_with_stadium()
+        game._stadium_task_running = True
+        game.goto(SETTINGS)
+        game.reads["S-FIRST"] = "179"
+        game.goto(KICKOFF)
+        self.assertEqual(game.slot_writes, [])
+
+    def test_no_write_for_a_match_without_a_custom_stadium(self) -> None:
+        game = FakeGame()
+        game.reads["S-FIRST"] = "179"
+        game.goto(KICKOFF)
+        game.goto(SETTINGS)
+        game.goto(KICKOFF)
+        self.assertEqual(game.slot_writes, [])
+
+    def test_a_write_that_does_not_stick_is_retried_a_few_times_only(self) -> None:
+        game = self.enter_match_with_stadium()
+        game.slot_write_sticks = False
+        game.goto(SETTINGS)
+        game.reads["S-FIRST"] = "179"
+        for _ in range(10):
+            game.goto(KICKOFF)
+        self.assertEqual(len(game.slot_writes), 3)
 
 
 class KickOffHubRevisitTests(unittest.TestCase):
