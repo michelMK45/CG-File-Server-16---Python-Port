@@ -22,6 +22,9 @@
 #include <string>
 #include <algorithm>
 #include <cmath>
+#include <climits>
+
+#include "cgfs16_dashboard_shared.h"
 
 // Shared with cgfs16_overlay.cpp / cgfs16_rmlui.cpp (same %TEMP%\cgfs16_overlay.log).
 void Log(const char *fmt, ...);
@@ -58,6 +61,7 @@ void RmlOverlay_PushMenuEvent(int kind, int index);
 long RmlOverlay_InputMode();
 bool RmlOverlay_MenuLoading();
 bool RmlOverlay_MenuActivateDown();
+const wchar_t *RmlOverlay_ContentDir();   // resources/rmlui, absolute (set by Python)
 // F12 Stadiums list step: search field, country strip and on-screen
 // keyboard — see StadiumBrowserShared in cgfs16_overlay.cpp.
 #define MAX_COUNTRY_CHIPS 8
@@ -109,7 +113,7 @@ const wchar_t *RmlOverlay_VideoMuteIconPath();
 
 #define MAX_MENU_ITEMS    256
 #define MAX_DASH_ITEMS    10
-#define NUM_MENU_TABS     5
+#define NUM_MENU_TABS     6
 #define MAX_IMG           512
 // Matches MAX_MENU_ITEMS, so the row pool is never what limits how many rows
 // fit, whatever the screen size (a single-column list only ever needs enough
@@ -120,16 +124,18 @@ const wchar_t *RmlOverlay_VideoMuteIconPath();
 // selected-or-hovered row, and beside the tab strip respectively). See
 // RmlMenu_Sync's hero-btn-icon / row-action-hint / tab-hint-l/r handling.
 #define NUM_HINT_ITEMS    3
-// Tab index of the Stadiums tab (see menu.rml's #tab1) — the only tab whose
-// rows get a thumbnail image + taller row height (Phase 3 visual redesign).
-#define TAB_STADIUMS      1
-// Remaining tab indices, named where showSplit (below) needs to test them —
-// must stay in sync with app.py's _overlay_tab_names ordering:
-// ["scoreboards", "stadiums", "movies", "tvlogos", "kits"].
-#define TAB_SCOREBOARDS   0
-#define TAB_MOVIES        2
-#define TAB_TVLOGOS       3
-#define TAB_KITS          4
+// Tab indices — must stay in sync with app.py's _overlay_tab_names ordering
+// and menu.rml's #tab0..#tab5:
+// ["dashboard", "scoreboards", "stadiums", "movies", "tvlogos", "kits"].
+// The Dashboard tab (2026-12-17) went in first, so every other index moved up
+// by one; Python and this DLL must ship in the same build.
+#define TAB_DASHBOARD     0
+#define TAB_SCOREBOARDS   1
+// The only tab whose rows get a thumbnail image + taller row height.
+#define TAB_STADIUMS      2
+#define TAB_MOVIES        3
+#define TAB_TVLOGOS       4
+#define TAB_KITS          5
 
 // Zoom+fade in/out played each time the menu opens/closes (#panel only —
 // see the RmlMenu_Sync call site and ApplyPanelOpenAnim/ApplyPanelCloseAnim
@@ -567,6 +573,65 @@ static bool           g_kitEditorReady = false;
 static int            g_kitEditorShown = -1, g_kitMessageShown = -1, g_kitReadonly = -1;
 static std::wstring   g_kitMessageText;
 
+// F12 Dashboard tab (#dash-tab, TAB_DASHBOARD) — filled from the
+// DashboardShared block (cgfs16_dashboard_shared.h). Optional like the kit
+// editor: one missing id disables the tab's content (the tab itself still
+// exists, it just shows nothing). Children of repeated rows are found with
+// QuerySelector on their row root, so menu.rml only needs ids on the roots.
+struct DashCardUi { Rml::Element *root, *icon, *label, *badge, *value, *detail; };
+struct DashStatusUi { Rml::Element *root, *label, *value, *bar, *fill; };
+struct DashPlugUi { Rml::Element *root, *dot, *name, *info, *state; };
+struct DashFeedUi { Rml::Element *root, *time, *text; };
+struct DashPadUi { Rml::Element *root, *slot, *name, *info, *state; };
+struct DashModUi { Rml::Element *root, *group, *label; };
+struct DashOptUi { Rml::Element *root, *label; };
+#define DASH_OPTS 2   // settings rows: 0 = always open on Dashboard (switch), 1 = panel opacity (slider)
+static Rml::Element *g_dashTab = nullptr;
+static Rml::Element *g_dtTitle[DASH_SECTIONS] = {};
+static Rml::Element *g_dtStatusDot = nullptr, *g_dtStatusText = nullptr, *g_dtStatusDetail = nullptr;
+static Rml::Element *g_dtMatchTitle = nullptr, *g_dtHomeName = nullptr, *g_dtAwayName = nullptr;
+static Rml::Element *g_dtHomeCrest = nullptr, *g_dtAwayCrest = nullptr, *g_dtScore = nullptr, *g_dtClock = nullptr;
+static Rml::Element *g_dtFootL = nullptr, *g_dtFootR = nullptr;
+static Rml::Element *g_dtStadiumImg = nullptr, *g_dtPluginsNote = nullptr, *g_dtPlugMore = nullptr, *g_dtPluginsEmpty = nullptr;
+static Rml::Element *g_dtPadNote[DASH_PAD_NOTES] = {};
+static DashStatusUi g_dtStatus[DASH_STATUS_ROWS] = {};
+static DashCardUi   g_dtCard[DASH_CARDS] = {};
+static DashPlugUi   g_dtPlug[DASH_PLUGINS] = {};
+static DashFeedUi   g_dtFeed[DASH_FEED] = {};
+static DashPadUi    g_dtPad[DASH_PADS] = {};
+static DashModUi    g_dtMod[DASH_MODULES] = {};
+static DashOptUi    g_dtOpt[DASH_OPTS] = {};
+static Rml::Element *g_dtModTitle = nullptr, *g_dtSetTitle = nullptr;
+static Rml::Element *g_dtOpacity = nullptr, *g_dtOpacityValue = nullptr;   // <input type="range">, "85%"
+static int          g_dtModSelected[DASH_MODULES];
+static int          g_dtOptSelected[DASH_OPTS] = { -1, -1 };
+static long         g_dtOpacityShown = -1;      // value last put into #dt-opacity / #dt-opacity-value
+static long         g_panelOpacityApplied = -1; // #panel background alpha last set (0 = menu.rml's own)
+static bool         g_dashReady = false;
+static int          g_dashTabShown = -1;
+static int          g_dtCardSelected[DASH_CARDS] = { -1, -1, -1, -1, -1, -1, -1 };
+// .selected caches of the list rows (filled with -1 in RmlMenu_Load) and the
+// focus code (DashboardShared.focus) last applied; LONG_MIN = apply again.
+static int          g_dtPlugSelected[DASH_PLUGINS];
+static int          g_dtFeedSelected[DASH_FEED];
+static long         g_dtFocusApplied = LONG_MIN;
+// Hint bar Dashboard action item ("Open tab" / "Toggle" / "Adjust", see
+// DashFocusAction), shown while the focused element does something.
+static Rml::Element *g_hintOpenKey = nullptr, *g_hintOpenGp = nullptr;
+static Rml::Element *g_hintOpenKeyIcon = nullptr, *g_hintOpenGpIcon = nullptr, *g_hintOpenKeyIcon2 = nullptr;
+static Rml::Element *g_hintOpenKeyLabel = nullptr, *g_hintOpenGpLabel = nullptr;
+static wchar_t      g_hintOpenKeyIconLoaded[MAX_IMG] = {}, g_hintOpenGpIconLoaded[MAX_IMG] = {};
+static wchar_t      g_hintOpenKeyIcon2Loaded[MAX_IMG] = {};
+static int          g_hintActionShown = -1;
+static int          g_dtCardClickable[DASH_CARDS] = { -1, -1, -1, -1, -1, -1, -1 };
+static int          g_dtScoreShown = -1;
+// Last stable copy of the block (seqlock reader, RmlOverlay_DashboardSnapshot)
+// — 14.8 KB, static so it never sits on the render thread's stack.
+static DashboardShared g_dashSnap;
+static long         g_dashSnapSeq = 0;
+static std::wstring g_dtCardIconPath[DASH_CARDS];
+static std::wstring g_dtHomeCrestPath, g_dtAwayCrestPath, g_dtStadiumImgPath, g_dtScoreText, g_dtClockText;
+
 // Phase 2 Step 4: click/scroll event reporting state.
 // g_rowAbsIndex[k] = the ABSOLUTE index (into the current tab's full item
 // list, not just the visible window) that row pool slot k currently shows —
@@ -936,6 +1001,137 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
         Log("[RmlMenu] Load: Team Kits editor elements missing — editor disabled");
     }
 
+    // F12 Dashboard tab — optional (see g_dashReady).
+    {
+        bool ok = true;
+        auto byId = [&](const char *id) -> Rml::Element * {
+            Rml::Element *el = g_menuDoc->GetElementById(id);
+            if (!el) ok = false;
+            return el;
+        };
+        auto child = [&](Rml::Element *root, const char *sel) -> Rml::Element * {
+            Rml::Element *el = root ? root->QuerySelector(sel) : nullptr;
+            if (!el) ok = false;
+            return el;
+        };
+        char idBuf[24];
+        g_dashTab = byId("dash-tab");
+        for (int i = 0; i < DASH_SECTIONS; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-title%d", i);
+            g_dtTitle[i] = byId(idBuf);
+        }
+        g_dtStatusDot = byId("dt-status-dot");
+        g_dtStatusText = byId("dt-status-text");
+        g_dtStatusDetail = byId("dt-status-detail");
+        g_dtMatchTitle = byId("dt-match-title");
+        g_dtHomeName = byId("dt-home-name");
+        g_dtAwayName = byId("dt-away-name");
+        g_dtHomeCrest = byId("dt-home-crest");
+        g_dtAwayCrest = byId("dt-away-crest");
+        g_dtScore = byId("dt-score");
+        g_dtClock = byId("dt-clock");
+        g_dtFootL = byId("dt-foot-l");
+        g_dtFootR = byId("dt-foot-r");
+        g_dtStadiumImg = byId("dt-stadium-img");
+        g_dtPluginsNote = byId("dt-plugins-note");
+        g_dtPlugMore = byId("dt-plug-more");
+        g_dtPluginsEmpty = byId("dt-plugins-empty");
+        for (int i = 0; i < DASH_PAD_NOTES; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-padnote%d", i);
+            g_dtPadNote[i] = byId(idBuf);
+        }
+        for (int i = 0; i < DASH_STATUS_ROWS; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-srow%d", i);
+            DashStatusUi &ui = g_dtStatus[i];
+            ui.root = byId(idBuf);
+            ui.label = child(ui.root, ".dt-srow-label");
+            ui.value = child(ui.root, ".dt-srow-value");
+            ui.bar = child(ui.root, ".dt-bar");
+            ui.fill = child(ui.root, ".dt-bar-fill");
+        }
+        for (int i = 0; i < DASH_CARDS; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-card%d", i);
+            DashCardUi &ui = g_dtCard[i];
+            ui.root = byId(idBuf);
+            ui.icon = child(ui.root, ".dt-icon");
+            ui.label = child(ui.root, ".dt-asset-label");
+            ui.badge = child(ui.root, ".dt-badge");
+            ui.value = child(ui.root, ".dt-asset-value");
+            ui.detail = child(ui.root, ".dt-asset-detail");
+        }
+        for (int i = 0; i < DASH_PLUGINS; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-plug%d", i);
+            DashPlugUi &ui = g_dtPlug[i];
+            ui.root = byId(idBuf);
+            ui.dot = child(ui.root, ".dt-dot");
+            ui.name = child(ui.root, ".dt-plug-name");
+            ui.info = child(ui.root, ".dt-plug-info");
+            ui.state = child(ui.root, ".dt-plug-state");
+        }
+        for (int i = 0; i < DASH_FEED; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-feed%d", i);
+            DashFeedUi &ui = g_dtFeed[i];
+            ui.root = byId(idBuf);
+            ui.time = child(ui.root, ".dt-feed-time");
+            ui.text = child(ui.root, ".dt-feed-text");
+        }
+        for (int i = 0; i < DASH_PADS; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-pad%d", i);
+            DashPadUi &ui = g_dtPad[i];
+            ui.root = byId(idBuf);
+            ui.slot = child(ui.root, ".dt-pad-slot");
+            ui.name = child(ui.root, ".dt-pad-name");
+            ui.info = child(ui.root, ".dt-pad-info");
+            ui.state = child(ui.root, ".dt-pad-state");
+        }
+        g_dtModTitle = byId("dt-mod-title");
+        g_dtSetTitle = byId("dt-set-title");
+        g_dtOpacity = byId("dt-opacity");
+        g_dtOpacityValue = byId("dt-opacity-value");
+        for (int i = 0; i < DASH_MODULES; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-mod%d", i);
+            DashModUi &ui = g_dtMod[i];
+            ui.root = byId(idBuf);
+            ui.group = child(ui.root, ".dt-mod-group");
+            ui.label = child(ui.root, ".dt-mod-label");
+        }
+        for (int i = 0; i < DASH_OPTS; i++) {
+            snprintf(idBuf, sizeof(idBuf), "dt-opt%d", i);
+            DashOptUi &ui = g_dtOpt[i];
+            ui.root = byId(idBuf);
+            ui.label = child(ui.root, ".dt-opt-label");
+        }
+        g_dashReady = ok;
+        for (int i = 0; i < DASH_PLUGINS; i++) g_dtPlugSelected[i] = -1;
+        for (int i = 0; i < DASH_FEED; i++) g_dtFeedSelected[i] = -1;
+        for (int i = 0; i < DASH_MODULES; i++) g_dtModSelected[i] = -1;
+        // Dashboard action hint items — optional, the tab works without them.
+        g_hintOpenKey = g_menuDoc->GetElementById("hintkey-open");
+        g_hintOpenGp = g_menuDoc->GetElementById("hintgp-open");
+        g_hintOpenKeyIcon = g_hintOpenKey ? g_hintOpenKey->QuerySelector(".icon1") : nullptr;
+        g_hintOpenKeyIcon2 = g_hintOpenKey ? g_hintOpenKey->QuerySelector(".icon2") : nullptr;
+        g_hintOpenGpIcon = g_hintOpenGp ? g_hintOpenGp->QuerySelector(".icon1") : nullptr;
+        g_hintOpenKeyLabel = g_hintOpenKey ? g_hintOpenKey->QuerySelector(".label") : nullptr;
+        g_hintOpenGpLabel = g_hintOpenGp ? g_hintOpenGp->QuerySelector(".label") : nullptr;
+        if (g_dashReady) {
+            // Cards report EVK_DASH_CARD; Python decides what (if anything) a
+            // card opens (its target_tab), so a static card's click is harmless.
+            // List / settings rows report EVK_DASH_ROW (Python focuses it and
+            // toggles a module or the open-on-Dashboard switch). The opacity
+            // row has no click listener on purpose: a click on its slider
+            // would otherwise overwrite the slider's EVK_DASH_OPACITY in the
+            // one-slot event box before Python reads it.
+            for (int i = 0; i < DASH_CARDS; i++) g_dtCard[i].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+            for (int i = 0; i < DASH_PLUGINS; i++) g_dtPlug[i].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+            for (int i = 0; i < DASH_FEED; i++) g_dtFeed[i].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+            for (int i = 0; i < DASH_MODULES; i++) g_dtMod[i].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+            g_dtOpt[0].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+            g_dtOpacity->AddEventListener(Rml::EventId::Change, &g_menuEventListener);
+        } else {
+            Log("[RmlMenu] Load: Dashboard tab elements missing — dashboard content disabled");
+        }
+    }
+
     Log("[RmlMenu] Load ok ('%s')", path.c_str());
     return true;
 }
@@ -952,7 +1148,10 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
 // 6 and 7 were the retired Stadiums filter bubble's; never reuse them.
 enum MenuEventKind { EVK_TAB_CLICK = 1, EVK_ITEM_CLICK = 2, EVK_SCROLL_TO = 3, EVK_HERO_ACTIVATE = 4, EVK_CLOSE_CLICK = 5, EVK_RETIRED_6 = 6, EVK_RETIRED_7 = 7, EVK_MUTE_TOGGLE = 8,
                      EVK_KIT_ROW = 9, EVK_KIT_ARROW = 10, EVK_KIT_SAVE = 11,
-                     EVK_CHIP = 12, EVK_STRIP_ARROW = 13, EVK_SEARCH = 14, EVK_OSK_KEY = 15 };
+                     EVK_CHIP = 12, EVK_STRIP_ARROW = 13, EVK_SEARCH = 14, EVK_OSK_KEY = 15,
+                     EVK_DASH_CARD = 16,    // F12 Dashboard: index = card slot (0..DASH_CARDS-1)
+                     EVK_DASH_ROW = 17,     // F12 Dashboard list row: index = zone * 1000 + row
+                     EVK_DASH_OPACITY = 18 };  // F12 Dashboard opacity slider: index = value (%)
 
 // Converts a relative position along the scrollbar track [0, 1] into an
 // absolute scroll target, using the same maxScrollTotal = totalCount -
@@ -968,6 +1167,17 @@ static long RmlMenu_RelPosToAbsScroll(float relPos) {
 void MenuEventListener::ProcessEvent(Rml::Event &event) {
     Rml::Element *cur = event.GetCurrentElement();
     if (!cur) return;
+
+    // Only the Dashboard opacity slider listens for Change (WidgetSlider
+    // dispatches it with the new value while it is dragged / clicked).
+    if (event == Rml::EventId::Change) {
+        if (g_dashReady && cur == g_dtOpacity) {
+            float v = event.GetParameter<float>("value", -1.f);
+            if (v >= (float)DASH_OPACITY_MIN && v <= (float)DASH_OPACITY_MAX)
+                RmlOverlay_PushMenuEvent(EVK_DASH_OPACITY, (int)lroundf(v));
+        }
+        return;
+    }
 
     if (event == Rml::EventId::Click) {
         if (cur == g_heroBtn) {
@@ -998,6 +1208,36 @@ void MenuEventListener::ProcessEvent(Rml::Event &event) {
                     RmlOverlay_PushMenuEvent(EVK_OSK_KEY, i);
                     return;
                 }
+            }
+        }
+        if (g_dashReady) {
+            for (int i = 0; i < DASH_CARDS; i++) {
+                if (cur == g_dtCard[i].root) {
+                    RmlOverlay_PushMenuEvent(EVK_DASH_CARD, i);
+                    return;
+                }
+            }
+            for (int i = 0; i < DASH_PLUGINS; i++) {
+                if (cur == g_dtPlug[i].root) {
+                    RmlOverlay_PushMenuEvent(EVK_DASH_ROW, DASH_ZONE_PLUGINS * 1000 + i);
+                    return;
+                }
+            }
+            for (int i = 0; i < DASH_FEED; i++) {
+                if (cur == g_dtFeed[i].root) {
+                    RmlOverlay_PushMenuEvent(EVK_DASH_ROW, DASH_ZONE_FEED * 1000 + i);
+                    return;
+                }
+            }
+            for (int i = 0; i < DASH_MODULES; i++) {
+                if (cur == g_dtMod[i].root) {
+                    RmlOverlay_PushMenuEvent(EVK_DASH_ROW, DASH_ZONE_MODULES * 1000 + i);
+                    return;
+                }
+            }
+            if (cur == g_dtOpt[0].root) {
+                RmlOverlay_PushMenuEvent(EVK_DASH_ROW, DASH_ZONE_SETTINGS * 1000 + 0);
+                return;
             }
         }
         if (g_kitEditorReady) {
@@ -1353,6 +1593,277 @@ static void SyncStadiumBrowser(bool active, bool oskOn, float x, float y, float 
     }
 }
 
+// ── F12 Dashboard tab ───────────────────────────────────────────────────────
+// Tone/badge values (DASH_TONE_*, DASH_BADGE_*) become classes; Python sends
+// finished, localized text for everything else.
+static void DashSetTone(Rml::Element *el, long tone) {
+    if (!el) return;
+    el->SetClass("tone-ok", tone == DASH_TONE_OK);
+    el->SetClass("tone-warn", tone == DASH_TONE_WARN);
+    el->SetClass("tone-muted", tone == DASH_TONE_MUTED);
+    el->SetClass("tone-accent", tone == DASH_TONE_ACCENT);
+}
+static void DashSetText(Rml::Element *el, const wchar_t *text) {
+    if (el) el->SetInnerRML(EscapeRml(WideToUtf8(text)));
+}
+// Text + show/hide in one go: "" hides the element.
+static void DashSetLine(Rml::Element *el, const wchar_t *text, const char *display = "block") {
+    if (!el) return;
+    bool on = text && text[0];
+    SetVisible(el, on, display);
+    if (on) DashSetText(el, text);
+}
+
+// Applies a fresh DashboardShared snapshot to every element. Runs only when
+// RmlOverlay_DashboardSnapshot hands back a new stable version (Python writes
+// at most every 500 ms and only on change), so no per-element caches here.
+static void DashApplySnapshot(const DashboardShared &d) {
+    for (int i = 0; i < DASH_SECTIONS; i++) DashSetText(g_dtTitle[i], d.section_titles[i]);
+    DashSetText(g_dtStatusText, d.header_status);
+    DashSetTone(g_dtStatusDot, d.header_status_tone);
+    DashSetText(g_dtStatusDetail, d.header_detail);
+    DashSetText(g_dtMatchTitle, d.match_title);
+    DashSetText(g_dtHomeName, d.home_name);
+    DashSetText(g_dtAwayName, d.away_name);
+    DashSetText(g_dtFootL, d.match_footer_left);
+    DashSetText(g_dtFootR, d.match_footer_right);
+
+    long statusCount = (std::max)(0L, (std::min)((long)DASH_STATUS_ROWS, (long)d.status_count));
+    for (int i = 0; i < DASH_STATUS_ROWS; i++) {
+        const DashStatusUi &ui = g_dtStatus[i];
+        bool on = i < statusCount;
+        SetVisible(ui.root, on, "flex");
+        if (!on) continue;
+        const DashStatusRow &row = d.status[i];
+        DashSetText(ui.label, row.label);
+        DashSetText(ui.value, row.value);
+        DashSetTone(ui.value, row.tone);
+        bool bar = row.progress_x100 >= 0;
+        SetVisible(ui.bar, bar, "block");
+        if (bar) {
+            DashSetTone(ui.bar, row.tone);
+            long p = (std::min)(10000L, (long)row.progress_x100);
+            char w[24];
+            snprintf(w, sizeof(w), "%.2f%%", (double)p / 100.0);
+            ui.fill->SetProperty("width", w);
+        }
+    }
+
+    long cardCount = (std::max)(0L, (std::min)((long)DASH_CARDS, (long)d.card_count));
+    for (int i = 0; i < DASH_CARDS; i++) {
+        const DashCardUi &ui = g_dtCard[i];
+        bool on = i < cardCount;
+        // Hidden cards keep their slot in the two-per-row layout (visibility,
+        // not display:none), so a short list never stretches one card across
+        // a whole row.
+        ui.root->SetProperty("visibility", on ? "visible" : "hidden");
+        if (!on) continue;
+        const DashCard &c = d.cards[i];
+        DashSetText(ui.label, c.label);
+        DashSetText(ui.value, c.value);
+        DashSetLine(ui.detail, c.detail);
+        DashSetLine(ui.badge, c.badge);
+        ui.badge->SetClass("badge-team", c.badge_kind == DASH_BADGE_TEAM);
+        ui.badge->SetClass("badge-tour", c.badge_kind == DASH_BADGE_TOURNAMENT);
+        ui.badge->SetClass("badge-round", c.badge_kind == DASH_BADGE_ROUND);
+        ui.badge->SetClass("badge-kit", c.badge_kind == DASH_BADGE_KIT_MIXER);
+        // Absolute <content dir>\icons\<icon>.png: a src relative to menu.rml
+        // does not resolve through this overlay's file interface (rendered as
+        // blank white squares live, 2026-12-17) — same path the toasts build.
+        wchar_t iconPath[MAX_IMG] = {};
+        if (c.icon[0] && RmlOverlay_ContentDir()[0])
+            _snwprintf_s(iconPath, MAX_IMG, _TRUNCATE, L"%s\\icons\\%s.png", RmlOverlay_ContentDir(), c.icon);
+        SetImgCached(ui.icon, g_dtCardIconPath[i], iconPath);
+        SetClassCached(ui.root, "static", c.target_tab < 0, g_dtCardClickable[i]);
+    }
+    SetImgCached(g_dtStadiumImg, g_dtStadiumImgPath, cardCount > 0 ? d.stadium_preview_path : L"");
+    // A row of two cards with neither in use collapses (cards 5/6 today), so
+    // the Overlay settings card below gets its space.
+    for (int first = 1; first + 1 < DASH_CARDS; first += 2) {
+        Rml::Element *row = g_dtCard[first].root->GetParentNode();
+        if (row) SetVisible(row, first < cardCount, "flex");
+    }
+
+    DashSetText(g_dtPluginsNote, d.plugins_note);
+    long plugCount = (std::max)(0L, (std::min)((long)DASH_PLUGINS, (long)d.plugin_count));
+    for (int i = 0; i < DASH_PLUGINS; i++) {
+        const DashPlugUi &ui = g_dtPlug[i];
+        bool on = i < plugCount;
+        SetVisible(ui.root, on, "flex");
+        if (!on) continue;
+        const DashPlugin &pl = d.plugins[i];
+        DashSetText(ui.name, pl.name);
+        DashSetLine(ui.info, pl.info);
+        DashSetText(ui.state, pl.state);
+        DashSetTone(ui.dot, pl.tone);
+        DashSetTone(ui.name, pl.tone == DASH_TONE_OK ? DASH_TONE_NORMAL : pl.tone);
+        DashSetTone(ui.state, pl.tone);
+    }
+    long more = (long)d.plugin_total - plugCount;
+    if (more > 0) {
+        wchar_t moreText[16];
+        _snwprintf_s(moreText, 16, _TRUNCATE, L"+%ld", more);
+        DashSetLine(g_dtPlugMore, moreText);
+    } else {
+        DashSetLine(g_dtPlugMore, L"");
+    }
+    DashSetLine(g_dtPluginsEmpty, plugCount == 0 ? d.plugins_empty : L"");
+
+    long feedCount = (std::max)(0L, (std::min)((long)DASH_FEED, (long)d.feed_count));
+    for (int i = 0; i < DASH_FEED; i++) {
+        const DashFeedUi &ui = g_dtFeed[i];
+        bool on = i < feedCount;
+        SetVisible(ui.root, on, "flex");
+        if (!on) continue;
+        DashSetText(ui.time, d.feed[i].time);
+        DashSetText(ui.text, d.feed[i].text);
+        DashSetTone(ui.text, d.feed[i].tone);
+    }
+
+    DashSetText(g_dtModTitle, d.modules_title);
+    long modCount = (std::max)(0L, (std::min)((long)DASH_MODULES, (long)d.module_count));
+    for (int i = 0; i < DASH_MODULES; i++) {
+        const DashModUi &ui = g_dtMod[i];
+        bool on = i < modCount;
+        SetVisible(ui.root, on, "flex");
+        if (!on) continue;
+        const DashModule &m = d.modules[i];
+        DashSetLine(ui.group, m.group);
+        DashSetText(ui.label, m.label);
+        ui.root->SetClass("on", m.on != 0);
+    }
+    DashSetText(g_dtSetTitle, d.settings_title);
+    DashSetText(g_dtOpt[0].label, d.opt_open_label);
+    g_dtOpt[0].root->SetClass("on", d.opt_open_on != 0);
+    DashSetText(g_dtOpt[1].label, d.opt_opacity_label);
+
+    for (int i = 0; i < DASH_PAD_NOTES; i++) {
+        DashSetLine(g_dtPadNote[i], d.pad_notes[i].text);
+        DashSetTone(g_dtPadNote[i], d.pad_notes[i].tone);
+    }
+    for (int i = 0; i < DASH_PADS; i++) {
+        const DashPadUi &ui = g_dtPad[i];
+        const DashPad &pad = d.pads[i];
+        bool on = pad.slot[0] != L'\0';
+        ui.root->SetProperty("visibility", on ? "visible" : "hidden");
+        if (!on) continue;
+        DashSetText(ui.slot, pad.slot);
+        DashSetText(ui.name, pad.name);
+        DashSetLine(ui.info, pad.info);
+        DashSetText(ui.state, pad.state);
+        DashSetTone(ui.root, pad.tone == DASH_TONE_MUTED ? DASH_TONE_MUTED : DASH_TONE_NORMAL);
+        DashSetTone(ui.state, pad.tone);
+    }
+}
+
+// Keyboard/gamepad focus (DashboardShared.focus, Python's DashboardNav):
+// .selected on the focused card or list row only, and a focused list row is
+// scrolled into view inside its .dt-list (Nearest: stepping one row near the
+// middle never re-snaps the list) — same call the stadium picker uses.
+static void DashApplyFocus(long focus) {
+    long zone = focus >= 0 ? focus / 1000 : -1;
+    long row = focus >= 0 ? focus % 1000 : -1;
+    for (int i = 0; i < DASH_CARDS; i++)
+        SetClassCached(g_dtCard[i].root, "selected", zone == DASH_ZONE_CARDS && row == i, g_dtCardSelected[i]);
+    for (int i = 0; i < DASH_PLUGINS; i++)
+        SetClassCached(g_dtPlug[i].root, "selected", zone == DASH_ZONE_PLUGINS && row == i, g_dtPlugSelected[i]);
+    for (int i = 0; i < DASH_FEED; i++)
+        SetClassCached(g_dtFeed[i].root, "selected", zone == DASH_ZONE_FEED && row == i, g_dtFeedSelected[i]);
+    for (int i = 0; i < DASH_MODULES; i++)
+        SetClassCached(g_dtMod[i].root, "selected", zone == DASH_ZONE_MODULES && row == i, g_dtModSelected[i]);
+    for (int i = 0; i < DASH_OPTS; i++)
+        SetClassCached(g_dtOpt[i].root, "selected", zone == DASH_ZONE_SETTINGS && row == i, g_dtOptSelected[i]);
+    Rml::Element *target = nullptr;
+    if (zone == DASH_ZONE_PLUGINS && row >= 0 && row < DASH_PLUGINS) target = g_dtPlug[row].root;
+    else if (zone == DASH_ZONE_FEED && row >= 0 && row < DASH_FEED) target = g_dtFeed[row].root;
+    else if (zone == DASH_ZONE_MODULES && row >= 0 && row < DASH_MODULES) target = g_dtMod[row].root;
+    if (target) {
+        target->ScrollIntoView(Rml::ScrollIntoViewOptions(
+            Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest, Rml::ScrollBehavior::Instant));
+    }
+}
+
+// What A / Enter (or Left/Right) does on the focused Dashboard element — the
+// hint bar's action item (RmlMenu_Sync) follows it.
+enum DashAction { DASH_ACT_NONE = 0, DASH_ACT_OPEN_TAB, DASH_ACT_TOGGLE, DASH_ACT_ADJUST };
+static int DashFocusAction() {
+    if (!g_dashReady) return DASH_ACT_NONE;
+    long focus = RmlOverlay_DashboardFocus();
+    if (focus < 0) return DASH_ACT_NONE;
+    long zone = focus / 1000, row = focus % 1000;
+    if (zone == DASH_ZONE_CARDS)
+        return row < (long)g_dashSnap.card_count && row < DASH_CARDS && g_dashSnap.cards[row].target_tab >= 0
+            ? DASH_ACT_OPEN_TAB : DASH_ACT_NONE;
+    if (zone == DASH_ZONE_MODULES) return DASH_ACT_TOGGLE;
+    if (zone == DASH_ZONE_SETTINGS) return row == 0 ? DASH_ACT_TOGGLE : DASH_ACT_ADJUST;
+    return DASH_ACT_NONE;
+}
+
+// Panel background opacity (DashboardShared.panel_opacity, every tab):
+// #panel keeps menu.rml's colour (#0C101C, alpha D9 = 85%) with the alpha
+// Python asks for; 0 = never written -> menu.rml's own value.
+static void ApplyPanelOpacity() {
+    if (!g_panel) return;
+    long op = RmlOverlay_PanelOpacity();
+    if (op != 0) op = (std::max)((long)DASH_OPACITY_MIN, (std::min)((long)DASH_OPACITY_MAX, op));
+    if (op == g_panelOpacityApplied) return;
+    g_panelOpacityApplied = op;
+    if (op == 0) {
+        g_panel->RemoveProperty("background-color");
+        return;
+    }
+    char colour[16];
+    snprintf(colour, sizeof(colour), "#0C101C%02X", (unsigned)((op * 255 + 50) / 100));
+    g_panel->SetProperty("background-color", colour);
+}
+
+// Shows #dash-tab at (x, y, w, h), panel-local, and keeps it current: pulls a
+// new snapshot when Python published one, then the per-frame bits (crests,
+// score and clock come from the same accessors as the old bottom band; the
+// highlight is DashboardShared.focus, see DashApplyFocus).
+static void SyncDashboardTab(bool active, float x, float y, float w, float h) {
+    if (!g_dashReady) return;
+    SetVisibleCached(g_dashTab, active, "flex", g_dashTabShown);
+    if (!active) {
+        g_dtFocusApplied = LONG_MIN;   // re-apply (and re-scroll) on the way back in
+        return;
+    }
+    SetRectPx(g_dashTab, x, y, w, h);
+    bool fresh = RmlOverlay_DashboardSnapshot(&g_dashSnap, &g_dashSnapSeq);
+    if (fresh) DashApplySnapshot(g_dashSnap);
+    // Opacity slider + its "85%" label follow the shared value (Python echoes
+    // a drag back, and Left/Right on the row change it from Python's side).
+    long op = RmlOverlay_PanelOpacity();
+    if (op <= 0) op = 85;
+    if (op != g_dtOpacityShown) {
+        g_dtOpacityShown = op;
+        char value[16];
+        snprintf(value, sizeof(value), "%ld", op);
+        if (g_dtOpacity->GetAttribute<Rml::String>("value", "") != value) g_dtOpacity->SetAttribute("value", value);
+        snprintf(value, sizeof(value), "%ld%%", op);
+        g_dtOpacityValue->SetInnerRML(value);
+    }
+    long focus = RmlOverlay_DashboardFocus();
+    if (fresh || focus != g_dtFocusApplied) {
+        DashApplyFocus(focus);
+        g_dtFocusApplied = focus;
+    }
+
+    const wchar_t *homePath = RmlOverlay_HomeCrestPath();
+    const wchar_t *awayPath = RmlOverlay_AwayCrestPath();
+    SetImgCached(g_dtHomeCrest, g_dtHomeCrestPath, homePath);
+    SetImgCached(g_dtAwayCrest, g_dtAwayCrestPath, awayPath);
+    // Score and clock only once there is a match context (a crest or a team
+    // name), same rule as the old band's #dash-score.
+    bool scoreOn = homePath[0] || awayPath[0] || g_dashSnap.home_name[0] || g_dashSnap.away_name[0];
+    SetVisibleCached(g_dtScore, scoreOn, "block", g_dtScoreShown);
+    SetVisible(g_dtClock, scoreOn, "block");
+    if (scoreOn) {
+        SetTextCached(g_dtScore, g_dtScoreText, RmlOverlay_ScoreText());
+        SetTextCached(g_dtClock, g_dtClockText, RmlOverlay_MatchTimeText());
+    }
+}
+
 void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     if (!g_menuDoc) return;
 
@@ -1401,7 +1912,12 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     long totalCount = (std::max)((long)itemCount, RmlOverlay_MenuTotalCount());
     long windowBase = (std::max)(0L, RmlOverlay_MenuWindowBase());
     const wchar_t *listHeaderW = RmlOverlay_ListHeader();
-    bool showHeader = listHeaderW && listHeaderW[0] != L'\0';
+    // F12 Dashboard tab: #dash-tab takes the whole content area (everything
+    // between the tab strip and the hint bar), so the list and everything
+    // that hangs off it — wizard header, rows, empty state, spinner,
+    // scrollbar, hero panel and the old bottom dashboard band — stays hidden.
+    const bool dashTab = (activeTab == TAB_DASHBOARD);
+    bool showHeader = !dashTab && listHeaderW && listHeaderW[0] != L'\0';
     // Kits tab, Team Kits editor (see SyncKitEditor): replaces the list, its
     // scrollbar and the hero preview. Gated on TAB_KITS defensively (Python
     // only sets it on that tab, but a stale flag lingering across a fast
@@ -1425,7 +1941,7 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     // the loading-spinner block below, which is the only thing that reacts
     // to it directly; row/empty-state/split-preview visibility below are
     // gated on it too so nothing stale flashes underneath the spinner.
-    bool loading = RmlOverlay_MenuLoading();
+    bool loading = RmlOverlay_MenuLoading() && !dashTab;
 
     float vw = (float)(vpW > 0 ? vpW : 1280);
     float vh = (float)(vpH > 0 ? vpH : 720);
@@ -1646,7 +2162,7 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     // ── Item list (fixed ROW_POOL-row pool; pool slot k = real item scrollOffset+k)
     // Hidden under the Team Kits editor, which takes the list + scrollbar's
     // rect (showSplit is off there, so that is the full content width).
-    SetVisible(g_listArea, !kitEditor, "flex");
+    SetVisible(g_listArea, !kitEditor && !dashTab, "flex");
     SetRectPx(g_listArea, lListX, lAdjListY, adjListW, adjScrollH);
     // Row action hint (A/Enter) tracking — see its positioning block right
     // after this loop. Rows are plain flex-column in-flow (no per-row
@@ -1667,7 +2183,7 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
         g_rowAbsIndex[k] = windowBase + realIndex;
         // !loading: hide every row while a new list is still being computed
         // rather than showing the previous (stale) one under the spinner.
-        bool inWindow = !loading && !kitEditor && (k < visibleRows) && (realIndex < itemCount);
+        bool inWindow = !loading && !kitEditor && !dashTab && (k < visibleRows) && (realIndex < itemCount);
         if (inWindow != g_rowShown[k]) {
             // "flex", not "block": .row lays its optional .row-thumb and
             // .row-text side by side (see menu.rml) — needed for every tab,
@@ -1754,7 +2270,7 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     {
         long targetAbsIndex = (rowHintHoverAbsIndex >= 0) ? rowHintHoverAbsIndex : rowHintSelAbsIndex;
         float targetLocalY = (rowHintHoverAbsIndex >= 0) ? rowHintHoverLocalY : rowHintSelLocalY;
-        bool showRowHint = !showSplit && !kitEditor && targetAbsIndex >= 0;
+        bool showRowHint = !showSplit && !kitEditor && !dashTab && targetAbsIndex >= 0;
         SetVisible(g_rowActionHint, showRowHint, "block");
         if (showRowHint) {
             const float ROW_HINT_SIZE = 20.f;
@@ -1769,7 +2285,7 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     }
 
     // ── Empty state (overlays the same rect as the list area)
-    bool empty = !loading && !kitEditor && (itemCount == 0);
+    bool empty = !loading && !kitEditor && !dashTab && (itemCount == 0);
     SetVisible(g_emptyState, empty, "flex");
     if (empty) SetRectPx(g_emptyState, lListX, lAdjListY, adjListW, adjScrollH);
 
@@ -1791,10 +2307,10 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     }
 
     // ── Scrollbar (none under the Team Kits editor: its 12 rows always fit)
-    SetVisible(g_scrollTrack, !kitEditor, "block");
+    SetVisible(g_scrollTrack, !kitEditor && !dashTab, "block");
     SetRectPx(g_scrollTrack, lScrollX, lAdjListY, SCROLL_W, adjScrollH);
     long maxScrollTotal = (std::max)(0L, totalCount - (long)visibleRows);
-    if (!loading && !kitEditor && maxScrollTotal > 0) {
+    if (!loading && !kitEditor && !dashTab && maxScrollTotal > 0) {
         long realScroll = scrollOffset + windowBase;
         float thumbH = (std::max)(22.f, adjScrollH * ((float)visibleRows / (float)totalCount));
         if (thumbH > adjScrollH) thumbH = adjScrollH;
@@ -1932,7 +2448,14 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
         }
     }
 
-    // ── Dashboard (always visible, independent of tab)
+    // ── F12 Dashboard tab — from just under the tab strip down to the hint
+    // bar, full panel width (same 4px side margins as the list).
+    ApplyPanelOpacity();
+    SyncDashboardTab(dashTab, lListX, lListY, MW - 8.f, (std::max)(1.f, lHintY - 6.f - lListY));
+
+    // ── Dashboard band (every tab except Dashboard, which shows the same
+    // match block itself)
+    SetVisible(g_dashboard, !dashTab, "flex");
     SetRectPx(g_dashboard, lDashX, lDashY, lDashW, DASH_H);
     const wchar_t *homePath = RmlOverlay_HomeCrestPath();
     if (wcscmp(homePath, g_homeCrestPathLoaded) != 0) {
@@ -1989,6 +2512,35 @@ void RmlMenu_Sync(int vpW, int vpH, void *outputWindow) {
     if (wcscmp(keyDir, g_keyIconDirLoaded) != 0 &&
         RmlMenu_LoadIconRow(g_hintKeyIcon1, g_hintKeyIcon2, kKeyHints, kKeyIconFiles, keyDir)) {
         wcscpy_s(g_keyIconDirLoaded, keyDir);
+    }
+    // F12 Dashboard: what the focused element does, next to Close — "Open tab"
+    // (A / Enter) on a card with a tab, "Toggle" (A / Enter) on a module or
+    // the open-on-Dashboard switch, "Adjust" (D-pad / Left Right) on the
+    // opacity slider. Replaces the old "A / click = open its tab" line.
+    {
+        int action = dashTab ? DashFocusAction() : DASH_ACT_NONE;
+        bool on = action != DASH_ACT_NONE;
+        SetVisible(g_hintOpenKey, on && !gamepadMode, "flex");
+        SetVisible(g_hintOpenGp, on && gamepadMode, "flex");
+        if (on) {
+            bool adjust = action == DASH_ACT_ADJUST;
+            if (gamepadMode)
+                SetIconSrcCached(g_hintOpenGpIcon, g_hintOpenGpIconLoaded, MAX_IMG, gpDir,
+                                 kGpIconFiles[adjust ? GP_DPAD : GP_A]);
+            else
+                SetIconSrcCached(g_hintOpenKeyIcon, g_hintOpenKeyIconLoaded, MAX_IMG, keyDir,
+                                 kKeyIconFiles[adjust ? KEY_LEFT : KEY_ENTER]);
+            if (!gamepadMode && adjust)
+                SetIconSrcCached(g_hintOpenKeyIcon2, g_hintOpenKeyIcon2Loaded, MAX_IMG, keyDir, kKeyIconFiles[KEY_RIGHT]);
+            SetVisible(g_hintOpenKeyIcon2, adjust, "block");
+            if (action != g_hintActionShown) {
+                g_hintActionShown = action;
+                const char *text = action == DASH_ACT_OPEN_TAB ? "Open tab"
+                                 : action == DASH_ACT_TOGGLE ? "Toggle" : "Adjust";
+                if (g_hintOpenKeyLabel) g_hintOpenKeyLabel->SetInnerRML(text);
+                if (g_hintOpenGpLabel) g_hintOpenGpLabel->SetInnerRML(text);
+            }
+        }
     }
 
     // Live mouse feed used to be fed into the shared Rml::Context right here

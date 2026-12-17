@@ -46,6 +46,18 @@ from .file_tools import (
     rmlui_icon_path,
 )
 from .d3d_injector import StadiumBrowserState
+from .overlay_dashboard import DashboardCollector, build_dashboard_state, dashboard_module_names
+from .overlay_dashboard_nav import (
+    CARDS as DASH_CARDS_ZONE,
+    MODULES as DASH_MODULES_ZONE,
+    SETTING_OPACITY,
+    SETTING_OPEN_ON_DASHBOARD,
+    SETTINGS as DASH_SETTINGS_ZONE,
+    SETTINGS_ROWS as DASH_SETTINGS_ROWS,
+    DashboardNav,
+)
+from .d3d_injector import _DASH_FEED, _DASH_MODULES, _DASH_PLUGINS, PANEL_OPACITY_DEFAULT, PANEL_OPACITY_STEP
+from .settings_store import snap_panel_opacity
 from .stadium_catalog import (
     assignments_from_ini,
     build_catalog,
@@ -502,6 +514,10 @@ class OverlayMixin:
             )
             if open_team_kits:
                 self._overlay_tab_index = self._overlay_tab_names.index("kits")
+            elif self._d3d_menu_visible and self._overlay_open_on_dashboard() \
+                    and "dashboard" in self._overlay_tab_names:
+                # Dashboard "Overlay" setting: every F12 open starts there.
+                self._overlay_tab_index = self._overlay_tab_names.index("dashboard")
             self.log(
                 f"D3D menu {'opened' if self._d3d_menu_visible else 'closed'}"
                 + (f" on Team Kits via {team_kits_source}" if open_team_kits else "")
@@ -678,7 +694,8 @@ class OverlayMixin:
         # keys are taken (they change the highlighted row, see the block
         # right below); LB/RB still switch tabs.
         if self._d3d_menu_visible:
-            arrows_free = not self._overlay_team_kits_active() and not osk_open
+            arrows_free = (not self._overlay_team_kits_active() and not osk_open
+                           and not self._overlay_on_dashboard())
             tab_left_down = left_shoulder_down or (key_left_down and arrows_free)
             tab_right_down = right_shoulder_down or (key_right_down and arrows_free)
             if left_shoulder_edge or (key_left_edge and arrows_free):
@@ -736,6 +753,21 @@ class OverlayMixin:
             self._overlay_team_kit_art_dirty = False
             if self._overlay_team_kits_active():
                 self._push_team_kit_editor()
+
+        # F12 Dashboard tab: 2D focus (overlay_dashboard_nav.DashboardNav).
+        # Arrow keys, D-pad and left stick move between the cards and into the
+        # plugins / activity lists; right stick, PgUp/PgDn, Home/End and the
+        # wheel scroll the focused list. A fresh Left/Right *key* press at the
+        # grid's edge still switches tab (the keyboard has no LB/RB); LB/RB
+        # always do (block above). The generic list block below never runs
+        # here: the Dashboard publishes no list items.
+        if self._d3d_menu_visible and self._overlay_on_dashboard() and not osk_open:
+            self._sync_dashboard_input(
+                now, gamepad_buttons, gp_edge_buttons, prev_buttons, stick_lx, stick_ly, stick_ry,
+                {"up": key_up_down, "down": key_down_down, "left": key_left_down, "right": key_right_down},
+                {"up": key_up_edge, "down": key_down_edge, "left": key_left_edge, "right": key_right_edge,
+                 "pgup": key_pgup_edge, "pgdn": key_pgdn_edge, "home": key_home_edge, "end": key_end_edge},
+            )
 
         # DPAD up/down: navigate list items (with initial delay + repeat).
         # Not while the Stadiums on-screen keyboard is open: those inputs
@@ -1153,7 +1185,11 @@ class OverlayMixin:
         inj = self._d3d_injector
         if inj is None:
             return
-        self._push_overlay_dashboard(inj)
+        if self._overlay_on_dashboard():
+            # Entering the tab (or a fresh DLL): send the focus again even if
+            # Python thinks the DLL already has it.
+            self._overlay_dashboard_focus_sent = None
+        self._push_overlay_dashboard(inj, force=True)
         # Loading spinner (cgfs16_rmlui_menu.cpp) while this function does its
         # (synchronous, on this same thread) item-list scan below — e.g.
         # discover_stadium_names() for the Stadiums tab, which can take a
@@ -1191,7 +1227,12 @@ class OverlayMixin:
                             return Path(p)
                     return None
 
-                if self._overlay_scope_phase:
+                if self._overlay_on_dashboard():
+                    # No list rows: the Dashboard moves its own 2D focus
+                    # (_sync_dashboard_input), so the list's up/down/wheel
+                    # handling stays off on this tab.
+                    items = []
+                elif self._overlay_scope_phase:
                     tab_name = self._overlay_tab_names[self._overlay_tab_index]
                     scope_options = self._get_scope_options_for_tab(tab_name)
                     items = [label for label, _code in scope_options]
@@ -1285,7 +1326,9 @@ class OverlayMixin:
 
             # Wizard step header shown above the item list
             phase = self._overlay_wizard_phase
-            if self._overlay_scope_phase:
+            if self._overlay_on_dashboard():
+                header = ""
+            elif self._overlay_scope_phase:
                 tab_name = self._overlay_tab_names[self._overlay_tab_index]
                 if tab_name == "kits":
                     header = self.tr("overlay.kits.mode_header")
@@ -1904,6 +1947,9 @@ class OverlayMixin:
         return True
 
     def _activate_overlay_selected_item(self, source: str) -> None:
+        if self._overlay_on_dashboard():
+            self._activate_dashboard_focus(source)
+            return
         if self._overlay_scope_phase:
             tab_name = self._overlay_tab_names[self._overlay_tab_index]
             scope_options = self._get_scope_options_for_tab(tab_name)
@@ -2574,12 +2620,267 @@ class OverlayMixin:
             f"{self.tr('stat.status')}: {_label_text('status', self.display_value('idle'))}",
         ]
 
-    def _push_overlay_dashboard(self, inj) -> None:
+    # F12 Dashboard tab: how often a tick may rebuild + publish its block
+    # (docs/overlay-dashboard.md §4). set_dashboard() also skips unchanged states.
+    _DASHBOARD_PUBLISH_S = 0.5
+
+    def _overlay_on_dashboard(self) -> bool:
+        names = self._overlay_tab_names
+        return bool(names) and 0 <= self._overlay_tab_index < len(names) \
+            and names[self._overlay_tab_index] == "dashboard"
+
+    def _overlay_dashboard_state(self, force: bool = False):
+        """The Dashboard tab's DashboardState, rebuilt at most every
+        _DASHBOARD_PUBLISH_S (force: now). None until a build has worked; a
+        failing build keeps the last good one, so the tab never blanks."""
+        now = time.monotonic()
+        cached = getattr(self, "_overlay_dashboard_cache", None)
+        built_at = getattr(self, "_overlay_dashboard_built_at", None)
+        if not force and cached is not None and built_at is not None \
+                and now - built_at < self._DASHBOARD_PUBLISH_S:
+            return cached
+        self._overlay_dashboard_built_at = now
+        try:
+            collector = getattr(self, "_overlay_dashboard_collector", None)
+            if collector is None:
+                collector = self._overlay_dashboard_collector = DashboardCollector(self)
+            state = build_dashboard_state(collector.collect(), self.tr, self._overlay_tab_names)
+        except Exception as exc:
+            if not getattr(self, "_overlay_dashboard_error_logged", False):
+                self._overlay_dashboard_error_logged = True
+                self.log(f"Overlay dashboard build failed: {exc}")
+            return cached
+        self._overlay_dashboard_error_logged = False
+        self._overlay_dashboard_cache = state
+        self._dashboard_nav().set_counts(
+            len(state.cards), min(len(state.plugins), _DASH_PLUGINS), min(len(state.feed), _DASH_FEED),
+            DASH_SETTINGS_ROWS, min(len(state.modules), _DASH_MODULES),
+        )
+        self._publish_dashboard_focus()
+        return state
+
+    _DASHBOARD_PAGE = 5   # rows per PgUp/PgDn in a dashboard list
+
+    def _dashboard_nav(self) -> DashboardNav:
+        nav = getattr(self, "_overlay_dashboard_nav", None)
+        if nav is None:
+            nav = self._overlay_dashboard_nav = DashboardNav()
+        return nav
+
+    def _publish_dashboard_focus(self, force: bool = False) -> None:
+        """Hand the 2D focus to the DLL (DashboardShared.focus, outside the
+        seqlock) when it changed, so the highlight moves on the same tick."""
+        code = self._dashboard_nav().focus_code
+        if not force and code == getattr(self, "_overlay_dashboard_focus_sent", None):
+            return
+        inj = self._d3d_injector
+        if inj is None:
+            return
+        try:
+            inj.set_dashboard_focus(code)
+        except Exception:
+            return
+        self._overlay_dashboard_focus_sent = code
+
+    def _dashboard_nav_step(self, dx: int, dy: int, source: str, edge_switches_tab: bool = False) -> None:
+        nav = self._dashboard_nav()
+        if dx and nav.focus == (DASH_SETTINGS_ZONE, SETTING_OPACITY):
+            # The opacity row is a slider: Left/Right change it, never leave it.
+            step = PANEL_OPACITY_STEP if dx > 0 else -PANEL_OPACITY_STEP
+            self._set_overlay_panel_opacity(self._overlay_panel_opacity() + step, source)
+            return
+        edge = nav.move(dx, dy)
+        if edge and edge_switches_tab:
+            self._set_overlay_tab(self._overlay_tab_index + edge, f"{source}-edge")
+            # A key still held must not keep cycling tabs on the next tab.
+            self._overlay_tab_ready_at = time.perf_counter() + 0.40
+            return
+        self._publish_dashboard_focus()
+
+    def _dashboard_scroll(self, delta: int) -> None:
+        self._dashboard_nav().scroll(delta)
+        self._publish_dashboard_focus()
+
+    def _sync_dashboard_input(self, now: float, buttons: int, edge_buttons: int, prev_buttons: int,
+                              stick_lx: int, stick_ly: int, stick_ry: int, keys_down: dict, keys_edge: dict) -> None:
+        """One menu tick of Dashboard navigation (see the call site)."""
+        def pad(bit) -> bool:
+            return bool(buttons & bit)
+
+        def pad_edge(bit) -> bool:
+            return bool(edge_buttons & bit) and not bool(prev_buttons & bit)
+
+        deadzone = 9000
+        stick = (0, 0)
+        if max(abs(int(stick_lx)), abs(int(stick_ly))) > deadzone:
+            # Dominant axis only, so a slightly diagonal stick never moves twice.
+            if abs(int(stick_lx)) >= abs(int(stick_ly)):
+                stick = (1 if stick_lx > 0 else -1, 0)
+            else:
+                stick = (0, -1 if stick_ly > 0 else 1)
+        stick_entered = stick != (0, 0) and stick != getattr(self, "_overlay_dash_stick_prev", (0, 0))
+        self._overlay_dash_stick_prev = stick
+
+        dirs = (("up", (0, -1), XINPUT_GAMEPAD_DPAD_UP), ("down", (0, 1), XINPUT_GAMEPAD_DPAD_DOWN),
+                ("left", (-1, 0), XINPUT_GAMEPAD_DPAD_LEFT), ("right", (1, 0), XINPUT_GAMEPAD_DPAD_RIGHT))
+        fresh, fresh_key, held = None, False, (0, 0)
+        for name, vec, bit in dirs:
+            if fresh is None and keys_edge.get(name):
+                fresh, fresh_key = vec, True
+            elif fresh is None and pad_edge(bit):
+                fresh = vec
+            if held == (0, 0) and (keys_down.get(name) or pad(bit)):
+                held = vec
+        if fresh is None and stick_entered:
+            fresh = stick
+        if held == (0, 0):
+            held = stick
+        if fresh is not None:
+            self._dashboard_nav_step(*fresh, "key" if fresh_key else "pad", edge_switches_tab=fresh_key)
+            self._overlay_dash_repeat_at = now + 0.40
+        elif held != (0, 0) and now >= getattr(self, "_overlay_dash_repeat_at", 0.0):
+            self._dashboard_nav_step(*held, "repeat")
+            self._overlay_dash_repeat_at = now + 0.12
+        if not self._overlay_on_dashboard():
+            return   # a key press at the edge just switched tab
+
+        # Right stick: scroll the focused list, faster the further it is pushed.
+        abs_ry = abs(int(stick_ry))
+        if abs_ry > deadzone:
+            if now >= getattr(self, "_overlay_dash_rstick_at", 0.0):
+                norm = min(1.0, float(abs_ry - deadzone) / float(32767 - deadzone))
+                self._dashboard_scroll(-1 if stick_ry > 0 else 1)
+                self._overlay_dash_rstick_at = now + max(0.04, 0.18 - norm * 0.14)
+        else:
+            self._overlay_dash_rstick_at = now
+        if keys_edge.get("pgup"):
+            self._dashboard_scroll(-self._DASHBOARD_PAGE)
+        elif keys_edge.get("pgdn"):
+            self._dashboard_scroll(self._DASHBOARD_PAGE)
+        elif keys_edge.get("home"):
+            self._dashboard_nav().to_start()
+            self._publish_dashboard_focus()
+        elif keys_edge.get("end"):
+            self._dashboard_nav().to_end()
+            self._publish_dashboard_focus()
+        wheel_steps = self._overlay_mouse_wheel_steps
+        if wheel_steps:
+            self._overlay_mouse_wheel_steps = 0
+            self._dashboard_scroll(-wheel_steps)
+
+    def _overlay_open_on_dashboard(self) -> bool:
+        settings = getattr(self, "settings", None)
+        return bool(getattr(settings, "overlay_open_on_dashboard", False))
+
+    def _overlay_panel_opacity(self) -> int:
+        settings = getattr(self, "settings", None)
+        try:
+            return int(settings.overlay_panel_opacity)
+        except Exception:
+            return PANEL_OPACITY_DEFAULT
+
+    def _refresh_overlay_dashboard_now(self) -> None:
+        inj = self._d3d_injector
+        if inj is not None and self._overlay_on_dashboard():
+            self._push_overlay_dashboard(inj, force=True)
+
+    def _set_overlay_panel_opacity(self, percent: int, source: str) -> None:
+        """Dashboard opacity slider / Left-Right on its row: snapped to the
+        step, saved to settings.json (only when it changed) and handed to the
+        DLL at once."""
+        settings = getattr(self, "settings", None)
+        if settings is None:
+            return
+        value = snap_panel_opacity(int(percent))
+        if value != self._overlay_panel_opacity():
+            settings.overlay_panel_opacity = value
+            self.log(f"Overlay panel opacity -> {value}% via {source}")
+        inj = self._d3d_injector
+        if inj is not None:
+            try:
+                inj.set_panel_opacity(value)
+            except Exception:
+                pass
+
+    def _toggle_overlay_open_on_dashboard(self, source: str) -> None:
+        settings = getattr(self, "settings", None)
+        if settings is None:
+            return
+        settings.overlay_open_on_dashboard = not settings.overlay_open_on_dashboard
+        self.log(f"Overlay 'always open on Dashboard' -> {settings.overlay_open_on_dashboard} via {source}")
+        self._refresh_overlay_dashboard_now()
+
+    def _toggle_dashboard_module(self, index: int, source: str) -> None:
+        """Modules panel row: the same switch as the Tk Modules card —
+        flips its Tk var and calls the handler the Tk checkbox calls
+        (settings.ini [Modules]; DiscordRPC also connects/disconnects)."""
+        names = dashboard_module_names()
+        if not 0 <= index < len(names):
+            return
+        name = names[index]
+        var = (getattr(self, "module_vars", None) or {}).get(name)
+        if var is None:
+            self.log(f"Overlay dashboard: module {name} has no switch yet, not toggled")
+            return
+        enabled = not bool((getattr(self, "module_states", None) or {}).get(name, var.get()))
+        var.set(enabled)
+        try:
+            if name == "DiscordRPC":
+                self._toggle_discord_rpc()
+            else:
+                self._on_module_toggle(name, var)
+        except Exception as exc:
+            self.log(f"Overlay dashboard: toggling module {name} failed: {exc}")
+            return
+        self.log(f"Overlay dashboard: module {name} {'enabled' if enabled else 'disabled'} via {source}")
+        self._refresh_overlay_dashboard_now()
+
+    def _activate_dashboard_focus(self, source: str) -> None:
+        """A / Enter (or a click) on the focused Dashboard element."""
+        nav = self._dashboard_nav()
+        if nav.focus_code < 0:
+            return
+        zone, row = nav.focus
+        if zone == DASH_CARDS_ZONE:
+            self._activate_dashboard_card(row, source)
+        elif zone == DASH_SETTINGS_ZONE and row == SETTING_OPEN_ON_DASHBOARD:
+            self._toggle_overlay_open_on_dashboard(source)
+        elif zone == DASH_MODULES_ZONE:
+            self._toggle_dashboard_module(row, source)
+
+    def _activate_dashboard_card(self, index: int, source: str) -> None:
+        """A on a card (or a click on it): open the tab its asset lives in.
+        Cards with no tab (target_tab -1, e.g. chants) do nothing."""
+        state = getattr(self, "_overlay_dashboard_cache", None)
+        if state is None or not 0 <= index < len(state.cards):
+            return
+        target = state.cards[index].target_tab
+        if not 0 <= target < len(self._overlay_tab_names):
+            return
+        self.log(f"Overlay dashboard card {index} -> {self._overlay_tab_names[target]} via {source}")
+        self._set_overlay_tab(target, f"dashboard-{source}")
+
+    def _push_overlay_dashboard(self, inj, force: bool = False) -> None:
         """Refresh both the generic dashboard stat-line list and the compact
         score/time text shown next to the team crests (see #dash-score in
         menu.rml) — called every ~80ms tick while the menu is open
         (_sync_d3d_menu_input) and once more right after a tab/wizard-step
-        change (_update_menu_content)."""
+        change (_update_menu_content). On the Dashboard tab it also publishes
+        that tab's block (rate-limited, see _overlay_dashboard_state)."""
+        if self._overlay_on_dashboard():
+            state = self._overlay_dashboard_state(force=force)
+            if state is not None:
+                try:
+                    inj.set_dashboard(state)
+                except Exception:
+                    pass
+        try:
+            # Every tab: the panel background follows the saved opacity
+            # (the setter only writes when the block differs, e.g. a freshly
+            # injected DLL).
+            inj.set_panel_opacity(self._overlay_panel_opacity())
+        except Exception:
+            pass
         try:
             inj.set_dashboard_content(self._build_overlay_dashboard_lines())
         except Exception:
@@ -3082,6 +3383,29 @@ class OverlayMixin:
             self._toggle_movie_mute()
         elif kind in (12, 13, 14, 15):  # Stadiums country strip / search / on-screen keyboard
             self._handle_stadium_browser_event(kind, index)
+        elif kind == 16 and self._overlay_on_dashboard():
+            # dash_card — a click on a Dashboard card (index = card slot):
+            # focus it and open its tab at once, a card is a button.
+            nav = self._dashboard_nav()
+            nav.focus_on(DASH_CARDS_ZONE, index)
+            if nav.card == index:
+                self._publish_dashboard_focus()
+                self._activate_dashboard_card(index, "click")
+        elif kind == 17 and self._overlay_on_dashboard():
+            # dash_row — a click on a list / settings row: index = zone * 1000
+            # + row (same code as DashboardShared.focus). Focuses it; a module
+            # row or the "always open on Dashboard" row is also toggled, like
+            # the Tk switches (plugins / activity rows are read-only).
+            nav = self._dashboard_nav()
+            nav.focus_on(index // 1000, index % 1000)
+            self._publish_dashboard_focus()
+            if nav.focus_code == index and (
+                    index // 1000 == DASH_MODULES_ZONE
+                    or index == DASH_SETTINGS_ZONE * 1000 + SETTING_OPEN_ON_DASHBOARD):
+                self._activate_dashboard_focus("click")
+        elif kind == 18 and self._overlay_on_dashboard():
+            # dash_opacity — the opacity slider moved (index = its value, %).
+            self._set_overlay_panel_opacity(index, "slider")
         elif kind in (9, 10, 11) and self._overlay_team_kits_active() and self._overlay_team_kit_rows:
             # Team Kits editor (#kit-editor): 9 = a row clicked (index = its
             # flat index, side * rows + row — the list's own numbering),

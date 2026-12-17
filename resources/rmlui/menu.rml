@@ -799,6 +799,9 @@ body {
 .hint-item.hint-close {
     transition: background-color 0.2s sine-in-out;
 }
+/* F12 Dashboard only: "Open tab" (A / Enter) while a card with a tab is
+   focused — RmlMenu_Sync shows it. */
+.hint-item.hint-open { display: none; }
 .hint-item.hint-close:hover {
     background-color: #FFFFFF26;
 }
@@ -1058,6 +1061,372 @@ body {
     width: 26px;
     height: 26px;
 }
+/* F12 Dashboard tab (#dash-tab, tab0): fills the content area below the tab
+   strip; SyncDashboardTab (cgfs16_rmlui_menu.cpp) positions the root with
+   SetRectPx and fills every id from DashboardShared. Inside it is plain flex:
+   RmlUi has no CSS grid, so the asset "grid" is three static rows of two.
+   Colours follow the rest of this file; tones and badges are classes. */
+#dash-tab {
+    display: none;
+    position: absolute;
+    flex-direction: column;
+    row-gap: 10px;
+}
+#dt-cols {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0px;
+    flex-direction: row;
+    column-gap: 12px;
+}
+.dt-col {
+    display: flex;
+    flex-direction: column;
+    row-gap: 10px;
+    min-width: 0px;
+    min-height: 0px;
+}
+#dt-col-left { flex: 0 0 31%; }
+#dt-col-mid { flex: 1 1 0%; }
+#dt-col-right { flex: 0 0 28%; }
+.dt-card {
+    display: flex;
+    flex-direction: column;
+    row-gap: 6px;
+    box-sizing: border-box;
+    padding: 10px 14px;
+    background-color: #FFFFFF08;
+    border: 1px #FFFFFF14;
+    border-radius: 12px;
+    overflow: hidden;
+    min-height: 0px;
+}
+.dt-grow { flex: 1 1 0%; }
+.dt-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    column-gap: 8px;
+    flex-shrink: 0;
+}
+.dt-title {
+    display: block;
+    flex-shrink: 0;
+    font-family: "Teko";
+    font-weight: 600;
+    font-size: 21px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: #8B9BB4FF;
+}
+.dt-sub {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0px;
+    text-align: right;
+    font-size: 15px;
+    color: #8B9BB4FF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#dt-status-line {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    column-gap: 8px;
+    flex-shrink: 0;
+    font-size: 16px;
+}
+#dt-status-dot { display: block; width: 9px; height: 9px; border-radius: 5px; flex-shrink: 0; background-color: #8B9BB4FF; }
+#dt-status-text { display: block; color: #D6E0F0FF; }
+#dt-status-detail { display: block; flex: 1 1 auto; text-align: right; color: #8B9BB4FF; }
+.dt-score-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+}
+.dt-team {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    row-gap: 4px;
+    width: 34%;
+    min-width: 0px;
+}
+.dt-crest { display: none; width: 64px; height: 64px; }
+.dt-team-name {
+    display: block;
+    max-width: 100%;
+    font-size: 16px;
+    color: #FFFFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dt-score { display: flex; flex-direction: column; align-items: center; }
+#dt-score {
+    display: block;
+    font-family: "Teko";
+    font-weight: 700;
+    font-size: 54px;
+    line-height: 1;
+    color: #FFFFFFFF;
+}
+#dt-clock {
+    display: block;
+    font-family: "Teko";
+    font-weight: 600;
+    font-size: 21px;
+    letter-spacing: 1.5px;
+    color: #00F2FEFF;
+}
+.dt-foot {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    flex-shrink: 0;
+    padding-top: 6px;
+    border-top: 1px #FFFFFF14;
+    font-size: 15px;
+    color: #8B9BB4FF;
+}
+.dt-srow { display: none; flex-direction: column; row-gap: 4px; flex-shrink: 0; }
+.dt-srow-line { display: flex; flex-direction: row; justify-content: space-between; column-gap: 10px; font-size: 17px; }
+.dt-srow-label { display: block; flex-shrink: 0; color: #8B9BB4FF; }
+.dt-srow-value {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0px;
+    text-align: right;
+    color: #FFFFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dt-bar { display: none; height: 7px; border-radius: 4px; background-color: #FFFFFF14; }
+.dt-bar-fill { display: block; height: 7px; border-radius: 4px; background-color: #FFCC55FF; }
+.dt-bar.tone-ok .dt-bar-fill { background-color: #3DDC97FF; }
+/* Asset cards: card 0 (stadium) is wide with a preview, 1..6 two per row. */
+.dt-asset {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    column-gap: 12px;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    background-color: #FFFFFF08;
+    border: 1px #FFFFFF14;
+    border-radius: 12px;
+    min-width: 0px;
+    overflow: hidden;
+}
+.dt-asset:hover { background-color: #4FACFE14; border: 1px #4FACFE80; }
+.dt-asset.selected { background-color: #00F2FE14; border: 1px #00F2FEB3; }
+.dt-asset.static:hover { background-color: #FFFFFF08; border: 1px #FFFFFF14; }
+.dt-asset-big { flex: 0 0 auto; height: 132px; align-items: stretch; }
+.dt-asset-row { display: flex; flex-direction: row; column-gap: 10px; flex: 1 1 0%; min-height: 0px; }
+.dt-asset-row .dt-asset { flex: 1 1 0%; }
+.dt-prev-wrap {
+    display: flex;
+    flex: 0 0 auto;
+    width: 196px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    overflow: hidden;
+    decorator: vertical-gradient(#22304AFF #0E3B2AFF);
+}
+.dt-prev { display: none; max-width: 100%; max-height: 100%; }
+.dt-asset-text { display: flex; flex: 1 1 auto; flex-direction: column; row-gap: 4px; min-width: 0px; }
+.dt-asset-head { display: flex; flex-direction: row; align-items: center; column-gap: 8px; }
+.dt-icon { display: none; width: 22px; height: 22px; flex-shrink: 0; }
+.dt-asset-label {
+    display: block;
+    font-family: "Teko";
+    font-weight: 600;
+    font-size: 19px;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: #8B9BB4FF;
+}
+.dt-badge {
+    display: none;
+    padding: 0px 7px;
+    border-radius: 9px;
+    font-size: 13px;
+    background-color: #FFFFFF14;
+    color: #8B9BB4FF;
+}
+.dt-badge.badge-team { background-color: #4FACFE26; color: #7CC4FFFF; }
+.dt-badge.badge-tour { background-color: #B37BFF26; color: #C9A2FFFF; }
+.dt-badge.badge-round { background-color: #FFCC5526; color: #FFD98AFF; }
+.dt-badge.badge-kit { background-color: #FF084426; color: #FF8FA6FF; }
+.dt-asset-value {
+    display: block;
+    font-size: 19px;
+    color: #FFFFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dt-asset-big .dt-asset-value { font-family: "Teko"; font-size: 30px; line-height: 1.1; }
+.dt-asset-detail { display: block; font-size: 14px; color: #8B9BB4FF; }
+/* Plugins / activity: the whole list sits in a .dt-list that scrolls
+   natively (overflow-y: auto, like the stadium picker's #list); the DLL
+   scrolls the focused row into view. Its scrollbar is styled after the
+   Stadiums tab's own track/thumb (#scrollbar-track / #scrollbar-thumb). */
+.dt-list {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+.dt-list scrollbarvertical { width: 12px; }
+.dt-list scrollbarvertical slidertrack {
+    background-color: #0E1522CC;
+    border-radius: 6px;
+}
+.dt-list scrollbarvertical sliderbar {
+    background-color: #4FACFEFF;
+    border-radius: 6px;
+    min-height: 22px;
+}
+.dt-list scrollbarvertical sliderarrowdec, .dt-list scrollbarvertical sliderarrowinc { height: 0px; }
+.dt-plug:hover, .dt-feed:hover { background-color: #4FACFE1F; }
+.dt-plug.selected, .dt-feed.selected {
+    background-color: #00F2FE29;
+    border-left: 3px #00F2FEFF;
+}
+.dt-plug { display: none; flex-direction: row; align-items: center; column-gap: 10px; flex-shrink: 0; padding: 3px 6px; border-top: 1px #FFFFFF0F; border-radius: 4px; }
+.dt-dot { display: block; width: 9px; height: 9px; border-radius: 5px; flex-shrink: 0; background-color: #D6E0F0FF; }
+.dt-plug-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0px; }
+.dt-plug-name, .dt-plug-info {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dt-plug-name { font-size: 16px; color: #FFFFFFFF; }
+.dt-plug-info { font-size: 13px; color: #8B9BB4FF; }
+.dt-plug-state { display: block; flex-shrink: 0; font-size: 13px; color: #D6E0F0FF; }
+.dt-more, .dt-empty { display: none; font-size: 14px; color: #8B9BB4FF; }
+.dt-feed { display: none; flex-direction: row; column-gap: 10px; flex-shrink: 0; font-size: 15px; padding: 2px 6px; border-radius: 4px; }
+.dt-feed-time { display: block; flex-shrink: 0; width: 42px; color: #8B9BB4FF; }
+.dt-feed-text { display: block; flex: 1 1 auto; min-width: 0px; color: #D6E0F0FF; }
+/* Modules panel (left column) and Overlay settings card (centre column).
+   A row's switch is green with the knob on the right while .on. */
+.dt-mod { display: none; flex-direction: column; flex-shrink: 0; padding: 2px 6px; border-radius: 4px; }
+.dt-mod-group {
+    display: none;
+    padding-top: 6px;
+    padding-bottom: 2px;
+    font-size: 13px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #4FACFEFF;
+}
+.dt-mod-line, .dt-opt { display: flex; flex-direction: row; align-items: center; column-gap: 10px; }
+.dt-mod-label, .dt-opt-label {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0px;
+    font-size: 16px;
+    color: #8B9BB4FF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dt-mod.on .dt-mod-label, .dt-opt-label { color: #D6E0F0FF; }
+.dt-opt { flex-shrink: 0; padding: 4px 6px; border-radius: 4px; }
+.dt-mod:hover, .dt-opt:hover { background-color: #4FACFE1F; }
+.dt-mod.selected, .dt-opt.selected {
+    background-color: #00F2FE29;
+    border-left: 3px #00F2FEFF;
+}
+.dt-switch { display: block; flex-shrink: 0; width: 34px; height: 18px; border-radius: 9px; background-color: #FFFFFF26; }
+.dt-knob { display: block; width: 14px; height: 14px; margin: 2px; border-radius: 7px; background-color: #8B9BB4FF; }
+.dt-mod.on .dt-switch, .dt-opt.on .dt-switch { background-color: #3DDC9766; }
+.dt-mod.on .dt-knob, .dt-opt.on .dt-knob { margin-left: 18px; background-color: #3DDC97FF; }
+#dt-settings { flex-shrink: 0; }
+#dt-mod-list { row-gap: 1px; }
+/* RmlUi <input type="range">: WidgetSlider builds slidertrack / sliderbar /
+   sliderarrowdec / sliderarrowinc inside it (arrows hidden here). */
+#dt-opacity { display: block; flex: 0 0 180px; height: 18px; }
+#dt-opacity slidertrack { height: 6px; margin-top: 6px; border-radius: 3px; background-color: #0E1522CC; }
+#dt-opacity sliderbar {
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    margin-left: -8px;
+    margin-right: -8px;
+    border-radius: 8px;
+    background-color: #4FACFEFF;
+}
+#dt-opacity sliderbar:hover, #dt-opacity sliderbar:active { background-color: #00F2FEFF; }
+#dt-opacity sliderarrowdec, #dt-opacity sliderarrowinc { width: 0px; height: 0px; }
+.dt-opt-value { display: block; flex-shrink: 0; width: 44px; text-align: right; font-size: 15px; color: #FFFFFFFF; }
+/* Gamepads band */
+#dt-pads {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: row;
+    column-gap: 10px;
+    height: 84px;
+    padding-top: 10px;
+    border-top: 1px #FFFFFF14;
+}
+.dt-pads-side { display: flex; flex: 0 0 140px; flex-direction: column; justify-content: center; row-gap: 4px; }
+.dt-note { display: none; font-size: 14px; color: #8B9BB4FF; }
+.dt-pad {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: row;
+    align-items: center;
+    column-gap: 12px;
+    min-width: 0px;
+    padding: 6px 12px;
+    border-radius: 12px;
+    background-color: #4FACFE12;
+    border: 1px #4FACFE55;
+}
+.dt-pad.tone-muted { background-color: #FFFFFF05; border: 1px #FFFFFF14; }
+.dt-pad-slot {
+    display: block;
+    flex-shrink: 0;
+    width: 34px;
+    font-family: "Teko";
+    font-weight: 700;
+    font-size: 30px;
+    color: #00F2FEFF;
+}
+.dt-pad.tone-muted .dt-pad-slot { color: #8B9BB4FF; }
+.dt-pad-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0px; }
+.dt-pad-name, .dt-pad-info, .dt-pad-state {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dt-pad-name { font-size: 16px; color: #FFFFFFFF; }
+.dt-pad-info { font-size: 13px; color: #8B9BB4FF; }
+.dt-pad-state { font-size: 13px; color: #D6E0F0FF; }
+/* Tones (DASH_TONE_*): text colour, or dot colour on .dt-dot. */
+.tone-ok { color: #3DDC97FF; }
+.tone-warn { color: #FFCC55FF; }
+.tone-muted { color: #8B9BB4FF; }
+.tone-accent { color: #00F2FEFF; }
+.dt-dot.tone-ok, #dt-status-dot.tone-ok { background-color: #3DDC97FF; }
+.dt-dot.tone-warn, #dt-status-dot.tone-warn { background-color: #FFCC55FF; }
+.dt-dot.tone-muted, #dt-status-dot.tone-muted { background-color: #8B9BB466; }
+.dt-dot.tone-accent, #dt-status-dot.tone-accent { background-color: #00F2FEFF; }
+.dt-plug-name.tone-muted { color: #8B9BB4FF; }
+.dt-plug-name.tone-warn { color: #FFCC55FF; }
 </style>
 </head>
 <body>
@@ -1067,11 +1436,12 @@ body {
 <div id="brand-title"><span class="brand-label">CGFS</span><span class="brand-badge">PYTHON PORT</span></div>
 <div id="tabstrip">
 <div id="tab-glider"></div>
-<div id="tab0" class="tab"><div class="tab-label">Scoreboards</div></div>
-<div id="tab1" class="tab"><div class="tab-label">Stadiums</div></div>
-<div id="tab2" class="tab"><div class="tab-label">Movies</div></div>
-<div id="tab3" class="tab"><div class="tab-label">TV Logos</div></div>
-<div id="tab4" class="tab"><div class="tab-label">Kits</div></div>
+<div id="tab0" class="tab"><div class="tab-label">Dashboard</div></div>
+<div id="tab1" class="tab"><div class="tab-label">Scoreboards</div></div>
+<div id="tab2" class="tab"><div class="tab-label">Stadiums</div></div>
+<div id="tab3" class="tab"><div class="tab-label">Movies</div></div>
+<div id="tab4" class="tab"><div class="tab-label">TV Logos</div></div>
+<div id="tab5" class="tab"><div class="tab-label">Kits</div></div>
 </div>
 <img id="tab-hint-l"/>
 <img id="tab-hint-r"/>
@@ -1403,6 +1773,149 @@ body {
 </div>
 </div>
 </div>
+<div id="dash-tab">
+<div id="dt-cols">
+<div id="dt-col-left" class="dt-col">
+<div id="dt-status-line"><div id="dt-status-dot"></div><div id="dt-status-text"></div><div id="dt-status-detail"></div></div>
+<div id="dt-match" class="dt-card">
+<div class="dt-head"><div id="dt-title0" class="dt-title"></div><div id="dt-match-title" class="dt-sub"></div></div>
+<div class="dt-score-row">
+<div class="dt-team"><img id="dt-home-crest" class="dt-crest"/><div id="dt-home-name" class="dt-team-name"></div></div>
+<div class="dt-score"><div id="dt-score"></div><div id="dt-clock"></div></div>
+<div class="dt-team"><img id="dt-away-crest" class="dt-crest"/><div id="dt-away-name" class="dt-team-name"></div></div>
+</div>
+<div class="dt-foot"><div id="dt-foot-l"></div><div id="dt-foot-r"></div></div>
+</div>
+<div id="dt-state" class="dt-card">
+<div class="dt-head"><div id="dt-title1" class="dt-title"></div></div>
+<div id="dt-srow0" class="dt-srow"><div class="dt-srow-line"><div class="dt-srow-label"></div><div class="dt-srow-value"></div></div><div class="dt-bar"><div class="dt-bar-fill"></div></div></div>
+<div id="dt-srow1" class="dt-srow"><div class="dt-srow-line"><div class="dt-srow-label"></div><div class="dt-srow-value"></div></div><div class="dt-bar"><div class="dt-bar-fill"></div></div></div>
+<div id="dt-srow2" class="dt-srow"><div class="dt-srow-line"><div class="dt-srow-label"></div><div class="dt-srow-value"></div></div><div class="dt-bar"><div class="dt-bar-fill"></div></div></div>
+<div id="dt-srow3" class="dt-srow"><div class="dt-srow-line"><div class="dt-srow-label"></div><div class="dt-srow-value"></div></div><div class="dt-bar"><div class="dt-bar-fill"></div></div></div>
+<div id="dt-srow4" class="dt-srow"><div class="dt-srow-line"><div class="dt-srow-label"></div><div class="dt-srow-value"></div></div><div class="dt-bar"><div class="dt-bar-fill"></div></div></div>
+<div id="dt-srow5" class="dt-srow"><div class="dt-srow-line"><div class="dt-srow-label"></div><div class="dt-srow-value"></div></div><div class="dt-bar"><div class="dt-bar-fill"></div></div></div>
+</div>
+<div id="dt-modules" class="dt-card dt-grow">
+<div class="dt-head"><div id="dt-mod-title" class="dt-title"></div></div>
+<div id="dt-mod-list" class="dt-list">
+<div id="dt-mod0" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod1" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod2" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod3" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod4" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod5" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod6" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod7" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod8" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod9" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod10" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod11" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod12" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod13" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod14" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod15" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod16" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod17" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod18" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod19" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod20" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod21" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod22" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+<div id="dt-mod23" class="dt-mod"><div class="dt-mod-group"></div><div class="dt-mod-line"><div class="dt-mod-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div></div>
+</div>
+</div>
+</div>
+<div id="dt-col-mid" class="dt-col">
+<div class="dt-head"><div id="dt-title2" class="dt-title"></div></div>
+<div id="dt-card0" class="dt-asset dt-asset-big"><div class="dt-prev-wrap"><img id="dt-stadium-img" class="dt-prev"/></div><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div>
+<div class="dt-asset-row"><div id="dt-card1" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div><div id="dt-card2" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div></div>
+<div class="dt-asset-row"><div id="dt-card3" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div><div id="dt-card4" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div></div>
+<div class="dt-asset-row"><div id="dt-card5" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div><div id="dt-card6" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div></div>
+<div id="dt-settings" class="dt-card">
+<div class="dt-head"><div id="dt-set-title" class="dt-title"></div></div>
+<div id="dt-opt0" class="dt-opt"><div class="dt-opt-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div>
+<div id="dt-opt1" class="dt-opt"><div class="dt-opt-label"></div><input id="dt-opacity" type="range" min="40" max="100" step="5" value="85"/><div id="dt-opacity-value" class="dt-opt-value"></div></div>
+</div>
+</div>
+<div id="dt-col-right" class="dt-col">
+<div id="dt-plugins" class="dt-card dt-grow">
+<div class="dt-head"><div id="dt-title3" class="dt-title"></div><div id="dt-plugins-note" class="dt-sub"></div></div>
+<div id="dt-plug-list" class="dt-list">
+<div id="dt-plug0" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug1" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug2" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug3" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug4" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug5" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug6" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug7" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug8" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug9" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug10" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug11" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug12" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug13" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug14" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug15" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug16" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug17" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug18" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug19" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug20" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug21" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug22" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug23" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug24" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug25" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug26" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug27" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug28" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug29" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug30" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+<div id="dt-plug31" class="dt-plug"><div class="dt-dot"></div><div class="dt-plug-text"><div class="dt-plug-name"></div><div class="dt-plug-info"></div></div><div class="dt-plug-state"></div></div>
+</div>
+<div id="dt-plug-more" class="dt-more"></div>
+<div id="dt-plugins-empty" class="dt-empty"></div>
+</div>
+<div id="dt-activity" class="dt-card dt-grow">
+<div class="dt-head"><div id="dt-title4" class="dt-title"></div></div>
+<div id="dt-feed-list" class="dt-list">
+<div id="dt-feed0" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed1" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed2" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed3" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed4" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed5" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed6" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed7" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed8" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed9" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed10" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed11" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed12" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed13" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed14" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed15" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed16" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed17" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed18" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed19" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed20" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed21" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed22" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+<div id="dt-feed23" class="dt-feed"><div class="dt-feed-time"></div><div class="dt-feed-text"></div></div>
+</div>
+</div>
+</div>
+</div>
+<div id="dt-pads">
+<div class="dt-pads-side"><div id="dt-title5" class="dt-title"></div><div id="dt-padnote0" class="dt-note"></div><div id="dt-padnote1" class="dt-note"></div></div>
+<div id="dt-pad0" class="dt-pad"><div class="dt-pad-slot"></div><div class="dt-pad-text"><div class="dt-pad-name"></div><div class="dt-pad-info"></div><div class="dt-pad-state"></div></div></div>
+<div id="dt-pad1" class="dt-pad"><div class="dt-pad-slot"></div><div class="dt-pad-text"><div class="dt-pad-name"></div><div class="dt-pad-info"></div><div class="dt-pad-state"></div></div></div>
+<div id="dt-pad2" class="dt-pad"><div class="dt-pad-slot"></div><div class="dt-pad-text"><div class="dt-pad-name"></div><div class="dt-pad-info"></div><div class="dt-pad-state"></div></div></div>
+<div id="dt-pad3" class="dt-pad"><div class="dt-pad-slot"></div><div class="dt-pad-text"><div class="dt-pad-name"></div><div class="dt-pad-info"></div><div class="dt-pad-state"></div></div></div>
+</div>
+</div>
 <div id="dashboard">
 <div id="dash-text-col">
 <div id="dash0" class="dashline"></div>
@@ -1428,11 +1941,13 @@ body {
 <div id="hint-key-row" class="hint-row">
 <div id="hintkey0" class="hint-item"><div class="icons"><img class="icon1"/><img class="icon2"/></div><div class="label"></div></div>
 <div id="hintkey1" class="hint-item"><div class="icons"><img class="icon1"/><img class="icon2"/></div><div class="label"></div></div>
+<div id="hintkey-open" class="hint-item hint-open"><div class="icons"><img class="icon1"/><img class="icon2"/></div><div class="label">Open tab</div></div>
 <div id="hintkey2" class="hint-item hint-close"><div class="icons"><img class="icon1"/><img class="icon2"/></div><div class="label"></div></div>
 </div>
 <div id="hint-gp-row" class="hint-row">
 <div id="hintgp0" class="hint-item"><div class="icons"><img class="icon1"/><img class="icon2"/></div><div class="label"></div></div>
 <div id="hintgp1" class="hint-item"><div class="icons"><img class="icon1"/><img class="icon2"/></div><div class="label"></div></div>
+<div id="hintgp-open" class="hint-item hint-open"><div class="icons"><img class="icon1"/></div><div class="label">Open tab</div></div>
 <div id="hintgp2" class="hint-item hint-close"><div class="icons"><img class="icon1"/><img class="icon2"/></div><div class="label"></div></div>
 </div>
 <div id="resize-grip"></div>

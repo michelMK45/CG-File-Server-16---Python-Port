@@ -3,6 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .d3d_injector import (
+    PANEL_OPACITY_DEFAULT,
+    PANEL_OPACITY_MAX,
+    PANEL_OPACITY_MIN,
+    PANEL_OPACITY_STEP,
+)
 from .input_bindings import InputBindings
 from .substitution_runtime import SUBSTITUTION_MAX, SUBSTITUTION_MIN
 
@@ -18,6 +24,11 @@ from .substitution_runtime import SUBSTITUTION_MAX, SUBSTITUTION_MIN
 UI_ZOOM_DEFAULT = 1.15
 UI_ZOOM_MIN = round(UI_ZOOM_DEFAULT * 0.8, 4)
 UI_ZOOM_MAX = round(UI_ZOOM_DEFAULT * 1.6, 4)
+
+
+def snap_panel_opacity(value: int) -> int:
+    value = max(PANEL_OPACITY_MIN, min(value, PANEL_OPACITY_MAX))
+    return PANEL_OPACITY_MIN + round((value - PANEL_OPACITY_MIN) / PANEL_OPACITY_STEP) * PANEL_OPACITY_STEP
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -44,6 +55,10 @@ class SettingsStore:
         # does not expose it yet.
         "SHOW_STADIUM_LOADING_NOTIFICATION": True,
         "SHOW_OVERLAY": True,
+        # F12 Dashboard "Overlay" settings (overlay-dashboard.md): open the menu
+        # on the Dashboard every time, and the panel background opacity (%).
+        "OVERLAY_OPEN_ON_DASHBOARD": False,
+        "OVERLAY_PANEL_OPACITY": PANEL_OPACITY_DEFAULT,
         # Settings > Overlay, "Inject overlay into FIFA": off = cgfs16_overlay.dll is never
         # loaded into fifa16.exe (no F12 menu, toasts, kit carousel, stadium notice or in-game
         # stadium picker; the Overlay card greys those switches out). For machines where FIFA closes a few
@@ -165,6 +180,28 @@ class SettingsStore:
     @show_overlay.setter
     def show_overlay(self, value: bool) -> None:
         self.data["SHOW_OVERLAY"] = bool(value)
+        self.save()
+
+    @property
+    def overlay_open_on_dashboard(self) -> bool:
+        return bool(self.data.get("OVERLAY_OPEN_ON_DASHBOARD", False))
+
+    @overlay_open_on_dashboard.setter
+    def overlay_open_on_dashboard(self, value: bool) -> None:
+        self.data["OVERLAY_OPEN_ON_DASHBOARD"] = bool(value)
+        self.save()
+
+    @property
+    def overlay_panel_opacity(self) -> int:
+        try:
+            value = int(self.data.get("OVERLAY_PANEL_OPACITY", PANEL_OPACITY_DEFAULT))
+        except (TypeError, ValueError):
+            return PANEL_OPACITY_DEFAULT
+        return snap_panel_opacity(value)
+
+    @overlay_panel_opacity.setter
+    def overlay_panel_opacity(self, value: int) -> None:
+        self.data["OVERLAY_PANEL_OPACITY"] = snap_panel_opacity(int(value))
         self.save()
 
     @property

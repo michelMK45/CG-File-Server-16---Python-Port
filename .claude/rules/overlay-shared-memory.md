@@ -18,7 +18,11 @@ F12 overlay / D3D11 DLL. Read `docs/overlay-d3d.md`; for any key/mouse/gamepad i
   changes "offline-tested".
 - The `WH_KEYBOARD_LL` hook is installed ONLY while the menu/picker is open; never make it permanent
   (FIFA menus become sluggish). A key-up goes where its key-down went.
-- Overlay-wizard strings are hardcoded English (not routed through locales); dashboard cap is
-  `MAX_DASH_ITEMS` = 10 lines.
+- Overlay-wizard strings are hardcoded English (not routed through locales); the old bottom
+  dashboard band's cap is `MAX_DASH_ITEMS` = 10 lines. The Dashboard *tab* is a separate block
+  (`cgfs16_dashboard_shared.h`, seqlock; `docs/overlay-dashboard.md`).
+- Tab order is one list in three places: `app.py` `_overlay_tab_names` = C++ `TAB_*`/`NUM_MENU_TABS`
+  (`cgfs16_rmlui_menu.cpp`) = `menu.rml` `#tab0..N` (`tests/test_overlay_dashboard_tab.py` checks).
+  Python code addresses tabs by name, never by number.
 - Timing bugs here: reproduce with a real-threaded harness (fake `user32.GetAsyncKeyState`, real poll
   thread) before concluding; check the DLL log `%TEMP%\cgfs16_overlay.log` first.

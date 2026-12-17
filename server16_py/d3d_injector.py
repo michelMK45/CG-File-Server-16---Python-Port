@@ -156,6 +156,262 @@ class StadiumBrowserState:
     flag_dir: str = ""                              # folder of the row flags (<iso>.png)
 
 
+# F12 Dashboard tab (see set_dashboard and docs/overlay-dashboard.md). MUST match
+# DashboardShared and its row structs in cgfs16_overlay.cpp. Python sends finished,
+# localized text; the DLL only maps tone/badge_kind to CSS classes.
+_DASH_TITLE = 32
+_DASH_LABEL = 32
+_DASH_VALUE = 64
+_DASH_DETAIL = 128
+_DASH_TIME = 8
+_DASH_SECTIONS = 6       # match, state, active assets, plugins, activity, gamepads
+_DASH_STATUS_ROWS = 6
+_DASH_CARDS = 7          # card 0 = stadium
+_DASH_PLUGINS = 32       # whole list, scrolled by the DLL (overflow-y: auto)
+_DASH_FEED = 24          # activity history, newest first, scrolled the same way
+_DASH_PADS = 4           # gamepad_bridge_runtime.SLOT_COUNT
+_DASH_PAD_NOTES = 2      # HidHide, ViGEmBus
+_DASH_MODULES = 24       # Modules panel ([Modules] of FSW/settings.ini, 20 today)
+# F12 panel background opacity, percent (Dashboard "Overlay" settings; 0 in
+# the block = never written -> the DLL keeps menu.rml's own #panel colour).
+PANEL_OPACITY_MIN = 40
+PANEL_OPACITY_MAX = 100
+PANEL_OPACITY_DEFAULT = 85   # = menu.rml #panel background alpha D9
+PANEL_OPACITY_STEP = 5
+
+DASH_TONE_NORMAL = 0
+DASH_TONE_OK = 1
+DASH_TONE_WARN = 2
+DASH_TONE_MUTED = 3
+DASH_TONE_ACCENT = 4
+
+DASH_BADGE_NONE = 0
+DASH_BADGE_TEAM = 1
+DASH_BADGE_TOURNAMENT = 2
+DASH_BADGE_ROUND = 3
+DASH_BADGE_KIT_MIXER = 4
+DASH_BADGE_RANDOM = 5
+
+
+class _DashStatusRowShared(ctypes.Structure):
+    _fields_ = [
+        ("label",         ctypes.c_wchar * _DASH_LABEL),
+        ("value",         ctypes.c_wchar * _DASH_VALUE),
+        ("tone",          ctypes.c_long),
+        ("progress_x100", ctypes.c_long),   # -1 = no bar
+    ]
+
+
+class _DashCardShared(ctypes.Structure):
+    _fields_ = [
+        ("label",      ctypes.c_wchar * _DASH_LABEL),
+        ("badge",      ctypes.c_wchar * _DASH_LABEL),
+        ("value",      ctypes.c_wchar * _DASH_VALUE),
+        ("detail",     ctypes.c_wchar * _DASH_DETAIL),
+        ("icon",       ctypes.c_wchar * _DASH_LABEL),   # resources/rmlui/icons/<icon>.png
+        ("badge_kind", ctypes.c_long),
+        ("target_tab", ctypes.c_long),                  # -1 = not clickable
+    ]
+
+
+class _DashPluginShared(ctypes.Structure):
+    _fields_ = [
+        ("name",  ctypes.c_wchar * _DASH_VALUE),
+        ("info",  ctypes.c_wchar * _DASH_VALUE),
+        ("state", ctypes.c_wchar * _DASH_LABEL),
+        ("tone",  ctypes.c_long),
+    ]
+
+
+class _DashFeedLineShared(ctypes.Structure):
+    _fields_ = [
+        ("time", ctypes.c_wchar * _DASH_TIME),
+        ("text", ctypes.c_wchar * _DASH_DETAIL),
+        ("tone", ctypes.c_long),
+    ]
+
+
+class _DashPadShared(ctypes.Structure):
+    _fields_ = [
+        ("slot",  ctypes.c_wchar * _DASH_TIME),
+        ("name",  ctypes.c_wchar * _DASH_VALUE),
+        ("info",  ctypes.c_wchar * _DASH_VALUE),
+        ("state", ctypes.c_wchar * _DASH_VALUE),
+        ("tone",  ctypes.c_long),   # DASH_TONE_MUTED = empty slot
+    ]
+
+
+class _DashNoteShared(ctypes.Structure):
+    _fields_ = [
+        ("text", ctypes.c_wchar * _DASH_LABEL),
+        ("tone", ctypes.c_long),
+    ]
+
+
+class _DashModuleShared(ctypes.Structure):
+    _fields_ = [
+        ("label", ctypes.c_wchar * _DASH_LABEL),
+        ("group", ctypes.c_wchar * _DASH_LABEL),   # category heading, only on a group's first row
+        ("on",    ctypes.c_long),
+    ]
+
+
+class _DashboardShared(ctypes.Structure):
+    _fields_ = [
+        # Seqlock (set_dashboard): odd while Python writes, even when stable,
+        # 0 = never written. The DLL copies the block only on an even seq that
+        # is unchanged after the copy.
+        ("seq",                ctypes.c_long),
+        ("active",             ctypes.c_long),   # 0 = "no data" placeholder
+        ("section_titles",     (ctypes.c_wchar * _DASH_TITLE) * _DASH_SECTIONS),
+        ("header_status",      ctypes.c_wchar * _DASH_VALUE),
+        ("header_status_tone", ctypes.c_long),
+        ("header_detail",      ctypes.c_wchar * _DASH_VALUE),
+        ("match_title",        ctypes.c_wchar * _DASH_DETAIL),
+        ("home_name",          ctypes.c_wchar * _DASH_LABEL),
+        ("away_name",          ctypes.c_wchar * _DASH_LABEL),
+        ("match_footer_left",  ctypes.c_wchar * _DASH_VALUE),
+        ("match_footer_right", ctypes.c_wchar * _DASH_VALUE),
+        ("status_count",       ctypes.c_long),
+        ("status",             _DashStatusRowShared * _DASH_STATUS_ROWS),
+        ("card_count",         ctypes.c_long),
+        ("cards",              _DashCardShared * _DASH_CARDS),
+        ("stadium_preview_path", ctypes.c_wchar * _MAX_IMG),
+        ("plugins_note",       ctypes.c_wchar * _DASH_VALUE),
+        ("plugin_count",       ctypes.c_long),   # rows filled (<= _DASH_PLUGINS)
+        ("plugin_total",       ctypes.c_long),   # real count; > plugin_count = "+N"
+        ("plugins",            _DashPluginShared * _DASH_PLUGINS),
+        ("plugins_empty",      ctypes.c_wchar * _DASH_DETAIL),
+        ("feed_count",         ctypes.c_long),
+        ("feed",               _DashFeedLineShared * _DASH_FEED),   # newest first
+        ("pad_notes",          _DashNoteShared * _DASH_PAD_NOTES),
+        ("pads",               _DashPadShared * _DASH_PADS),
+        # Keyboard/gamepad focus, written on its own by set_dashboard_focus()
+        # (NOT under the seqlock, so moving the highlight never waits for a
+        # content rebuild): zone * 1000 + row, zones 0 cards / 1 plugins /
+        # 2 activity; -1 = nothing focused.
+        ("focus",              ctypes.c_long),
+        # --- appended 2026-12-17: Modules panel + Overlay settings strip ---
+        ("modules_title",      ctypes.c_wchar * _DASH_TITLE),
+        ("settings_title",     ctypes.c_wchar * _DASH_TITLE),
+        ("opt_open_label",     ctypes.c_wchar * _DASH_VALUE),   # "Always open on Dashboard"
+        ("opt_opacity_label",  ctypes.c_wchar * _DASH_VALUE),   # "Panel opacity"
+        ("opt_open_on",        ctypes.c_long),
+        ("module_count",       ctypes.c_long),
+        ("modules",            _DashModuleShared * _DASH_MODULES),
+        # F12 panel background opacity in percent, written on its own by
+        # set_panel_opacity() (NOT under the seqlock: it applies on every
+        # tab, not only the Dashboard). 0 = never written.
+        ("panel_opacity",      ctypes.c_long),
+    ]
+
+
+@dataclass(frozen=True)
+class DashStatusRow:
+    label: str
+    value: str
+    tone: int = DASH_TONE_NORMAL
+    progress_x100: int = -1
+
+
+@dataclass(frozen=True)
+class DashCard:
+    label: str
+    badge: str
+    value: str
+    detail: str = ""
+    icon: str = ""
+    badge_kind: int = DASH_BADGE_NONE
+    target_tab: int = -1
+
+
+@dataclass(frozen=True)
+class DashPlugin:
+    name: str
+    info: str
+    state: str
+    tone: int = DASH_TONE_NORMAL
+
+
+@dataclass(frozen=True)
+class DashFeedLine:
+    time: str
+    text: str
+    tone: int = DASH_TONE_NORMAL
+
+
+@dataclass(frozen=True)
+class DashPad:
+    slot: str
+    name: str
+    info: str
+    state: str
+    tone: int = DASH_TONE_NORMAL
+
+
+@dataclass(frozen=True)
+class DashNote:
+    text: str
+    tone: int = DASH_TONE_NORMAL
+
+
+@dataclass(frozen=True)
+class DashModule:
+    label: str
+    group: str = ""          # category heading; "" = same group as the row above
+    on: bool = False
+
+
+@dataclass(frozen=True)
+class DashboardState:
+    """What set_dashboard() publishes for the F12 Dashboard tab. Frozen with
+    tuples so two states compare by value (unchanged = not rewritten)."""
+    attached: bool = False
+    section_titles: tuple = ()
+    header_status: str = ""
+    header_status_tone: int = DASH_TONE_NORMAL
+    header_detail: str = ""
+    match_title: str = ""
+    home_name: str = ""
+    away_name: str = ""
+    footer_left: str = ""
+    footer_right: str = ""
+    status: tuple = ()          # DashStatusRow
+    cards: tuple = ()           # DashCard, card 0 = stadium
+    stadium_preview_path: str = ""
+    plugins_note: str = ""
+    plugins: tuple = ()         # DashPlugin
+    plugin_total: int = 0
+    plugins_empty: str = ""
+    feed: tuple = ()            # DashFeedLine, newest first
+    pad_notes: tuple = ()       # DashNote
+    pads: tuple = ()            # DashPad
+    modules_title: str = ""
+    settings_title: str = ""
+    opt_open_label: str = ""
+    opt_opacity_label: str = ""
+    opt_open_on: bool = False
+    modules: tuple = ()         # DashModule
+
+
+_DASH_NEVER = object()   # set_dashboard(): nothing written yet (None is a real state)
+
+
+def _dash_text(value, limit: int) -> str:
+    """Fit display text into a wchar[limit] (NUL included); a cut ends in '…'
+    (RmlUi has no text-overflow: ellipsis)."""
+    text = str(value or "")
+    if len(text) <= limit - 1:
+        return text
+    return text[:limit - 2] + "…"
+
+
+def _dash_path(value) -> str:
+    """A path that does not fit is dropped, never cut into a wrong path."""
+    text = str(value or "")
+    return text if len(text) <= _MAX_IMG - 1 else ""
+
+
 class _OverlayShared(ctypes.Structure):
     _fields_ = [
         ("visible",       ctypes.c_long),           # 0 = hide, 1 = show
@@ -326,6 +582,9 @@ class _OverlayShared(ctypes.Structure):
         # _StadiumBrowserShared / set_stadium_browser(). Appended after
         # kit_carousel_crest (2026-12-11) so every earlier offset stays put.
         ("stadium_browser", _StadiumBrowserShared),
+        # F12 Dashboard tab — see _DashboardShared / set_dashboard(). Appended
+        # after stadium_browser (2026-12-16) so every earlier offset stays put.
+        ("dashboard", _DashboardShared),
     ]
 
 
@@ -594,6 +853,131 @@ class D3DOverlayInjector:
         block.keyboard_focus_key = max(0, min(int(state.keyboard_focus), _OSK_KEYS - 1))
         block.keyboard_visible = 1 if state.keyboard_visible else 0
         block.active = 1
+
+    def set_dashboard(self, state: DashboardState | None) -> None:
+        """F12 Dashboard tab (see _DashboardShared); None = no data. Written
+        only when `state` differs from the last one, under the seqlock: seq
+        odd while the fields change, even again once they are all written."""
+        if not self._ready or self._shared is None:
+            return
+        if state == getattr(self, "_last_dashboard", _DASH_NEVER):
+            return
+        block = self._shared.dashboard
+        block.seq += 1
+        if state is None:
+            block.active = 0
+        else:
+            self._write_dashboard(block, state)
+            block.active = 1 if state.attached else 0
+        block.seq += 1
+        self._last_dashboard = state
+
+    def set_dashboard_focus(self, code: int) -> None:
+        """F12 Dashboard keyboard/gamepad focus (see _DashboardShared.focus):
+        one aligned LONG, so a plain store is atomic for the DLL's reader."""
+        if not self._ready or self._shared is None:
+            return
+        self._shared.dashboard.focus = int(code)
+
+    def set_panel_opacity(self, percent: int) -> None:
+        """F12 panel background opacity (see _DashboardShared.panel_opacity),
+        clamped to PANEL_OPACITY_MIN..MAX. Compared with the block itself, so
+        a freshly injected DLL (block zeroed) gets it on the next call."""
+        if not self._ready or self._shared is None:
+            return
+        value = max(PANEL_OPACITY_MIN, min(int(percent), PANEL_OPACITY_MAX))
+        if self._shared.dashboard.panel_opacity != value:
+            self._shared.dashboard.panel_opacity = value
+
+    @staticmethod
+    def _write_dashboard(block, state: DashboardState) -> None:
+        text = _dash_text
+        titles = tuple(state.section_titles or ())
+        for i in range(_DASH_SECTIONS):
+            block.section_titles[i].value = text(titles[i] if i < len(titles) else "", _DASH_TITLE)
+        block.header_status = text(state.header_status, _DASH_VALUE)
+        block.header_status_tone = int(state.header_status_tone)
+        block.header_detail = text(state.header_detail, _DASH_VALUE)
+        block.match_title = text(state.match_title, _DASH_DETAIL)
+        block.home_name = text(state.home_name, _DASH_LABEL)
+        block.away_name = text(state.away_name, _DASH_LABEL)
+        block.match_footer_left = text(state.footer_left, _DASH_VALUE)
+        block.match_footer_right = text(state.footer_right, _DASH_VALUE)
+
+        rows = tuple(state.status or ())[:_DASH_STATUS_ROWS]
+        for i in range(_DASH_STATUS_ROWS):
+            row = rows[i] if i < len(rows) else DashStatusRow("", "")
+            dst = block.status[i]
+            dst.label = text(row.label, _DASH_LABEL)
+            dst.value = text(row.value, _DASH_VALUE)
+            dst.tone = int(row.tone)
+            dst.progress_x100 = max(-1, min(int(row.progress_x100), 10000))
+        block.status_count = len(rows)
+
+        cards = tuple(state.cards or ())[:_DASH_CARDS]
+        for i in range(_DASH_CARDS):
+            card = cards[i] if i < len(cards) else DashCard("", "", "")
+            dst = block.cards[i]
+            dst.label = text(card.label, _DASH_LABEL)
+            dst.badge = text(card.badge, _DASH_LABEL)
+            dst.value = text(card.value, _DASH_VALUE)
+            dst.detail = text(card.detail, _DASH_DETAIL)
+            dst.icon = text(card.icon, _DASH_LABEL)
+            dst.badge_kind = int(card.badge_kind)
+            dst.target_tab = int(card.target_tab)
+        block.card_count = len(cards)
+        block.stadium_preview_path = _dash_path(state.stadium_preview_path)
+
+        block.plugins_note = text(state.plugins_note, _DASH_VALUE)
+        plugins = tuple(state.plugins or ())[:_DASH_PLUGINS]
+        for i in range(_DASH_PLUGINS):
+            plugin = plugins[i] if i < len(plugins) else DashPlugin("", "", "")
+            dst = block.plugins[i]
+            dst.name = text(plugin.name, _DASH_VALUE)
+            dst.info = text(plugin.info, _DASH_VALUE)
+            dst.state = text(plugin.state, _DASH_LABEL)
+            dst.tone = int(plugin.tone)
+        block.plugin_count = len(plugins)
+        block.plugin_total = max(int(state.plugin_total), len(plugins))
+        block.plugins_empty = text(state.plugins_empty, _DASH_DETAIL)
+
+        feed = tuple(state.feed or ())[:_DASH_FEED]
+        for i in range(_DASH_FEED):
+            line = feed[i] if i < len(feed) else DashFeedLine("", "")
+            dst = block.feed[i]
+            dst.time = text(line.time, _DASH_TIME)
+            dst.text = text(line.text, _DASH_DETAIL)
+            dst.tone = int(line.tone)
+        block.feed_count = len(feed)
+
+        notes = tuple(state.pad_notes or ())[:_DASH_PAD_NOTES]
+        for i in range(_DASH_PAD_NOTES):
+            note = notes[i] if i < len(notes) else DashNote("")
+            block.pad_notes[i].text = text(note.text, _DASH_LABEL)
+            block.pad_notes[i].tone = int(note.tone)
+        pads = tuple(state.pads or ())[:_DASH_PADS]
+        for i in range(_DASH_PADS):
+            pad = pads[i] if i < len(pads) else DashPad("", "", "", "")
+            dst = block.pads[i]
+            dst.slot = text(pad.slot, _DASH_TIME)
+            dst.name = text(pad.name, _DASH_VALUE)
+            dst.info = text(pad.info, _DASH_VALUE)
+            dst.state = text(pad.state, _DASH_VALUE)
+            dst.tone = int(pad.tone)
+
+        block.modules_title = text(state.modules_title, _DASH_TITLE)
+        block.settings_title = text(state.settings_title, _DASH_TITLE)
+        block.opt_open_label = text(state.opt_open_label, _DASH_VALUE)
+        block.opt_opacity_label = text(state.opt_opacity_label, _DASH_VALUE)
+        block.opt_open_on = 1 if state.opt_open_on else 0
+        modules = tuple(state.modules or ())[:_DASH_MODULES]
+        for i in range(_DASH_MODULES):
+            module = modules[i] if i < len(modules) else DashModule("")
+            dst = block.modules[i]
+            dst.label = text(module.label, _DASH_LABEL)
+            dst.group = text(module.group, _DASH_LABEL)
+            dst.on = 1 if module.on else 0
+        block.module_count = len(modules)
 
     def set_kit_editor(self, state: dict | None) -> None:
         """Kits tab, Team Kits editor (see _KitEditorShared); None hides it.

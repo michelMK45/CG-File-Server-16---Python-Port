@@ -33,6 +33,7 @@ from .kit_mixer import KitMixRuntime
 from .match_string_patcher import MatchStringPatchCoordinator, StadiumDbNamePatchCoordinator
 from .memory_access import Memory
 from .movie_preview_runtime import MoviePreviewRuntime
+from .overlay_dashboard import DashboardFeed
 from .localization import LocalizationManager
 from .offsets import Offsets
 from .settings_editor import SettingsAreaEditor
@@ -122,6 +123,8 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self.bumperpagechange = False
         self.matchstarted = False
         self.lastpagename = ""
+        # F12 Dashboard "Activity": the last toasts (fed by _show_toast_notification).
+        self.dashboard_feed = DashboardFeed()
         self.curstad = ""
         self.StadName = ""
         self.ScoreboardStadName = ""
@@ -323,7 +326,10 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         # then-repeat pattern as the Y axis above, in its own state.
         self._overlay_gp_lstick_lr_prev_in_zone = False
         self._active_gamepad_index = 0
-        self._overlay_tab_names = ["scoreboards", "stadiums", "movies", "tvlogos", "kits"]
+        # Order = tab index in the DLL (cgfs16_rmlui_menu.cpp TAB_*, menu.rml
+        # #tab0..#tab5). "dashboard" went in first on 2026-12-17; Python and the
+        # DLL must ship in the same build.
+        self._overlay_tab_names = ["dashboard", "scoreboards", "stadiums", "movies", "tvlogos", "kits"]
         self._overlay_tab_index = 0
         self._overlay_wizard_phase: str | None = None
         self._overlay_wizard_stadium: str | None = None

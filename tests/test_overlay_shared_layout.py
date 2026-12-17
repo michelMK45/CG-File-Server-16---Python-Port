@@ -36,7 +36,8 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(shared.kit_editor.offset, 402564)
         self.assertEqual(shared.kit_carousel_crest.offset, 416636)
         self.assertEqual(shared.stadium_browser.offset, _SIZE_BEFORE_BROWSER)
-        self.assertEqual(ctypes.sizeof(shared), _SIZE_BEFORE_BROWSER + ctypes.sizeof(d3d_injector._StadiumBrowserShared))
+        # The dashboard block (2026-12-16) follows the browser block directly.
+        self.assertEqual(shared.dashboard.offset, _SIZE_BEFORE_BROWSER + ctypes.sizeof(d3d_injector._StadiumBrowserShared))
 
     def test_block_layout_matches_the_cpp_struct(self) -> None:
         block = d3d_injector._StadiumBrowserShared

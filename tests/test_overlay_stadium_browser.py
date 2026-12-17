@@ -447,7 +447,7 @@ class InputApp(FakeOverlayApp):
     def _sync_rmlui_menu_mouse_feed(self, *_args) -> None:
         pass
 
-    def _push_overlay_dashboard(self, *_args) -> None:
+    def _push_overlay_dashboard(self, *_args, **_kwargs) -> None:
         pass
 
     def _best_effort_neutralize_game_keys(self) -> None:

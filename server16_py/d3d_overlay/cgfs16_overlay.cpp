@@ -23,6 +23,7 @@
 #include <d3dcompiler.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include "cgfs16_dashboard_shared.h"
 #include <string.h>
 #include <stdint.h>
 #include <algorithm>
@@ -339,13 +340,36 @@ struct OverlayShared {
     // StadiumBrowserShared. Appended after kit_carousel_crest (2026-12-11) so
     // every earlier offset stays put.
     StadiumBrowserShared stadium_browser;
+    // F12 Dashboard tab — see cgfs16_dashboard_shared.h (a shared type, read
+    // whole through RmlOverlay_DashboardSnapshot's seqlock). Appended after
+    // stadium_browser (2026-12-17) so every earlier offset stays put.
+    DashboardShared dashboard;
 };
 #ifdef CGFS16_LAYOUT_CHECK
-// Same numbers ctypes gives (tests/test_overlay_shared_layout.py).
+// Same numbers ctypes gives (tests/test_overlay_shared_layout.py,
+// tests/test_overlay_dashboard_shared.py).
 static_assert(offsetof(OverlayShared, kit_editor) == 402564, "kit_editor moved");
 static_assert(offsetof(OverlayShared, kit_carousel_crest) == 416636, "kit_carousel_crest moved");
 static_assert(offsetof(OverlayShared, stadium_browser) == 417660, "stadium_browser offset");
 static_assert(sizeof(StadiumBrowserShared) == 16128, "StadiumBrowserShared size");
+static_assert(offsetof(OverlayShared, dashboard) == 433788, "dashboard offset");
+static_assert(sizeof(OverlayShared) == 464108, "OverlayShared size");
+static_assert(sizeof(DashboardShared) == 30320, "DashboardShared size");
+static_assert(sizeof(DashStatusRow) == 200 && sizeof(DashCard) == 584 && sizeof(DashPlugin) == 324 &&
+              sizeof(DashFeedLine) == 276 && sizeof(DashPad) == 404 && sizeof(DashNote) == 68 &&
+              sizeof(DashModule) == 132,
+              "dashboard row sizes");
+static_assert(offsetof(DashboardShared, status) == 1296 && offsetof(DashboardShared, cards) == 2500 &&
+              offsetof(DashboardShared, stadium_preview_path) == 6588 &&
+              offsetof(DashboardShared, plugins) == 7748 && offsetof(DashboardShared, feed) == 18376 &&
+              offsetof(DashboardShared, pad_notes) == 25000 && offsetof(DashboardShared, pads) == 25136 &&
+              offsetof(DashboardShared, focus) == 26752,
+              "dashboard field offsets");
+static_assert(offsetof(DashboardShared, modules_title) == 26756 &&
+              offsetof(DashboardShared, opt_open_on) == 27140 &&
+              offsetof(DashboardShared, modules) == 27148 &&
+              offsetof(DashboardShared, panel_opacity) == 30316,
+              "dashboard modules/settings offsets");
 #endif
 
 static HANDLE        g_hMap  = NULL;
@@ -483,6 +507,28 @@ int RmlOverlay_StadiumPickerConsumeWheelDelta() {
 // MAX_DASH_ITEMS/NUM_MENU_TABS must match the same constants here and in
 // d3d_injector.py.
 // ---------------------------------------------------------------------------
+// F12 Dashboard tab: seqlock reader for the `dashboard` block (protocol in
+// cgfs16_dashboard_shared.h). The interlocked reads before and after the copy
+// are full barriers; a seq that is odd, unchanged, or moved during the copy
+// means "nothing new / torn" and the caller keeps what it already shows.
+bool RmlOverlay_DashboardSnapshot(DashboardShared *out, long *lastSeq) {
+    if (!g_data || !out || !lastSeq) return false;
+    DashboardShared *src = &g_data->dashboard;
+    LONG s1 = InterlockedCompareExchange(&src->seq, 0, 0);
+    if (s1 == 0 || (s1 & 1) || s1 == (LONG)*lastSeq) return false;
+    memcpy((void *)out, (const void *)src, sizeof(DashboardShared));
+    LONG s2 = InterlockedCompareExchange(&src->seq, 0, 0);
+    if (s2 != s1) return false;
+    *lastSeq = (long)s1;
+    return true;
+}
+long RmlOverlay_DashboardFocus() {
+    return g_data ? (long)InterlockedCompareExchange(&g_data->dashboard.focus, 0, 0) : -1;
+}
+// F12 panel background opacity, percent; 0 = not set (see DashboardShared).
+long RmlOverlay_PanelOpacity() {
+    return g_data ? (long)InterlockedCompareExchange(&g_data->dashboard.panel_opacity, 0, 0) : 0;
+}
 // The F12 menu's visibility — the single source of truth for whether the
 // RmlUi menu document (cgfs16_rmlui_menu.cpp) should be showing and
 // processing input, now that it's the only menu renderer (Phase 2 cutover).

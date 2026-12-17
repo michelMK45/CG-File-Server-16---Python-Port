@@ -77,12 +77,25 @@ class SafeLoadingRuntime:
             self._installed = bool(exedir and self._pkg and safe_loading.load_manifest(exedir))
         return self._installed
 
-    def label(self) -> str:
+    def _pct(self) -> int:
         try:
             pct = int(round(float(self.app.progress_value.get())))
         except Exception:  # noqa: BLE001 -- no progress bar (yet)
             pct = 0
-        return self.app.tr("safeload.label").format(pct=max(0, min(99, pct)))
+        return max(0, min(99, pct))
+
+    def label(self) -> str:
+        return self.app.tr("safeload.label").format(pct=self._pct())
+
+    def overlay_status(self) -> tuple[str | None, str, int | None]:
+        """For the F12 Dashboard (overlay_dashboard.py): the state last published
+        (busy/preparing/ready/standby, None = nothing published: no FIFA, not
+        installed), its label, and the copy % while busy. Tk thread only."""
+        want = self._want
+        if want is None:
+            return None, "", None
+        kind = self._kind
+        return kind, want[1], self._pct() if kind == "busy" else None
 
     def _preparing(self, now: float) -> bool:
         """First hub visit of this match and the runtime (with the stadium copy) not applied yet."""

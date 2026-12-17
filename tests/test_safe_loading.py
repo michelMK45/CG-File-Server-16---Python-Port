@@ -269,6 +269,25 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(writes[-1], ("ready", ""))
         self.assertEqual(len(writes), 3)                  # ready only once off the hub
 
+    def test_overlay_status_follows_what_was_published(self) -> None:
+        """F12 Dashboard row: the state last published, its label, and the copy % only while busy."""
+        app, rt, writes = self.make()
+        self.assertEqual(rt.overlay_status(), (None, "", None))      # nothing published yet
+        app._stadium_task_running = True
+        self.step(app, rt)
+        self.assertEqual(rt.overlay_status(), ("busy", "LOADING STADIUM 42%", 42))
+        app._stadium_task_running = False
+        app.lastpagename = self.HUB
+        app._kickoff_revisit = True
+        self.step(app, rt)
+        self.assertEqual(rt.overlay_status(), ("ready", "", None))
+
+    def test_overlay_status_is_none_when_not_installed(self) -> None:
+        app, rt, writes = self.make(installed=False)
+        app._stadium_task_running = True
+        self.step(app, rt)
+        self.assertEqual(rt.overlay_status(), (None, "", None))
+
     def test_hub_arrival_is_busy_until_the_runtime_is_applied(self) -> None:
         """Prueba 19o: Play locked from the moment the hub appears, not only once the copy has started."""
         app, rt, writes = self.make()

@@ -1219,6 +1219,10 @@ class UIMixin:
         `icon` names a file under resources/rmlui/icons/<icon>.png — leave
         empty to use the default app icon.
         """
+        feed = getattr(self, "dashboard_feed", None)
+        if feed is not None:
+            # F12 Dashboard "Activity": every toast, shown in game or not.
+            feed.add(title, body, warning=(style == 1))
         if not self.settings.show_stadium_loading_notification:
             return -1
         if not self._ensure_d3d_overlay_injected(log_errors=False):
