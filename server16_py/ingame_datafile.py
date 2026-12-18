@@ -151,43 +151,59 @@ def _compact_images(line):
     return out if sum(map(_size, out)) < _size(line) else [line]
 
 
-def _split_line(line):
-    """A line over CHUNK_BYTES -> the line and `KEY+=...` continuations, cut between values."""
-    if _size(line) <= CHUNK_BYTES:
+def _split_line(line, chunk_bytes=CHUNK_BYTES):
+    """A line over chunk_bytes -> the line and `KEY+=...` continuations, cut between values."""
+    if _size(line) <= chunk_bytes:
         return [line]
     key, _, value = line.partition('=')
     out, head, cur, size = [], f'{key}=', [], 0   # size: of head + '|'.join(cur)
     for v in value.split('|'):
         n = _size(v)
-        if cur and size + 1 + n > CHUNK_BYTES:
+        if cur and size + 1 + n > chunk_bytes:
             out.append(head + '|'.join(cur))
             head, cur = f'{key}+=', []
         size = (size + 1 + n) if cur else _size(head) + n
         cur.append(v)
-        if size > CHUNK_BYTES:
-            raise ValueError(f'{key}: one value is longer than {CHUNK_BYTES} bytes')
+        if size > chunk_bytes:
+            raise ValueError(f'{key}: one value is longer than {chunk_bytes} bytes')
     out.append(head + '|'.join(cur))
     return out
 
 
-def pack(text):
-    """The data text as at most CHUNKS strings of at most CHUNK_BYTES each (ValueError if it does not fit)."""
+def pack(text, chunk_bytes=CHUNK_BYTES, max_chunks=CHUNKS):
+    """The data text as at most max_chunks (None: any number) strings of at most chunk_bytes each (ValueError
+    if it does not fit)."""
     lines = []
     for line in text.split('\n'):
         for part in (_compact_images(line) if line.startswith('IMG_') else [line]):
-            lines += _split_line(part)
+            lines += _split_line(part, chunk_bytes)
     chunks, cur, size = [], [], 0   # size: of '\n'.join(cur)
     for line in lines:
         n = _size(line)
-        if cur and size + 1 + n > CHUNK_BYTES:
+        if cur and size + 1 + n > chunk_bytes:
             chunks.append('\n'.join(cur))
             cur = []
         size = (size + 1 + n) if cur else n
         cur.append(line)
     chunks.append('\n'.join(cur))
-    if len(chunks) > CHUNKS:
-        raise ValueError(f'data text of {_size(text)} bytes does not fit in {CHUNKS} strings of {CHUNK_BYTES}')
+    if max_chunks is not None and len(chunks) > max_chunks:
+        raise ValueError(f'data text of {_size(text)} bytes does not fit in {max_chunks} strings of {chunk_bytes}')
     return chunks
+
+
+# menu.txt: what the app writes for SERVER16_Menu.asi (ION_Settings.CGFS16Call), the data text in chunks the
+# plugin hands to the menu one per call (DATA|k; an answer is at most 16 KB), separated by SEP (never in data:
+# values cannot hold control characters)
+SEP = '\x1e'
+MENU_CHUNK_BYTES = 16000
+
+
+def menu_text(text):
+    return SEP.join(pack(text, MENU_CHUNK_BYTES, None))
+
+
+def menu_chunks(s):
+    return s.split(SEP)
 
 
 def unpack(chunks):
