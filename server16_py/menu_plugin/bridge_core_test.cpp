@@ -1,10 +1,15 @@
 // bridge_core_test.cpp - host-side tests for bridge_core.h (pure logic, no Windows/FIFA dependencies).
 // Built and run by build.bat test; main returns the number of failed checks.
 
+#include <cstdint>
 #include <cstdio>
+#include <map>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "bridge_arm.h"
 #include "bridge_core.h"
 
 namespace {
@@ -102,12 +107,526 @@ static void TestTruncation() {
     CHECK(bridge::Answer("LIST|0|50|").size() <= bridge::kMaxAnswerBytes);
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Arming logic (bridge_arm.h) against a fake memory.
+// ---------------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr uint64_t kAbsBase = 0x140000000ull;
+constexpr uint64_t kTrampoline = 0x7FF612340000ull;
+constexpr uint64_t kScratch = 0x145000000ull;  // absolute (pre-rebase) area for FF 25 qword slots
+
+struct FakeMem : bridge::Mem {
+    std::map<uint64_t, uint8_t> bytes;
+    std::map<std::string, uint64_t> exports;
+    std::vector<std::pair<uint64_t, uint64_t>> writes;
+
+    bool Read64(uint64_t addr, uint64_t* out) override {
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) {
+            auto it = bytes.find(addr + i);
+            if (it == bytes.end()) return false;
+            v |= static_cast<uint64_t>(it->second) << (8 * i);
+        }
+        *out = v;
+        return true;
+    }
+    bool Read8(uint64_t addr, uint8_t* out, size_t n) override {
+        for (size_t i = 0; i < n; ++i) {
+            auto it = bytes.find(addr + i);
+            if (it == bytes.end()) return false;
+            out[i] = it->second;
+        }
+        return true;
+    }
+    void Write64(uint64_t addr, uint64_t value) override {
+        writes.emplace_back(addr, value);
+        Put64(addr, value);
+    }
+    uint64_t Export(const char* name) override {
+        auto it = exports.find(name);
+        return it == exports.end() ? 0 : it->second;
+    }
+
+    void Put64(uint64_t addr, uint64_t value) {
+        for (int i = 0; i < 8; ++i) bytes[addr + i] = static_cast<uint8_t>(value >> (8 * i));
+    }
+    void PutBytes(uint64_t addr, std::initializer_list<uint8_t> list) {
+        for (uint8_t b : list) bytes[addr++] = b;
+    }
+    void Erase(uint64_t addr, int n) {
+        for (int i = 0; i < n; ++i) bytes.erase(addr + i);
+    }
+    uint64_t Get64(uint64_t addr) {
+        uint64_t v = 0;
+        Read64(addr, &v);
+        return v;
+    }
+};
+
+struct StubInfo {
+    const char* name;
+    uint64_t stub;
+    uint64_t impl;
+};
+const StubInfo kStubs[] = {
+    {"StubApt_70", 0x144892770ull, 0x143a751d0ull},  {"StubApt_69", 0x144892760ull, 0x143a88db0ull},
+    {"StubApt_66", 0x144892730ull, 0x143a7b380ull},  {"StubApt_30", 0x144892430ull, 0x143a95a10ull},
+    {"StubApt_161", 0x144892c30ull, 0x144507fe0ull},
+};
+
+constexpr uint64_t kIonObj = 0x2000000000ull;   // heap objects (not rebased)
+constexpr uint64_t kNativeObj = 0x3000000000ull;
+
+// Writes an E9 rel32 jump at `stub` to `target`.
+void PutE9(FakeMem& m, uint64_t stub, uint64_t target) {
+    const int32_t rel = static_cast<int32_t>(target - (stub + 5));
+    m.PutBytes(stub, {0xE9, static_cast<uint8_t>(rel), static_cast<uint8_t>(rel >> 8),
+                      static_cast<uint8_t>(rel >> 16), static_cast<uint8_t>(rel >> 24)});
+}
+// Writes FF 25 disp32 at `stub`, with the target qword stored at `slot`.
+void PutFF25(FakeMem& m, uint64_t stub, uint64_t slot, uint64_t target) {
+    const int32_t disp = static_cast<int32_t>(slot - (stub + 6));
+    m.PutBytes(stub, {0xFF, 0x25, static_cast<uint8_t>(disp), static_cast<uint8_t>(disp >> 8),
+                      static_cast<uint8_t>(disp >> 16), static_cast<uint8_t>(disp >> 24)});
+    m.Put64(slot, target);
+}
+
+// A fully valid FIFA image at `base`: every check passes. Stubs alternate E9 and FF 25.
+void SetupGood(FakeMem& m, uint64_t base, uint64_t ion = kIonObj, uint64_t obj = kNativeObj) {
+    auto R = [&](uint64_t a) { return base + (a - kAbsBase); };
+    m.Put64(R(0x14351A498ull), ion);
+    m.Put64(R(0x1435192D8ull), obj);
+    m.Put64(ion, R(0x14222fef0ull));
+    m.Put64(obj, R(0x14210ee50ull));
+    m.Put64(obj + 0x40, R(0x1444f6e20ull));
+    int i = 0;
+    for (const StubInfo& s : kStubs) {
+        if (i % 2 == 0) {
+            PutE9(m, R(s.stub), R(s.impl));
+        } else {
+            PutFF25(m, R(s.stub), R(kScratch) + 8 * i, R(s.impl));
+        }
+        ++i;
+    }
+    m.exports["?GetInternalBuffer@EAStringC@@AEBAPEADXZ"] = R(0x143a7a6a0ull);
+}
+
+bool Contains(const std::string& s, const char* sub) { return s.find(sub) != std::string::npos; }
+
+}  // namespace
+
+static void TestNotReady() {
+    const bridge::Addrs a{kAbsBase};
+    {   // global holds null ion
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.Put64(0x14351A498ull, 0);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::NotReady);
+        CHECK(m.writes.empty());
+        CHECK(!st.armed);
+    }
+    {   // null obj
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.Put64(0x1435192D8ull, 0);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::NotReady);
+        CHECK(m.writes.empty());
+    }
+    {   // global unreadable
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.Erase(0x14351A498ull, 8);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::NotReady);
+        CHECK(m.writes.empty());
+    }
+    {   // nothing mapped at all
+        FakeMem m;
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::NotReady);
+        CHECK(m.writes.empty());
+    }
+}
+
+static void TestMismatches() {
+    const bridge::Addrs a{kAbsBase};
+    {   // ION_Settings vtable
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.Put64(kIonObj, 0x140123456ull);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "ION_Settings vtable"));
+        CHECK(Contains(st.why, "0x140123456"));
+        CHECK(Contains(st.why, "0x14222fef0"));
+        CHECK(m.writes.empty());
+        CHECK(!st.armed);
+    }
+    {   // ION vtable unreadable
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.Erase(kIonObj, 8);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "ION_Settings vtable"));
+        CHECK(m.writes.empty());
+    }
+    {   // native object vtable
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.Put64(kNativeObj, 0x140999999ull);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "native object vtable"));
+        CHECK(m.writes.empty());
+    }
+    {   // native fn pointer already something else (e.g. somebody else patched it)
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.Put64(kNativeObj + 0x40, 0x7FF600001000ull);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "native function pointer"));
+        CHECK(Contains(st.why, "0x1444f6e20"));
+        CHECK(m.writes.empty());
+    }
+    {   // each stub: not a jump / jumps elsewhere / unreadable
+        for (const StubInfo& s : kStubs) {
+            {
+                FakeMem m;
+                SetupGood(m, kAbsBase);
+                m.PutBytes(s.stub, {0x90, 0x90, 0x90, 0x90, 0x90, 0x90});
+                bridge::ArmState st;
+                CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+                CHECK(Contains(st.why, s.name));
+                CHECK(m.writes.empty());
+            }
+            {
+                FakeMem m;
+                SetupGood(m, kAbsBase);
+                PutE9(m, s.stub, s.impl + 0x10);
+                bridge::ArmState st;
+                CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+                CHECK(Contains(st.why, s.name));
+                CHECK(m.writes.empty());
+            }
+            {
+                FakeMem m;
+                SetupGood(m, kAbsBase);
+                m.Erase(s.stub, 6);
+                bridge::ArmState st;
+                CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+                CHECK(Contains(st.why, s.name));
+                CHECK(m.writes.empty());
+            }
+        }
+    }
+    {   // export missing
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.exports.clear();
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "GetInternalBuffer"));
+        CHECK(m.writes.empty());
+    }
+    {   // export resolves elsewhere
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.exports["?GetInternalBuffer@EAStringC@@AEBAPEADXZ"] = 0x143a7a6a8ull;
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "GetInternalBuffer"));
+        CHECK(m.writes.empty());
+    }
+    {   // null trampoline is never written
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, 0) == bridge::ArmResult::Mismatch);
+        CHECK(m.writes.empty());
+    }
+    {   // order: the first failing check is reported (ION vtable before obj vtable before fn pointer)
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        m.Put64(kIonObj, 1);
+        m.Put64(kNativeObj, 2);
+        m.Put64(kNativeObj + 0x40, 3);
+        m.exports.clear();
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "ION_Settings vtable"));
+        m.Put64(kIonObj, 0x14222fef0ull);
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "native object vtable"));
+        m.Put64(kNativeObj, 0x14210ee50ull);
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "native function pointer"));
+        m.Put64(kNativeObj + 0x40, 0x1444f6e20ull);
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "GetInternalBuffer"));
+        CHECK(m.writes.empty());
+    }
+}
+
+static void TestArmed() {
+    const bridge::Addrs a{kAbsBase};
+    FakeMem m;
+    SetupGood(m, kAbsBase);
+    bridge::ArmState st;
+    CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+    CHECK(m.writes.size() == 1);
+    CHECK(m.writes.size() == 1 && m.writes[0].first == kNativeObj + 0x40);
+    CHECK(m.writes.size() == 1 && m.writes[0].second == kTrampoline);
+    CHECK(st.armed);
+    CHECK(!st.registered);
+    CHECK(st.ion == kIonObj);
+    CHECK(st.obj == kNativeObj);
+    CHECK(st.orig == 0x1444f6e20ull);
+    CHECK(m.Get64(kNativeObj + 0x40) == kTrampoline);
+    // Calling again while armed (trampoline not hit yet): nothing to do, no second write.
+    CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::AlreadyDone);
+    CHECK(m.writes.size() == 1);
+}
+
+static void TestAlreadyDoneAndRearm() {
+    const bridge::Addrs a{kAbsBase};
+    FakeMem m;
+    SetupGood(m, kAbsBase);
+    bridge::ArmState st;
+    CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+    // The trampoline ran: registered, slot restored.
+    st.registered = true;
+    bridge::Disarm(m, st);
+    m.writes.clear();
+    CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::AlreadyDone);
+    CHECK(m.writes.empty());
+
+    // ION_Settings rebuilt: new ion (new native object too) -> arms once more for the new pair.
+    const uint64_t ion2 = 0x2100000000ull, obj2 = 0x3100000000ull;
+    SetupGood(m, kAbsBase, ion2, obj2);
+    CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+    CHECK(m.writes.size() == 1);
+    CHECK(m.writes.size() == 1 && m.writes[0].first == obj2 + 0x40);
+    CHECK(st.ion == ion2 && st.obj == obj2);
+    CHECK(st.armed && !st.registered);
+    st.registered = true;
+    bridge::Disarm(m, st);
+    m.writes.clear();
+    CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::AlreadyDone);
+
+    // Only the native object is rebuilt (same ion): also re-arms.
+    const uint64_t obj3 = 0x3200000000ull;
+    SetupGood(m, kAbsBase, ion2, obj3);
+    CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+    CHECK(m.writes.size() == 1 && m.writes[0].first == obj3 + 0x40);
+
+    // Only ion changes while armed and unregistered: the old slot is restored first, then re-armed.
+    const uint64_t ion4 = 0x2400000000ull;
+    m.writes.clear();
+    SetupGood(m, kAbsBase, ion4, obj3);  // SetupGood resets obj3+0x40; put our trampoline back
+    m.Put64(obj3 + 0x40, kTrampoline);
+    m.writes.clear();
+    CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+    CHECK(m.writes.size() == 2);
+    CHECK(m.writes.size() == 2 && m.writes[0].first == obj3 + 0x40 && m.writes[0].second == 0x1444f6e20ull);
+    CHECK(m.writes.size() == 2 && m.writes[1].first == obj3 + 0x40 && m.writes[1].second == kTrampoline);
+    CHECK(st.ion == ion4 && st.orig == 0x1444f6e20ull);
+}
+
+static void TestJumpTarget() {
+    FakeMem m;
+    // E9 forward and backward.
+    PutE9(m, 0x144892770ull, 0x143a751d0ull);
+    CHECK(bridge::JumpTarget(m, 0x144892770ull) == 0x143a751d0ull);
+    PutE9(m, 0x1000, 0x2000);
+    CHECK(bridge::JumpTarget(m, 0x1000) == 0x2000);
+    // FF 25 [rip+disp32]
+    PutFF25(m, 0x144892760ull, kScratch, 0x143a88db0ull);
+    CHECK(bridge::JumpTarget(m, 0x144892760ull) == 0x143a88db0ull);
+    PutFF25(m, 0x5000, 0x4000, 0xCAFEBABE12ull);  // negative displacement
+    CHECK(bridge::JumpTarget(m, 0x5000) == 0xCAFEBABE12ull);
+    // Not a jump.
+    m.PutBytes(0x6000, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57});
+    CHECK(bridge::JumpTarget(m, 0x6000) == 0);
+    m.PutBytes(0x6100, {0xFF, 0x15, 0, 0, 0, 0});  // call [rip+0], not a jump
+    CHECK(bridge::JumpTarget(m, 0x6100) == 0);
+    m.PutBytes(0x6200, {0xEB, 0x10, 0x90, 0x90, 0x90, 0x90});  // short jump: unsupported
+    CHECK(bridge::JumpTarget(m, 0x6200) == 0);
+    // Unreadable stub / unreadable qword slot.
+    CHECK(bridge::JumpTarget(m, 0x7000) == 0);
+    m.PutBytes(0x8000, {0xFF, 0x25, 0x00, 0x10, 0x00, 0x00});  // slot at 0x9006: not mapped
+    CHECK(bridge::JumpTarget(m, 0x8000) == 0);
+}
+
+static void TestDisarm() {
+    const bridge::Addrs a{kAbsBase};
+    {   // restores when the slot still holds our trampoline
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+        m.writes.clear();
+        bridge::Disarm(m, st);
+        CHECK(m.writes.size() == 1);
+        CHECK(m.writes.size() == 1 && m.writes[0].first == kNativeObj + 0x40);
+        CHECK(m.writes.size() == 1 && m.writes[0].second == 0x1444f6e20ull);
+        CHECK(!st.armed);
+        bridge::Disarm(m, st);  // idempotent
+        CHECK(m.writes.size() == 1);
+    }
+    {   // somebody else changed the slot: leave it alone
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+        m.Put64(kNativeObj + 0x40, 0x7FF600002000ull);
+        m.writes.clear();
+        bridge::Disarm(m, st);
+        CHECK(m.writes.empty());
+        CHECK(m.Get64(kNativeObj + 0x40) == 0x7FF600002000ull);
+        CHECK(!st.armed);
+    }
+    {   // slot no longer readable: no write
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+        m.Erase(kNativeObj + 0x40, 8);
+        m.writes.clear();
+        bridge::Disarm(m, st);
+        CHECK(m.writes.empty());
+        CHECK(!st.armed);
+    }
+    {   // never armed: nothing happens
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        bridge::Disarm(m, st);
+        CHECK(m.writes.empty());
+    }
+}
+
+static void TestRebased() {
+    const uint64_t base = 0x150000000ull;
+    const bridge::Addrs a{base};
+    {
+        FakeMem m;
+        SetupGood(m, base);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+        CHECK(m.writes.size() == 1 && m.writes[0].first == kNativeObj + 0x40);
+        CHECK(st.orig == base + (0x1444f6e20ull - kAbsBase));
+    }
+    {   // an image mapped at a different base than the one given: the globals are not there yet
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::NotReady);
+        CHECK(m.writes.empty());
+    }
+    {   // each rebased check is actually rebased: break one at a time
+        FakeMem m;
+        SetupGood(m, base);
+        m.Put64(kIonObj, 0x14222fef0ull);  // the unrebased value is wrong at this base
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(Contains(st.why, "ION_Settings vtable"));
+        CHECK(Contains(st.why, "0x15222fef0"));
+        CHECK(m.writes.empty());
+    }
+    {
+        FakeMem m;
+        SetupGood(m, base);
+        m.exports["?GetInternalBuffer@EAStringC@@AEBAPEADXZ"] = 0x143a7a6a0ull;  // unrebased export
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+        CHECK(m.writes.empty());
+    }
+}
+
+static void TestOnFirstCall() {
+    const bridge::Addrs a{kAbsBase};
+    for (int mode = 0; mode < 3; ++mode) {  // 0 = succeeds, 1 = fails, 2 = throws
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+        m.writes.clear();
+        int calls = 0;
+        auto fn = [&]() -> bool {
+            ++calls;
+            if (mode == 2) throw std::runtime_error("boom");
+            return mode == 0;
+        };
+        const uint64_t ret = bridge::OnFirstCall(m, st, fn);
+        CHECK(ret == 0x1444f6e20ull);
+        CHECK(calls == 1);
+        CHECK(st.registered);                       // even when it failed: no retry for this ion
+        CHECK(!st.armed);
+        CHECK(m.Get64(kNativeObj + 0x40) == 0x1444f6e20ull);  // original pointer restored
+        CHECK(m.writes.size() == 1);
+
+        // Second call (another thread / next frame): register_fn must not run again.
+        const uint64_t ret2 = bridge::OnFirstCall(m, st, fn);
+        CHECK(ret2 == 0x1444f6e20ull);
+        CHECK(calls == 1);
+        CHECK(m.writes.size() == 1);
+        // The same ion is never re-armed after a failed registration either.
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::AlreadyDone);
+        CHECK(m.writes.size() == 1);
+
+        // A rebuilt ION_Settings gets a fresh attempt.
+        SetupGood(m, kAbsBase, 0x2100000000ull, 0x3100000000ull);
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+        CHECK(!st.registered);
+        CHECK(bridge::OnFirstCall(m, st, fn) == 0x1444f6e20ull);
+        CHECK(calls == 2);
+    }
+    {   // re-entrant: register_fn calls GetCurrentLanguageCode itself -> the nested call must not recurse
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+        int calls = 0;
+        std::function<bool()> fn = [&]() -> bool {
+            ++calls;
+            CHECK(m.Get64(kNativeObj + 0x40) == 0x1444f6e20ull);  // already restored while registering
+            CHECK(bridge::OnFirstCall(m, st, fn) == 0x1444f6e20ull);
+            return true;
+        };
+        CHECK(bridge::OnFirstCall(m, st, fn) == 0x1444f6e20ull);
+        CHECK(calls == 1);
+    }
+    {   // empty register_fn counts as a failed registration
+        FakeMem m;
+        SetupGood(m, kAbsBase);
+        bridge::ArmState st;
+        CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+        CHECK(bridge::OnFirstCall(m, st, std::function<bool()>()) == 0x1444f6e20ull);
+        CHECK(st.registered && !st.armed);
+        CHECK(m.Get64(kNativeObj + 0x40) == 0x1444f6e20ull);
+    }
+}
+
 int main() {
     TestPing();
     TestEcho();
     TestList();
     TestErrors();
     TestTruncation();
+    TestNotReady();
+    TestMismatches();
+    TestArmed();
+    TestAlreadyDoneAndRearm();
+    TestJumpTarget();
+    TestDisarm();
+    TestRebased();
+    TestOnFirstCall();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }
