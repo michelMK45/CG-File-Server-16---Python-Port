@@ -69,6 +69,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "App data ({source}, {stamp})",
         "behind": " · your last save has not reached the app yet",
         "no_data": "No app data: sample values. Open CG Server 16 and come back.",
+        "bridge_missing": "Install SERVER16_Menu.asi from Server 16 (Set Up) and restart FIFA.",
+        "bridge_old": "Update SERVER16_Menu.asi from Server 16 (Set Up).",
+        "bridge_nodata": "Open Server 16 once with FIFA running, then open this menu again.",
     },
     "spa": {
         "default": "Por defecto (FIFA 16)", "not_yet": "Próximamente", "no_match": "Ábrelo desde el matchHub (R3)",
@@ -114,6 +117,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Datos de la app ({source}, {stamp})",
         "behind": " · tu último guardado aún no ha llegado a la app",
         "no_data": "Sin datos de la app: valores de ejemplo. Abre el CG Server 16 y vuelve a entrar.",
+        "bridge_missing": "Instala SERVER16_Menu.asi desde Server 16 (Set Up) y reinicia FIFA.",
+        "bridge_old": "Actualiza SERVER16_Menu.asi desde Server 16 (Set Up).",
+        "bridge_nodata": "Abre Server 16 una vez con FIFA abierto y vuelve a abrir este menú.",
     },
     "fre": {
         "default": "Par défaut (FIFA 16)", "not_yet": "Bientôt", "no_match": "Ouvrez-le depuis le hub du match (R3)",
@@ -159,6 +165,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Données de l'app ({source}, {stamp})",
         "behind": " · votre dernier enregistrement n'est pas encore arrivé à l'app",
         "no_data": "Pas de données de l'app : valeurs d'exemple. Ouvrez CG Server 16 et revenez.",
+        "bridge_missing": "Installez SERVER16_Menu.asi depuis Server 16 (Set Up) et redémarrez FIFA.",
+        "bridge_old": "Mettez à jour SERVER16_Menu.asi depuis Server 16 (Set Up).",
+        "bridge_nodata": "Ouvrez Server 16 une fois avec FIFA lancé, puis rouvrez ce menu.",
     },
     "ger": {
         "default": "Standard (FIFA 16)", "not_yet": "Demnächst", "no_match": "Im Spiel-Hub öffnen (R3)",
@@ -204,6 +213,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Daten der App ({source}, {stamp})",
         "behind": " · deine letzte Speicherung ist noch nicht bei der App angekommen",
         "no_data": "Keine Daten der App: Beispielwerte. Öffne CG Server 16 und komm zurück.",
+        "bridge_missing": "Installiere SERVER16_Menu.asi über Server 16 (Set Up) und starte FIFA neu.",
+        "bridge_old": "Aktualisiere SERVER16_Menu.asi über Server 16 (Set Up).",
+        "bridge_nodata": "Öffne Server 16 einmal, während FIFA läuft, und öffne dann dieses Menü erneut.",
     },
     "ita": {
         "default": "Predefinito (FIFA 16)", "not_yet": "Prossimamente", "no_match": "Aprilo dall'hub della partita (R3)",
@@ -250,6 +262,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Dati dell'app ({source}, {stamp})",
         "behind": " · il tuo ultimo salvataggio non è ancora arrivato all'app",
         "no_data": "Nessun dato dall'app: valori di esempio. Apri CG Server 16 e rientra.",
+        "bridge_missing": "Installa SERVER16_Menu.asi da Server 16 (Set Up) e riavvia FIFA.",
+        "bridge_old": "Aggiorna SERVER16_Menu.asi da Server 16 (Set Up).",
+        "bridge_nodata": "Apri Server 16 una volta con FIFA in esecuzione, poi riapri questo menu.",
     },
     "por": {
         "default": "Padrão (FIFA 16)", "not_yet": "Em breve", "no_match": "Abra-o no hub da partida (R3)",
@@ -297,6 +312,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Dados da app ({source}, {stamp})",
         "behind": " · o seu último guardado ainda não chegou à app",
         "no_data": "Sem dados da app: valores de exemplo. Abra o CG Server 16 e volte a entrar.",
+        "bridge_missing": "Instale o SERVER16_Menu.asi a partir do Server 16 (Set Up) e reinicie o FIFA.",
+        "bridge_old": "Atualize o SERVER16_Menu.asi a partir do Server 16 (Set Up).",
+        "bridge_nodata": "Abra o Server 16 uma vez com o FIFA aberto e depois volte a abrir este menu.",
     },
     "dut": {
         "default": "Standaard (FIFA 16)", "not_yet": "Binnenkort", "no_match": "Open het vanuit de wedstrijdhub (R3)",
@@ -343,6 +361,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Gegevens van de app ({source}, {stamp})",
         "behind": " · je laatste opslag is nog niet bij de app aangekomen",
         "no_data": "Geen gegevens van de app: voorbeeldwaarden. Open CG Server 16 en kom terug.",
+        "bridge_missing": "Installeer SERVER16_Menu.asi via Server 16 (Set Up) en start FIFA opnieuw.",
+        "bridge_old": "Werk SERVER16_Menu.asi bij via Server 16 (Set Up).",
+        "bridge_nodata": "Open Server 16 één keer terwijl FIFA draait en open dit menu daarna opnieuw.",
     },
     "swe": {
         "default": "Standard (FIFA 16)", "not_yet": "Kommer snart", "no_match": "Öppna den från matchhubben (R3)",
@@ -385,6 +406,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Appens data ({source}, {stamp})",
         "behind": " · din senaste sparning har inte nått appen än",
         "no_data": "Inga data från appen: exempelvärden. Öppna CG Server 16 och kom tillbaka.",
+        "bridge_missing": "Installera SERVER16_Menu.asi från Server 16 (Set Up) och starta om FIFA.",
+        "bridge_old": "Uppdatera SERVER16_Menu.asi från Server 16 (Set Up).",
+        "bridge_nodata": "Öppna Server 16 en gång medan FIFA körs och öppna sedan den här menyn igen.",
     },
     "nor": {
         "default": "Standard (FIFA 16)", "not_yet": "Kommer snart", "no_match": "Åpne den fra kamphuben (R3)",
@@ -427,6 +451,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Appens data ({source}, {stamp})",
         "behind": " · din siste lagring har ikke nådd appen ennå",
         "no_data": "Ingen data fra appen: eksempelverdier. Åpne CG Server 16 og kom tilbake.",
+        "bridge_missing": "Installer SERVER16_Menu.asi fra Server 16 (Set Up) og start FIFA på nytt.",
+        "bridge_old": "Oppdater SERVER16_Menu.asi fra Server 16 (Set Up).",
+        "bridge_nodata": "Åpne Server 16 én gang mens FIFA kjører, og åpne deretter denne menyen igjen.",
     },
     "dan": {
         "default": "Standard (FIFA 16)", "not_yet": "Kommer snart", "no_match": "Åbn den fra kamphubben (R3)",
@@ -469,6 +496,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Appens data ({source}, {stamp})",
         "behind": " · din seneste gemning er endnu ikke nået frem til appen",
         "no_data": "Ingen data fra appen: eksempelværdier. Åbn CG Server 16 og kom tilbage.",
+        "bridge_missing": "Installér SERVER16_Menu.asi fra Server 16 (Set Up), og genstart FIFA.",
+        "bridge_old": "Opdater SERVER16_Menu.asi fra Server 16 (Set Up).",
+        "bridge_nodata": "Åbn Server 16 én gang, mens FIFA kører, og åbn derefter denne menu igen.",
     },
     "pol": {
         "default": "Domyślny (FIFA 16)", "not_yet": "Wkrótce", "no_match": "Otwórz z centrum meczu (R3)",
@@ -511,6 +541,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Dane aplikacji ({source}, {stamp})",
         "behind": " · twój ostatni zapis jeszcze nie dotarł do aplikacji",
         "no_data": "Brak danych z aplikacji: przykładowe wartości. Otwórz CG Server 16 i wróć.",
+        "bridge_missing": "Zainstaluj SERVER16_Menu.asi z Server 16 (Set Up) i uruchom ponownie FIFA.",
+        "bridge_old": "Zaktualizuj SERVER16_Menu.asi z Server 16 (Set Up).",
+        "bridge_nodata": "Otwórz raz Server 16 przy uruchomionej FIFA, a potem ponownie otwórz to menu.",
     },
     "rus": {
         "default": "По умолчанию (FIFA 16)", "not_yet": "Скоро", "no_match": "Откройте его из центра матча (R3)",
@@ -553,6 +586,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Данные приложения ({source}, {stamp})",
         "behind": " · ваше последнее сохранение ещё не дошло до приложения",
         "no_data": "Нет данных приложения: примерные значения. Откройте CG Server 16 и вернитесь.",
+        "bridge_missing": "Установите SERVER16_Menu.asi из Server 16 (Set Up) и перезапустите FIFA.",
+        "bridge_old": "Обновите SERVER16_Menu.asi из Server 16 (Set Up).",
+        "bridge_nodata": "Откройте Server 16 один раз при запущенной FIFA, затем снова откройте это меню.",
     },
     "cze": {
         "default": "Výchozí (FIFA 16)", "not_yet": "Již brzy", "no_match": "Otevřete ho z centra zápasu (R3)",
@@ -595,6 +631,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Data aplikace ({source}, {stamp})",
         "behind": " · vaše poslední uložení ještě nedorazilo do aplikace",
         "no_data": "Žádná data z aplikace: ukázkové hodnoty. Otevřete CG Server 16 a vraťte se.",
+        "bridge_missing": "Nainstalujte SERVER16_Menu.asi ze Server 16 (Set Up) a restartujte FIFA.",
+        "bridge_old": "Aktualizujte SERVER16_Menu.asi ze Server 16 (Set Up).",
+        "bridge_nodata": "Jednou otevřete Server 16 se spuštěnou FIFA a pak toto menu otevřete znovu.",
     },
     "tur": {
         "default": "Varsayılan (FIFA 16)", "not_yet": "Yakında", "no_match": "Maç merkezinden açın (R3)",
@@ -637,6 +676,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "Uygulama verileri ({source}, {stamp})",
         "behind": " · son kaydınız henüz uygulamaya ulaşmadı",
         "no_data": "Uygulama verisi yok: örnek değerler. CG Server 16'yı açıp geri dönün.",
+        "bridge_missing": "SERVER16_Menu.asi dosyasını Server 16 (Set Up) üzerinden yükleyin ve FIFA'yı yeniden başlatın.",
+        "bridge_old": "SERVER16_Menu.asi dosyasını Server 16 (Set Up) üzerinden güncelleyin.",
+        "bridge_nodata": "FIFA açıkken Server 16'yı bir kez açın, ardından bu menüyü yeniden açın.",
     },
     "ara": {
         "default": "افتراضي (FIFA 16)", "not_yet": "قريبًا", "no_match": "افتحه من مركز المباراة (R3)",
@@ -678,6 +720,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "بيانات التطبيق ({source}، {stamp})",
         "behind": " · آخر حفظ لك لم يصل إلى التطبيق بعد",
         "no_data": "لا توجد بيانات من التطبيق: قيم تجريبية. افتح CG Server 16 ثم عد.",
+        "bridge_missing": "ثبّت SERVER16_Menu.asi من Server 16 (Set Up) وأعد تشغيل FIFA.",
+        "bridge_old": "حدّث SERVER16_Menu.asi من Server 16 (Set Up).",
+        "bridge_nodata": "افتح Server 16 مرة واحدة أثناء تشغيل FIFA، ثم افتح هذه القائمة مرة أخرى.",
     },
     "chi": {
         "default": "預設 (FIFA 16)", "not_yet": "即將推出", "no_match": "請從比賽中心開啟 (R3)",
@@ -717,6 +762,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "info": "應用程式資料 ({source}, {stamp})",
         "behind": " · 你最後的儲存尚未傳到應用程式",
         "no_data": "沒有應用程式資料：範例數值。請開啟 CG Server 16 後再進入。",
+        "bridge_missing": "请从 Server 16 (Set Up) 安装 SERVER16_Menu.asi 并重新启动 FIFA。",
+        "bridge_old": "请从 Server 16 (Set Up) 更新 SERVER16_Menu.asi。",
+        "bridge_nodata": "请在 FIFA 运行时打开一次 Server 16，然后重新打开此菜单。",
     },
 }
 
