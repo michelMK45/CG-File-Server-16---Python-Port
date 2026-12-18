@@ -29,8 +29,9 @@ What the rows mean here:
                        "<stadium>,<police>,<pitch>,<net>" of the key) and "Estadio del partido" (Selector/Al azar or one of
                        them, saved in settings.ini [ForcedStadium] <section>_<key>: StadiumRuntime uses it for every
                        match of that assignment, before random or the picker, until Selector/Al azar again). A on "+ Agregar" or a stadium opens its assets, as the F12 overlay's stadium
-                       wizard: the stadium (every one of StadiumGBD, with its preview from ingame_images; locked
-                       when editing one), then STADIUM_OPTIONS: police, pitch pattern, net colour (the entry's
+                       wizard: the stadium (picked on "+ Agregar" from the catalog SERVER16_Menu.asi pages through, with
+                       filters País / Buscar / Letra and its preview from ingame_images; locked when editing
+                       one; the data names stadiums, never by position), then STADIUM_OPTIONS: police, pitch pattern, net colour (the entry's
                        triple, per scope) and goalpost model/texture, net mesh, entrance camera (their own
                        sections keyed by the stadium), each showing what that stadium has now. "Guardar" adds it
                        to the list (an assigned one keeps its place), "Quitar" takes an assigned one out (the key
@@ -166,6 +167,7 @@ class InGameMenuRuntime:
         self._images_started = False
         self.images_busy = False   # the previews are being made in a worker thread
         self.kits = InGameKits(self)   # the Equipaciones tab
+        self._catalog_cache: tuple | None = None   # (key, entries, chips) of the picker's stadium catalog
 
     # --- language ----------------------------------------------------------------------------
     def language(self) -> str:
@@ -369,12 +371,6 @@ class InGameMenuRuntime:
         if not names:
             return [f"TITLE_{STADIUM_ROW}=" + self.t("tab_stadium"), f"DESC_{STADIUM_ROW}=" + self.t("no_stadiums")], \
                    {STADIUM_ROW: ["-"]}, {STADIUM_ROW: 0}
-        exedir = Path(self.app.exedir)
-        # a stadium without its own preview gets the app's placeholder, as the F12 shows
-        # (_resolve_stadium_preview_path_or_default); anything else unknown: the menu's logo
-        placeholder = ingame_images.PLACEHOLDER_REL if (exedir / "data" / "ui" / ingame_images.PLACEHOLDER_REL).exists() else ""
-        images = [ingame_images.stadium_image_rel(n) if ingame_images.stadium_image_file(exedir, n).exists()
-                  else placeholder for n in names]
         options = [row for row, *_ in STADIUM_OPTIONS]
         r = STADIUM_ROW
         lines = [f"ROWS_{r}=" + "|".join([SCOPE_ROW, r] + options), f"PARENT_{r}={SCOPE_ROW}", f"LIST_{r}={r}",
@@ -386,11 +382,21 @@ class InGameMenuRuntime:
                  f"TITLE_{r}DEL=" + self.t("remove"), f"DESC_{r}DEL=" + self.t("remove_desc"),
                  f"TITLE_{r}MATCH=" + self.t("match"), f"DESC_{r}MATCH=" + self.t("match_desc"),
                  f"{r}MATCH_FIRST=" + self.t("random")]
-        if any(images):
-            lines.append(f"IMG_{r}=" + "|".join(images))
+        # the picker (+ Agregar): its rows' texts; the stadiums come page by page from SERVER16_Menu.asi (catalog())
+        lines += [f"TITLE_{r}GROUP=" + self.t("pick_country"), f"DESC_{r}GROUP=" + self.t("pick_country_desc"),
+                  f"TITLE_{r}SEARCH=" + self.t("pick_search"), f"DESC_{r}SEARCH=" + self.t("pick_search_desc"),
+                  f"{r}SEARCH_EMPTY=" + self.t("pick_search_empty"),
+                  f"TITLE_{r}LETTER=" + self.t("pick_letter"), f"DESC_{r}LETTER=" + self.t("pick_letter_desc"),
+                  f"{r}LETTER_ALL=" + self.t("pick_all_letters"),
+                  f"TITLE_{r}PAGE=" + self.t("pick_page"), f"DESC_{r}PAGE=" + self.t("pick_page_desc"),
+                  f"DESC_{r}PICK=" + self.t("pick_desc"), f"{r}PICK_NONE=" + self.t("pick_none")]
         for g, (_label, section, key) in enumerate(scopes):
             assigned = self.listed_stadiums(section, key, names)
-            lines.append(f"{r}_LIST@{g}=" + "|".join(str(names.index(n)) for n in assigned))
+            # by name, never by position (the catalog's order depends on translated country names)
+            lines.append(f"{r}_LIST@{g}=" + "|".join(assigned))
+            images = [self.stadium_preview(n) for n in assigned]
+            if any(images):
+                lines.append(f"IMG_{r}LIST@{g}=" + "|".join(images))
             chosen = self.match_choice(section, key)
             if chosen in assigned:
                 lines.append(f"{r}MATCH_SEL@{g}={assigned.index(chosen) + 1}")
@@ -404,12 +410,44 @@ class InGameMenuRuntime:
             lines = [line for line in lines if not line.startswith(drop)]
             lines = [line.replace("_SEL@0.", "_SEL@", 1) if "_SEL@0." in line
                      else line.replace(f"{r}_LIST@0=", f"{r}_LIST=", 1).replace(f"{r}MATCH_SEL@0=", f"{r}MATCH_SEL=", 1)
+                     .replace(f"IMG_{r}LIST@0=", f"IMG_{r}LIST=", 1)
                      for line in lines]
             lines.append(f"TITLE_{r}=" + self.t("tab_stadium") + f" · {scopes[0][0]}")
             lines.append(f"ROWS_{r}=" + "|".join([r] + options))
-            return lines, dict(values_out, **{r: names}), {r: 0}
-        return lines, dict(values_out, **{SCOPE_ROW: [label for label, _s, _k in scopes], r: names}), \
-            {SCOPE_ROW: default, r: 0}
+            return lines, values_out, {}
+        return lines, dict(values_out, **{SCOPE_ROW: [label for label, _s, _k in scopes]}), {SCOPE_ROW: default}
+
+    def stadium_preview(self, name: str) -> str:
+        """The menu's picture of a stadium (relative to data/ui): its DDS when the images worker made it, else the
+        app's placeholder as the F12 shows (_resolve_stadium_preview_path_or_default), else "" (the menu's logo)."""
+        exedir = Path(self.app.exedir)
+        if ingame_images.stadium_image_file(exedir, name).exists():
+            return ingame_images.stadium_image_rel(name)
+        return ingame_images.PLACEHOLDER_REL if (exedir / "data" / "ui" / ingame_images.PLACEHOLDER_REL).exists() else ""
+
+    def catalog(self) -> str:
+        """The stadium catalog after the data in menu.txt (ingame_datafile.catalog_text), what SERVER16_Menu.asi
+        answers the picker's GROUPS / STADIUMS from: the F12's country groups ('*' = all first, labels in the
+        app's language) and every stadium the menu can assign, with its group, first letter, search text and
+        picture. "" without stadiums."""
+        from .stadium_catalog import assignments_from_ini, build_catalog, country_chips
+        names = self.stadium_names()
+        if not names:
+            return ""
+        translate = getattr(self.app, "tr", None) or (lambda key, **_k: key)
+        localization = getattr(self.app, "localization", None)
+        cache_key = (tuple(names), getattr(localization, "language", None))
+        if self._catalog_cache is None or self._catalog_cache[0] != cache_key:
+            teams = getattr(getattr(self.app, "team_db", None), "team_cache", None)
+            entries = build_catalog(names, assignments_from_ini(getattr(self.app, "settings_ini", None)),
+                                    teams if isinstance(teams, dict) else {}, translate)
+            chips = country_chips(entries, translate, Path(self.app.exedir))
+            self._catalog_cache = (cache_key, entries, chips)
+        _key, entries, chips = self._catalog_cache
+        stadiums = [(e.name, e.title, e.group, ingame_datafile.first_letter(e.title), e.searchable,
+                     self.stadium_preview(e.name)) for e in entries]
+        groups = [("*" if chip.group is None else chip.group, chip.label, chip.count) for chip in chips]
+        return ingame_datafile.catalog_text(stadiums, groups)
 
     def listed_stadiums(self, section: str, key: str, names: list[str]) -> list[str]:
         """The stadiums assigned to this key that the menu can show (in StadiumGBD), in order, once each."""
@@ -506,7 +544,7 @@ class InGameMenuRuntime:
             images = self.option_images(row, values)
             if any(images):
                 lines.append(f"IMG_{row}=" + "|".join(images))
-            for g, name in enumerate(names):
+            for name in names:   # keyed by the stadium's name: "<scope>.<name>"
                 for s, entries in enumerate(entries_by_scope):
                     if kind == "triple":
                         entry = entries.get(name)
@@ -514,7 +552,7 @@ class InGameMenuRuntime:
                     else:
                         current = ini.read(name, where[1]).strip() or None
                     if current and current != "None" and current in values:
-                        lines.append(f"{row}_SEL@{s}.{g}={values.index(current)}")
+                        lines.append(f"{row}_SEL@{s}.{name}={values.index(current)}")
         return lines
 
     def movie_names(self) -> list[str]:
@@ -740,12 +778,14 @@ class InGameMenuRuntime:
         text = ingame_datafile.encode(values, selected, source="CG Server 16", stamp=stamp, ack=self.last_seq)
         text = "\n".join([text] + [line.replace(STAMP_SLOT, stamp) if line.startswith("INFO=") else line
                                    for line in extra])
-        key = "\n".join(line for line in text.split("\n") if not line.startswith(("STAMP=", "INFO=")))
+        catalog = self.catalog()
+        key = "\n".join([line for line in text.split("\n") if not line.startswith(("STAMP=", "INFO="))] + [catalog])
         if key == self._written and not force:
             return False
         # chunks of at most 16 KB (one CGFS16Call answer; FIFA crashed on one string over ~64 KB, FIFA Infinity
         # 9, 949 stadiums, 2026-11-14), any number of them
-        data = ingame_datafile.menu_text(text).encode("utf-8")
+        # then the stadium catalog the picker pages through (SERVER16_Menu.asi menu-2, after "\x1d")
+        data = ingame_datafile.menu_file(text, catalog).encode("utf-8")
         target = Path(self.app.exedir) / MENU_DATA
         temp = target.with_name(target.name + ".tmp")
         try:
