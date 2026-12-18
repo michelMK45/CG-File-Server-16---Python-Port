@@ -215,6 +215,20 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         self.rt.attached(5)
         self.assertEqual(self.rt.poll_saves(), 1)
 
+    def test_a_save_that_cannot_be_deleted_is_handled_once(self) -> None:
+        """An antivirus or indexer lock on menu_out/NNNNNNNN.txt: applied once, one log line, then left alone
+        (not read and logged again every 500 ms)."""
+        self.rt.attached(5)
+        self.drop((1, (("TVLOGO", (1, "DAZN")),)))
+        with unittest.mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+            self.assertEqual(self.rt.poll_saves(), 1)
+            logged = len(self.app.logs)
+            for _ in range(5):
+                self.assertEqual(self.rt.poll_saves(), 0)
+        self.assertEqual(len(self.app.logs), logged)
+        self.assertEqual(sum("could not delete" in line for line in self.app.logs), 1)
+        self.assertEqual(self.app.settings_ini.read("0", "TVLogo"), "DAZN")
+
     def test_no_saves_folder_is_fine(self) -> None:
         self.rt.attached(5)
         self.assertEqual(self.rt.poll_saves(), 0)

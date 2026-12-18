@@ -156,6 +156,7 @@ class InGameMenuRuntime:
         self.app = app
         self.last_seq = 0        # the newest menu save processed in this FIFA session
         self._started = time.time()   # saves (menu_out files) older than this were made with the app closed
+        self._handled: set[str] = set()   # menu_out files handled but not deleted (locked): never read again
         self._pid: int | None = None
         self._written: str | None = None  # the last data text written (without its STAMP line)
         self._stadium_scopes: list[tuple[str, str, str]] = []   # the Estadio scopes the data was written with
@@ -802,8 +803,11 @@ class InGameMenuRuntime:
             files = sorted((Path(self.app.exedir) / SAVES_DIR).glob("*.txt"))
         except OSError:
             return 0
+        self._handled &= {path.name for path in files}   # gone since: the plugin may use the name again
         applied = 0
         for path in files:
+            if path.name in self._handled:
+                continue
             try:
                 mtime = path.stat().st_mtime
                 data = path.read_bytes()
@@ -828,7 +832,8 @@ class InGameMenuRuntime:
             finally:
                 try:
                     path.unlink()
-                except OSError as exc:
+                except OSError as exc:   # once: the name is skipped from now on (not re-read every 500 ms)
+                    self._handled.add(path.name)
                     self.app.log(f"In-game menu: could not delete {path.name}: {exc}")
         return applied
 
