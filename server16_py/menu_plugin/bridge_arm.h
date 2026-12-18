@@ -137,9 +137,10 @@ inline ArmResult TryArm(Mem& mem, const Addrs& a, ArmState& st, uint64_t trampol
 
     if (ion == st.ion && obj == st.obj && (st.armed || st.registered)) return ArmResult::AlreadyDone;
 
-    // A different pair: forget the old state. If only ion changed while our trampoline is still installed in
-    // the same native object, put the original pointer back first so the slot is never left dangling.
-    if (st.armed && obj == st.obj) Disarm(mem, st);
+    // A different pair: forget the old state. If our trampoline is still installed in the old native object,
+    // give the original pointer back first (guarded: only if the slot still reads exactly our trampoline), so
+    // a slot is never left pointing at a trampoline the state no longer knows about.
+    if (st.armed) Disarm(mem, st);
     st = ArmState();
     st.ion = ion;
     st.obj = obj;
@@ -190,11 +191,17 @@ inline ArmResult TryArm(Mem& mem, const Addrs& a, ArmState& st, uint64_t trampol
     return ArmResult::Armed;
 }
 
-// The trampoline's logic. Runs register_fn at most once per ion (st.registered is set even when it fails or
-// throws: no retry for the same ion), puts the original pointer back, and returns it: the pointer the caller must
-// forward to. The slot is restored BEFORE register_fn runs, so a nested call into GetCurrentLanguageCode made by
-// the registration itself goes straight to the original function instead of recursing into the trampoline.
-inline uint64_t OnFirstCall(Mem& mem, ArmState& st, const std::function<bool()>& register_fn) {
+// The trampoline's logic. Returns the pointer the caller must forward to; NEVER 0: st.orig when known, else the
+// verified constant Rebase(kNativeFn) (the slot only ever held that value before we armed it).
+// Registration runs only for a state that is armed for the slot the call came through: never armed / reset by a
+// newer ion/obj -> nothing is registered and nothing is written, the constant is just returned.
+// For an armed state it runs register_fn at most once per ion (st.registered is set even when it fails or
+// throws: no retry for the same ion) and puts the original pointer back. The slot is restored BEFORE register_fn
+// runs, so a nested call into GetCurrentLanguageCode made by the registration itself goes straight to the
+// original function instead of recursing into the trampoline.
+inline uint64_t OnFirstCall(Mem& mem, const Addrs& a, ArmState& st, const std::function<bool()>& register_fn) {
+    const uint64_t orig = st.orig != 0 ? st.orig : detail::Rebase(a, addr::kNativeFn);
+    if (!st.armed) return orig;
     const bool first = !st.registered;
     st.registered = true;
     Disarm(mem, st);
@@ -204,7 +211,7 @@ inline uint64_t OnFirstCall(Mem& mem, ArmState& st, const std::function<bool()>&
         } catch (...) {
         }
     }
-    return st.orig;
+    return orig;
 }
 
 }  // namespace bridge

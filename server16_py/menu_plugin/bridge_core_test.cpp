@@ -563,7 +563,7 @@ static void TestOnFirstCall() {
             if (mode == 2) throw std::runtime_error("boom");
             return mode == 0;
         };
-        const uint64_t ret = bridge::OnFirstCall(m, st, fn);
+        const uint64_t ret = bridge::OnFirstCall(m, a, st, fn);
         CHECK(ret == 0x1444f6e20ull);
         CHECK(calls == 1);
         CHECK(st.registered);                       // even when it failed: no retry for this ion
@@ -572,7 +572,7 @@ static void TestOnFirstCall() {
         CHECK(m.writes.size() == 1);
 
         // Second call (another thread / next frame): register_fn must not run again.
-        const uint64_t ret2 = bridge::OnFirstCall(m, st, fn);
+        const uint64_t ret2 = bridge::OnFirstCall(m, a, st, fn);
         CHECK(ret2 == 0x1444f6e20ull);
         CHECK(calls == 1);
         CHECK(m.writes.size() == 1);
@@ -584,7 +584,7 @@ static void TestOnFirstCall() {
         SetupGood(m, kAbsBase, 0x2100000000ull, 0x3100000000ull);
         CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
         CHECK(!st.registered);
-        CHECK(bridge::OnFirstCall(m, st, fn) == 0x1444f6e20ull);
+        CHECK(bridge::OnFirstCall(m, a, st, fn) == 0x1444f6e20ull);
         CHECK(calls == 2);
     }
     {   // re-entrant: register_fn calls GetCurrentLanguageCode itself -> the nested call must not recurse
@@ -596,10 +596,10 @@ static void TestOnFirstCall() {
         std::function<bool()> fn = [&]() -> bool {
             ++calls;
             CHECK(m.Get64(kNativeObj + 0x40) == 0x1444f6e20ull);  // already restored while registering
-            CHECK(bridge::OnFirstCall(m, st, fn) == 0x1444f6e20ull);
+            CHECK(bridge::OnFirstCall(m, a, st, fn) == 0x1444f6e20ull);
             return true;
         };
-        CHECK(bridge::OnFirstCall(m, st, fn) == 0x1444f6e20ull);
+        CHECK(bridge::OnFirstCall(m, a, st, fn) == 0x1444f6e20ull);
         CHECK(calls == 1);
     }
     {   // empty register_fn counts as a failed registration
@@ -607,9 +607,88 @@ static void TestOnFirstCall() {
         SetupGood(m, kAbsBase);
         bridge::ArmState st;
         CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
-        CHECK(bridge::OnFirstCall(m, st, std::function<bool()>()) == 0x1444f6e20ull);
+        CHECK(bridge::OnFirstCall(m, a, st, std::function<bool()>()) == 0x1444f6e20ull);
         CHECK(st.registered && !st.armed);
         CHECK(m.Get64(kNativeObj + 0x40) == 0x1444f6e20ull);
+    }
+}
+
+static void TestOnFirstCallNeverReturnsNull() {
+    for (uint64_t base : {kAbsBase, 0x150000000ull}) {
+        const bridge::Addrs a{base};
+        const uint64_t want = base + (0x1444f6e20ull - kAbsBase);
+        int calls = 0;
+        auto fn = [&]() -> bool {
+            ++calls;
+            return true;
+        };
+        {   // (b) never armed: constant, no register_fn, no write
+            FakeMem m;
+            SetupGood(m, base);
+            bridge::ArmState st;
+            CHECK(bridge::OnFirstCall(m, a, st, fn) == want);
+            CHECK(calls == 0);
+            CHECK(m.writes.empty());
+            CHECK(!st.registered);
+        }
+        {   // (a) armed, then the native object is swapped for one whose checks mismatch
+            FakeMem m;
+            SetupGood(m, base);
+            bridge::ArmState st;
+            CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+            const uint64_t objB = 0x3300000000ull;
+            SetupGood(m, base, kIonObj, objB);
+            m.Put64(objB, 0x1111);  // wrong native object vtable
+            m.writes.clear();
+            CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Mismatch);
+            // (c) the old object's slot was given back, with exactly one guarded write
+            CHECK(m.writes.size() == 1);
+            CHECK(m.writes.size() == 1 && m.writes[0].first == kNativeObj + 0x40 && m.writes[0].second == want);
+            CHECK(m.Get64(kNativeObj + 0x40) == want);
+            CHECK(st.orig == 0);  // state was reset...
+            m.writes.clear();
+            // ...but a call that still comes through forwards to a real function, registers nothing, writes nothing
+            CHECK(bridge::OnFirstCall(m, a, st, fn) == want);
+            CHECK(calls == 0);
+            CHECK(m.writes.empty());
+        }
+        {   // (c) the old slot no longer holds our trampoline: it is not written
+            FakeMem m;
+            SetupGood(m, base);
+            bridge::ArmState st;
+            CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+            m.Put64(kNativeObj + 0x40, 0x7FF600009000ull);
+            const uint64_t objB = 0x3300000000ull;
+            SetupGood(m, base, kIonObj, objB);
+            m.writes.clear();
+            CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);  // objB is valid
+            CHECK(m.writes.size() == 1 && m.writes[0].first == objB + 0x40);          // only the new arm
+            CHECK(m.Get64(kNativeObj + 0x40) == 0x7FF600009000ull);
+        }
+        {   // (c) old object memory gone (unreadable): no write to it
+            FakeMem m;
+            SetupGood(m, base);
+            bridge::ArmState st;
+            CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+            m.Erase(kNativeObj + 0x40, 8);
+            const uint64_t objB = 0x3300000000ull;
+            SetupGood(m, base, kIonObj, objB);
+            m.writes.clear();
+            CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+            CHECK(m.writes.size() == 1 && m.writes[0].first == objB + 0x40);
+        }
+        {   // armed obj swapped while the state is registered-less: trampoline of the NEW pair still works
+            FakeMem m;
+            SetupGood(m, base);
+            bridge::ArmState st;
+            CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+            const uint64_t objB = 0x3300000000ull;
+            SetupGood(m, base, kIonObj, objB);
+            CHECK(bridge::TryArm(m, a, st, kTrampoline) == bridge::ArmResult::Armed);
+            CHECK(bridge::OnFirstCall(m, a, st, fn) == want);
+            CHECK(calls == 1);
+            CHECK(m.Get64(objB + 0x40) == want);
+        }
     }
 }
 
@@ -627,6 +706,7 @@ int main() {
     TestDisarm();
     TestRebased();
     TestOnFirstCall();
+    TestOnFirstCallNeverReturnsNull();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }
