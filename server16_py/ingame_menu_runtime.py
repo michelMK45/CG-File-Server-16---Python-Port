@@ -436,11 +436,15 @@ class InGameMenuRuntime:
             return ""
         translate = getattr(self.app, "tr", None) or (lambda key, **_k: key)
         localization = getattr(self.app, "localization", None)
-        cache_key = (tuple(names), getattr(localization, "language", None))
+        teams = getattr(getattr(self.app, "team_db", None), "team_cache", None)
+        teams = teams if isinstance(teams, dict) else {}
+        assignments = assignments_from_ini(getattr(self.app, "settings_ini", None))
+        # the team DB loads in a worker after start-up: a catalog built before it has no clubs to search by, so
+        # its arrival (and the [stadium] assignments that break club ties) rebuild it, as the F12's cache key does
+        cache_key = (tuple(names), getattr(localization, "language", None), len(teams),
+                     tuple(sorted((k, tuple(v)) for k, v in assignments.items())))
         if self._catalog_cache is None or self._catalog_cache[0] != cache_key:
-            teams = getattr(getattr(self.app, "team_db", None), "team_cache", None)
-            entries = build_catalog(names, assignments_from_ini(getattr(self.app, "settings_ini", None)),
-                                    teams if isinstance(teams, dict) else {}, translate)
+            entries = build_catalog(names, assignments, teams, translate)
             chips = country_chips(entries, translate, Path(self.app.exedir))
             self._catalog_cache = (cache_key, entries, chips)
         _key, entries, chips = self._catalog_cache

@@ -448,6 +448,21 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
                     "DESC_STADIUMPICK", "STADIUMPICK_NONE"):
             self.assertTrue(d[key])
 
+    def test_the_catalog_again_once_the_team_db_loaded(self) -> None:
+        """The team DB loads in a worker after the app starts: a catalog written before it has no clubs, and the
+        first write after it must rebuild it, so Buscar finds a stadium by its club (final review #1)."""
+        from types import SimpleNamespace
+        (self.app.targetpath / "ESP - Santiago Bernabeu").mkdir()
+        self.app.HID = "241"
+        self.rt.context_changed()
+        bernabeu = lambda: next(r for r in read_catalog(self.app) if r[0] == "S" and r[1] == "ESP - Santiago Bernabeu")  # noqa: E731
+        self.assertNotIn("real madrid", bernabeu()[5])
+        self.app.settings_ini.write("243", "ESP - Santiago Bernabeu,7,0,0", "stadium")
+        self.app.settings_ini.save()
+        self.app.team_db = SimpleNamespace(team_cache={"243": "Real Madrid"})
+        self.rt.write_data("teams loaded")
+        self.assertIn("real madrid", bernabeu()[5])
+
     def test_stadium_options_saved_like_the_wizard(self) -> None:
         ini = self.app.settings_ini
         ini.write("241", "ESP - Camp Nou,7,10,1", "stadium")
