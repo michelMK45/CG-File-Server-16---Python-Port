@@ -353,8 +353,8 @@ static_assert(offsetof(OverlayShared, kit_carousel_crest) == 416636, "kit_carous
 static_assert(offsetof(OverlayShared, stadium_browser) == 417660, "stadium_browser offset");
 static_assert(sizeof(StadiumBrowserShared) == 16128, "StadiumBrowserShared size");
 static_assert(offsetof(OverlayShared, dashboard) == 433788, "dashboard offset");
-static_assert(sizeof(OverlayShared) == 464108, "OverlayShared size");
-static_assert(sizeof(DashboardShared) == 30320, "DashboardShared size");
+static_assert(sizeof(OverlayShared) == 471408, "OverlayShared size");
+static_assert(sizeof(DashboardShared) == 37620, "DashboardShared size");
 static_assert(sizeof(DashStatusRow) == 200 && sizeof(DashCard) == 584 && sizeof(DashPlugin) == 324 &&
               sizeof(DashFeedLine) == 276 && sizeof(DashPad) == 404 && sizeof(DashNote) == 68 &&
               sizeof(DashModule) == 132,
@@ -370,6 +370,9 @@ static_assert(offsetof(DashboardShared, modules_title) == 26756 &&
               offsetof(DashboardShared, modules) == 27148 &&
               offsetof(DashboardShared, panel_opacity) == 30316,
               "dashboard modules/settings offsets");
+static_assert(offsetof(DashboardShared, card_thumbs) == 30320, "dashboard card_thumbs offset");
+static_assert(offsetof(DashboardShared, opt_pause_label) == 37488 &&
+              offsetof(DashboardShared, opt_pause_on) == 37616, "dashboard opt_pause offsets");
 #endif
 
 static HANDLE        g_hMap  = NULL;

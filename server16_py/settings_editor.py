@@ -1777,7 +1777,16 @@ class SettingsSectionFrame(tk.Frame):
             return
         value = self.value_var.get().strip()
         image_path = None
-        if value and self.spec.directory:
+        resolver_name = {"tvlogo": "_resolve_tvlogo_pack_preview",
+                         "scoreboard": "_resolve_scoreboard_pack_preview"}.get(key, "")
+        resolve = getattr(self.app, resolver_name, None) if resolver_name else None
+        if value and callable(resolve):
+            # TV logo: the logo decoded from the pack's .big, then its thumbnail
+            # picture (app_ui._resolve_tvlogo_pack_preview). Scoreboard: its
+            # thumbnail picture, then the score bar from overlay_N002.big
+            # (app_ui._resolve_scoreboard_pack_preview).
+            image_path = resolve(value)
+        elif value and self.spec.directory:
             thumbnail_dir = self.app.exedir / self.spec.directory / value / "render" / "thumbnail"
             if thumbnail_dir.exists():
                 for ext in (".png", ".jpg", ".jpeg"):

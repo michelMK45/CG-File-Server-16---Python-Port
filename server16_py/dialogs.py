@@ -221,6 +221,11 @@ class ScoreboardDialog(BaseDialog):
 
         self._build_preview_sb(right_body, 1, self.tr("dialog.editor.preview.tvlogo"), "tvlogo", image_size=(340, 180))
         self._build_preview_sb(right_body, 2, self.tr("dialog.editor.preview.scoreboard"), "scoreboard", image_size=(340, 180))
+        # Both lists open on "default" (_populate_listbox): show their previews
+        # right away (the vanilla TV logo; the vanilla scoreboard has no bar
+        # texture, so "no preview") instead of waiting for a click.
+        self._update_preview_for("tvlogo", self._tvlogo_source / self.tvlogo.get())
+        self._update_preview_for("scoreboard", self._scoreboard_source / self.scoreboard.get())
 
         action_bar = tk.Frame(self, bg=self.bg)
         action_bar.grid(row=2, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 14))
@@ -261,7 +266,19 @@ class ScoreboardDialog(BaseDialog):
             self._update_preview_for("scoreboard", self._scoreboard_source / val)
 
     def _update_preview_for(self, key: str, folder: Path) -> None:
-        image_path = resolve_asset_thumbnail_path(folder, key)
+        # The app's resolvers (cached PNGs under runtime/): TV logos decode the
+        # logo from the pack's own .big (entry "2"), scoreboards the score bar
+        # from overlay_N002.big (after the pack's own thumbnail); "default" is
+        # the vanilla FSW folder there. Without them (a bare master), the
+        # thumbnail lookup. self.app, not self.master: BaseDialog parents the
+        # Toplevel to the app's window (master._window()), which has none.
+        resolver_name = {"tvlogo": "_resolve_tvlogo_pack_preview",
+                         "scoreboard": "_resolve_scoreboard_pack_preview"}.get(key, "")
+        resolve = getattr(self.app, resolver_name, None) if resolver_name else None
+        if callable(resolve):
+            image_path = resolve(folder.name)
+        else:
+            image_path = resolve_asset_thumbnail_path(folder, key)
         self._update_preview_sb(key, image_path, self.tr("dialog.scoreboard_dialog.no_preview_for", name=folder.name))
 
     def _build_preview_sb(self, parent: tk.Misc, row: int, title: str, key: str, image_size: tuple[int, int] = (340, 180)) -> None:

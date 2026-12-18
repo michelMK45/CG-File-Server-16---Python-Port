@@ -58,6 +58,7 @@ class SettingsStore:
         # F12 Dashboard "Overlay" settings (overlay-dashboard.md): open the menu
         # on the Dashboard every time, and the panel background opacity (%).
         "OVERLAY_OPEN_ON_DASHBOARD": False,
+        "OVERLAY_PAUSE_MOVIE_PREVIEW": False,
         "OVERLAY_PANEL_OPACITY": PANEL_OPACITY_DEFAULT,
         # Settings > Overlay, "Inject overlay into FIFA": off = cgfs16_overlay.dll is never
         # loaded into fifa16.exe (no F12 menu, toasts, kit carousel, stadium notice or in-game
@@ -189,6 +190,16 @@ class SettingsStore:
     @overlay_open_on_dashboard.setter
     def overlay_open_on_dashboard(self, value: bool) -> None:
         self.data["OVERLAY_OPEN_ON_DASHBOARD"] = bool(value)
+        self.save()
+
+    @property
+    def overlay_pause_movie_preview(self) -> bool:
+        """F12 Dashboard: the movie card shows its still instead of playing."""
+        return bool(self.data.get("OVERLAY_PAUSE_MOVIE_PREVIEW", False))
+
+    @overlay_pause_movie_preview.setter
+    def overlay_pause_movie_preview(self, value: bool) -> None:
+        self.data["OVERLAY_PAUSE_MOVIE_PREVIEW"] = bool(value)
         self.save()
 
     @property

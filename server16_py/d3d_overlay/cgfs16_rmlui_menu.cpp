@@ -578,14 +578,19 @@ static std::wstring   g_kitMessageText;
 // editor: one missing id disables the tab's content (the tab itself still
 // exists, it just shows nothing). Children of repeated rows are found with
 // QuerySelector on their row root, so menu.rml only needs ids on the roots.
-struct DashCardUi { Rml::Element *root, *icon, *label, *badge, *value, *detail; };
+struct DashCardUi { Rml::Element *root, *icon, *label, *badge, *value, *detail, *thumbWrap, *thumb; };
 struct DashStatusUi { Rml::Element *root, *label, *value, *bar, *fill; };
 struct DashPlugUi { Rml::Element *root, *dot, *name, *info, *state; };
 struct DashFeedUi { Rml::Element *root, *time, *text; };
 struct DashPadUi { Rml::Element *root, *slot, *name, *info, *state; };
 struct DashModUi { Rml::Element *root, *group, *label; };
 struct DashOptUi { Rml::Element *root, *label; };
-#define DASH_OPTS 2   // settings rows: 0 = always open on Dashboard (switch), 1 = panel opacity (slider)
+// settings rows (= overlay_dashboard_nav.SETTING_*): 0 = always open on Dashboard
+// (switch), 1 = pause movie preview (switch), 2 = panel opacity (slider)
+#define DASH_OPTS 3
+#define DASH_OPT_OPEN_ON_DASH 0
+#define DASH_OPT_PAUSE_MOVIE 1
+#define DASH_OPT_OPACITY 2
 static Rml::Element *g_dashTab = nullptr;
 static Rml::Element *g_dtTitle[DASH_SECTIONS] = {};
 static Rml::Element *g_dtStatusDot = nullptr, *g_dtStatusText = nullptr, *g_dtStatusDetail = nullptr;
@@ -604,7 +609,7 @@ static DashOptUi    g_dtOpt[DASH_OPTS] = {};
 static Rml::Element *g_dtModTitle = nullptr, *g_dtSetTitle = nullptr;
 static Rml::Element *g_dtOpacity = nullptr, *g_dtOpacityValue = nullptr;   // <input type="range">, "85%"
 static int          g_dtModSelected[DASH_MODULES];
-static int          g_dtOptSelected[DASH_OPTS] = { -1, -1 };
+static int          g_dtOptSelected[DASH_OPTS] = { -1, -1, -1 };
 static long         g_dtOpacityShown = -1;      // value last put into #dt-opacity / #dt-opacity-value
 static long         g_panelOpacityApplied = -1; // #panel background alpha last set (0 = menu.rml's own)
 static bool         g_dashReady = false;
@@ -630,6 +635,8 @@ static int          g_dtScoreShown = -1;
 static DashboardShared g_dashSnap;
 static long         g_dashSnapSeq = 0;
 static std::wstring g_dtCardIconPath[DASH_CARDS];
+static std::wstring g_dtCardThumbPath[DASH_CARDS];   // .dt-thumb src (cards 1..6; card 0 has the stadium preview)
+static int          g_dtCardThumbShown[DASH_CARDS] = { -1, -1, -1, -1, -1, -1, -1 };
 static std::wstring g_dtHomeCrestPath, g_dtAwayCrestPath, g_dtStadiumImgPath, g_dtScoreText, g_dtClockText;
 
 // Phase 2 Step 4: click/scroll event reporting state.
@@ -1058,6 +1065,10 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
             ui.badge = child(ui.root, ".dt-badge");
             ui.value = child(ui.root, ".dt-asset-value");
             ui.detail = child(ui.root, ".dt-asset-detail");
+            // Optional (card 0 has the stadium preview instead): not child(),
+            // which would flag the document as incomplete.
+            ui.thumbWrap = ui.root ? ui.root->QuerySelector(".dt-thumb-wrap") : nullptr;
+            ui.thumb = ui.root ? ui.root->QuerySelector(".dt-thumb") : nullptr;
         }
         for (int i = 0; i < DASH_PLUGINS; i++) {
             snprintf(idBuf, sizeof(idBuf), "dt-plug%d", i);
@@ -1125,7 +1136,8 @@ bool RmlMenu_Load(Rml::Context *context, const Rml::String &content_dir) {
             for (int i = 0; i < DASH_PLUGINS; i++) g_dtPlug[i].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
             for (int i = 0; i < DASH_FEED; i++) g_dtFeed[i].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
             for (int i = 0; i < DASH_MODULES; i++) g_dtMod[i].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
-            g_dtOpt[0].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+            g_dtOpt[DASH_OPT_OPEN_ON_DASH].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
+            g_dtOpt[DASH_OPT_PAUSE_MOVIE].root->AddEventListener(Rml::EventId::Click, &g_menuEventListener);
             g_dtOpacity->AddEventListener(Rml::EventId::Change, &g_menuEventListener);
         } else {
             Log("[RmlMenu] Load: Dashboard tab elements missing — dashboard content disabled");
@@ -1235,9 +1247,11 @@ void MenuEventListener::ProcessEvent(Rml::Event &event) {
                     return;
                 }
             }
-            if (cur == g_dtOpt[0].root) {
-                RmlOverlay_PushMenuEvent(EVK_DASH_ROW, DASH_ZONE_SETTINGS * 1000 + 0);
-                return;
+            for (int i : { DASH_OPT_OPEN_ON_DASH, DASH_OPT_PAUSE_MOVIE }) {
+                if (cur == g_dtOpt[i].root) {
+                    RmlOverlay_PushMenuEvent(EVK_DASH_ROW, DASH_ZONE_SETTINGS * 1000 + i);
+                    return;
+                }
             }
         }
         if (g_kitEditorReady) {
@@ -1675,6 +1689,10 @@ static void DashApplySnapshot(const DashboardShared &d) {
             _snwprintf_s(iconPath, MAX_IMG, _TRUNCATE, L"%s\\icons\\%s.png", RmlOverlay_ContentDir(), c.icon);
         SetImgCached(ui.icon, g_dtCardIconPath[i], iconPath);
         SetClassCached(ui.root, "static", c.target_tab < 0, g_dtCardClickable[i]);
+        // Thumbnail (the TV logo card's installed logo): Python resolves the
+        // absolute path; the wrap collapses when there is none.
+        SetImgCached(ui.thumb, g_dtCardThumbPath[i], d.card_thumbs[i]);
+        SetVisibleCached(ui.thumbWrap, d.card_thumbs[i][0] != 0, "flex", g_dtCardThumbShown[i]);
     }
     SetImgCached(g_dtStadiumImg, g_dtStadiumImgPath, cardCount > 0 ? d.stadium_preview_path : L"");
     // A row of two cards with neither in use collapses (cards 5/6 today), so
@@ -1733,9 +1751,11 @@ static void DashApplySnapshot(const DashboardShared &d) {
         ui.root->SetClass("on", m.on != 0);
     }
     DashSetText(g_dtSetTitle, d.settings_title);
-    DashSetText(g_dtOpt[0].label, d.opt_open_label);
-    g_dtOpt[0].root->SetClass("on", d.opt_open_on != 0);
-    DashSetText(g_dtOpt[1].label, d.opt_opacity_label);
+    DashSetText(g_dtOpt[DASH_OPT_OPEN_ON_DASH].label, d.opt_open_label);
+    g_dtOpt[DASH_OPT_OPEN_ON_DASH].root->SetClass("on", d.opt_open_on != 0);
+    DashSetText(g_dtOpt[DASH_OPT_PAUSE_MOVIE].label, d.opt_pause_label);
+    g_dtOpt[DASH_OPT_PAUSE_MOVIE].root->SetClass("on", d.opt_pause_on != 0);
+    DashSetText(g_dtOpt[DASH_OPT_OPACITY].label, d.opt_opacity_label);
 
     for (int i = 0; i < DASH_PAD_NOTES; i++) {
         DashSetLine(g_dtPadNote[i], d.pad_notes[i].text);
@@ -1795,7 +1815,7 @@ static int DashFocusAction() {
         return row < (long)g_dashSnap.card_count && row < DASH_CARDS && g_dashSnap.cards[row].target_tab >= 0
             ? DASH_ACT_OPEN_TAB : DASH_ACT_NONE;
     if (zone == DASH_ZONE_MODULES) return DASH_ACT_TOGGLE;
-    if (zone == DASH_ZONE_SETTINGS) return row == 0 ? DASH_ACT_TOGGLE : DASH_ACT_ADJUST;
+    if (zone == DASH_ZONE_SETTINGS) return row == DASH_OPT_OPACITY ? DASH_ACT_ADJUST : DASH_ACT_TOGGLE;
     return DASH_ACT_NONE;
 }
 
@@ -1861,6 +1881,27 @@ static void SyncDashboardTab(bool active, float x, float y, float w, float h) {
     if (scoreOn) {
         SetTextCached(g_dtScore, g_dtScoreText, RmlOverlay_ScoreText());
         SetTextCached(g_dtClock, g_dtClockText, RmlOverlay_MatchTimeText());
+    }
+
+    // Movie card: while Python plays the installed movie on this tab
+    // (app_overlay._sync_dashboard_movie_playback, same movie_preview_runtime
+    // and video buffer as the Movies tab), draw its frames over the card's
+    // thumbnail box, letterboxed like the Movies hero below. RmlMenu_Sync
+    // clears the rect every frame before this (no split panel on this tab),
+    // so leaving the tab or stopping playback leaves nothing behind. The
+    // box comes from the previous frame's layout, as the hero's does.
+    const int DASH_MOVIE_CARD = 3;   // stadium, scoreboard, tvlogo, movie, kits (overlay_dashboard.py)
+    Rml::Element *movieWrap = g_dtCard[DASH_MOVIE_CARD].thumbWrap;
+    if (RmlOverlay_VideoPlaying() && movieWrap && g_dtCardThumbShown[DASH_MOVIE_CARD] == 1) {
+        Rml::Vector2f wrapPos = movieWrap->GetAbsoluteOffset();
+        Rml::Vector2f wrapSize = movieWrap->GetBox().GetSize();
+        if (wrapSize.x > 0.f && wrapSize.y > 0.f) {
+            const float videoAspect = (float)OVERLAY_VIDEO_W / (float)OVERLAY_VIDEO_H;
+            float qw = wrapSize.x, qh = wrapSize.x / videoAspect;
+            if (qh > wrapSize.y) { qh = wrapSize.y; qw = qh * videoAspect; }
+            RmlOverlay_SetVideoHeroRect(true, wrapPos.x + (wrapSize.x - qw) / 2.f,
+                                        wrapPos.y + (wrapSize.y - qh) / 2.f, qw, qh);
+        }
     }
 }
 

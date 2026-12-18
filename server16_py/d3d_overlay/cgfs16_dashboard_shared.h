@@ -94,7 +94,7 @@ struct DashModule {                              // 132 bytes
     wchar_t group[DASH_LABEL];                   // category heading, only on a group's first row
     volatile LONG on;
 };
-struct DashboardShared {                         // 30320 bytes
+struct DashboardShared {                         // 37620 bytes
     volatile LONG seq;                           // seqlock: odd = writing, even = stable, 0 = never written
     volatile LONG active;                        // 0 = "no data" (FIFA not attached)
     wchar_t section_titles[DASH_SECTIONS][DASH_TITLE];
@@ -136,6 +136,15 @@ struct DashboardShared {                         // 30320 bytes
     // (NOT under the seqlock — read it with RmlOverlay_PanelOpacity(); it
     // applies on every tab). 0 = never written: keep menu.rml's #panel colour.
     volatile LONG panel_opacity;
+    // --- appended 2026-12-17: per-card thumbnail shown at the card's right
+    // (the TV logo card: the installed logo, tvlogo_preview.py); "" = none.
+    // Written under the seqlock with the cards.
+    wchar_t card_thumbs[DASH_CARDS][DASH_IMG];
+    // --- appended 2026-12-18: "Pause movie preview" settings row (settings
+    // row 1; the movie card then shows its still instead of playing).
+    // Written under the seqlock.
+    wchar_t opt_pause_label[DASH_VALUE];
+    volatile LONG opt_pause_on;
 };
 
 // Focus zones (= overlay_dashboard_nav.py CARDS..MODULES).

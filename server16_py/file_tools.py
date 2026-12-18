@@ -912,25 +912,32 @@ def clear_entrance_cams(dst_dir: Path, restore_dir: Path | None = None) -> None:
 
 
 def copy_tvlogo(src: str | Path, dst: str | Path) -> str:
+    return copy_tvlogo_choice(src, dst)[0]
+
+
+def copy_tvlogo_choice(src: str | Path, dst: str | Path) -> tuple[str, Path | None]:
+    """copy_tvlogo, also returning the source file it installed (a pack with
+    several .big files gets one at random) -- None when nothing was copied.
+    The dashboard previews exactly that file (tvlogo_preview)."""
     src_path = Path(src)
     if not src_path.exists():
-        return "default"
+        return "default", None
     dst_path = Path(dst)
     dst_path.mkdir(parents=True, exist_ok=True)
     if src_path.is_file():
         shutil.copyfile(src_path, dst_path / src_path.name)
-        return "default"
+        return "default", src_path
     files = sorted(item for item in src_path.iterdir() if item.is_file())
     if not files:
-        return "default"
+        return "default", None
     first_name = files[0].stem
     if "overlay_9105" in first_name:
         _copy_file_if_needed(files[0], dst_path / files[0].name)
-        return "default"
+        return "default", files[0]
     chosen = random.choice(files)
     tvlogo_type = chosen.name.split("_", 1)[0]
     _copy_file_if_needed(chosen, dst_path / "overlay_9105.big")
-    return tvlogo_type
+    return tvlogo_type, chosen
 
 
 def copy_glares(src: str | Path, day_or_night: str, index: str, inj_id: str, exedir: str | Path) -> None:

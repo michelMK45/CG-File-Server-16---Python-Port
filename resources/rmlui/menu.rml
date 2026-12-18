@@ -1274,6 +1274,29 @@ body {
 }
 .dt-asset-big .dt-asset-value { font-family: "Teko"; font-size: 30px; line-height: 1.1; }
 .dt-asset-detail { display: block; font-size: 14px; color: #8B9BB4FF; }
+/* Card thumbnail of a small card (scoreboard bar, TV logo, movie still, the
+   match's two kits; the
+   DLL shows the wrap only while Python sends a path, and draws the playing
+   movie over card 3's wrap). Those cards stack: text on top, the picture
+   below filling the rest of the card, centred both ways. max-width /
+   max-height keep the image's aspect ratio (RmlUi LayoutDetails::
+   CalculateSizeForReplacedElement). Percentages resolve because RmlUi
+   formats every flex item with its final used size (FlexFormattingContext
+   "Format items": item.box.SetContent(used main, used cross)). min-height: 0
+   lets the wrap shrink below the image's own height in a short card. */
+#dt-card1, #dt-card2, #dt-card3, #dt-card4 { flex-direction: column; align-items: stretch; row-gap: 6px; }
+#dt-card1 .dt-asset-text, #dt-card2 .dt-asset-text, #dt-card3 .dt-asset-text,
+#dt-card4 .dt-asset-text { flex: 0 0 auto; }
+.dt-thumb-wrap {
+    display: none;
+    flex: 1 1 0%;
+    min-width: 0px;
+    min-height: 0px;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+}
+.dt-thumb { display: none; max-width: 100%; max-height: 100%; }
 /* Plugins / activity: the whole list sits in a .dt-list that scrolls
    natively (overflow-y: auto, like the stadium picker's #list); the DLL
    scrolls the focused row into view. Its scrollbar is styled after the
@@ -1828,13 +1851,14 @@ body {
 <div id="dt-col-mid" class="dt-col">
 <div class="dt-head"><div id="dt-title2" class="dt-title"></div></div>
 <div id="dt-card0" class="dt-asset dt-asset-big"><div class="dt-prev-wrap"><img id="dt-stadium-img" class="dt-prev"/></div><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div>
-<div class="dt-asset-row"><div id="dt-card1" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div><div id="dt-card2" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div></div>
-<div class="dt-asset-row"><div id="dt-card3" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div><div id="dt-card4" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div></div>
-<div class="dt-asset-row"><div id="dt-card5" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div><div id="dt-card6" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div></div></div>
+<div class="dt-asset-row"><div id="dt-card1" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div><div class="dt-thumb-wrap"><img class="dt-thumb"/></div></div><div id="dt-card2" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div><div class="dt-thumb-wrap"><img class="dt-thumb"/></div></div></div>
+<div class="dt-asset-row"><div id="dt-card3" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div><div class="dt-thumb-wrap"><img class="dt-thumb"/></div></div><div id="dt-card4" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div><div class="dt-thumb-wrap"><img class="dt-thumb"/></div></div></div>
+<div class="dt-asset-row"><div id="dt-card5" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div><div class="dt-thumb-wrap"><img class="dt-thumb"/></div></div><div id="dt-card6" class="dt-asset"><div class="dt-asset-text"><div class="dt-asset-head"><img class="dt-icon"/><div class="dt-asset-label"></div><div class="dt-badge"></div></div><div class="dt-asset-value"></div><div class="dt-asset-detail"></div></div><div class="dt-thumb-wrap"><img class="dt-thumb"/></div></div></div>
 <div id="dt-settings" class="dt-card">
 <div class="dt-head"><div id="dt-set-title" class="dt-title"></div></div>
 <div id="dt-opt0" class="dt-opt"><div class="dt-opt-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div>
-<div id="dt-opt1" class="dt-opt"><div class="dt-opt-label"></div><input id="dt-opacity" type="range" min="40" max="100" step="5" value="85"/><div id="dt-opacity-value" class="dt-opt-value"></div></div>
+<div id="dt-opt1" class="dt-opt"><div class="dt-opt-label"></div><div class="dt-switch"><div class="dt-knob"></div></div></div>
+<div id="dt-opt2" class="dt-opt"><div class="dt-opt-label"></div><input id="dt-opacity" type="range" min="40" max="100" step="5" value="85"/><div id="dt-opacity-value" class="dt-opt-value"></div></div>
 </div>
 </div>
 <div id="dt-col-right" class="dt-col">

@@ -1525,6 +1525,122 @@ class UIMixin:
                 return candidate
         return None
 
+    def _tvlogo_preview_cache_dir(self):
+        return self.base_dir / "runtime" / "tvlogo_previews"
+
+    def _resolve_tvlogo_pack_preview(self, pack_name: str):
+        """Preview image for a TV logo pack by its list name (TVLogoGBD/<name>;
+        "default" = the vanilla FSW/TVLogo): the logo decoded from the pack's
+        .big (tvlogo_preview), else its render/thumbnail picture, else None."""
+        from pathlib import Path as _Path
+        from .tvlogo_preview import resolve_tvlogo_preview_path
+        name = (pack_name or "").strip()
+        if not name or name in {"-", "None"}:
+            return None
+        root = getattr(self, "TVLogo", None)
+        folder = _Path(root) / name if root is not None else None
+        if name.lower() == "default" and (folder is None or not folder.is_dir()):
+            folder = _Path(self.exedir) / "FSW" / "TVLogo"
+        if folder is None:
+            return None
+        try:
+            return resolve_tvlogo_preview_path(folder, self._tvlogo_preview_cache_dir())
+        except Exception as exc:  # noqa: BLE001 -- a bad pack must never break a preview panel
+            self.log(f"TV logo preview failed for {name!r}", exc)
+            return None
+
+    def _resolve_installed_tvlogo_preview(self):
+        """Preview of the TV logo .big installed for the current match
+        (_tvlogo_installed_source, set by AssetRuntime.apply_scoreboard_runtime),
+        falling back to its pack's render/thumbnail picture; None if none."""
+        from pathlib import Path as _Path
+        from .file_tools import resolve_asset_thumbnail_path
+        from .tvlogo_preview import render_tvlogo_preview
+        source = getattr(self, "_tvlogo_installed_source", None)
+        if source is None:
+            return None
+        source = _Path(source)
+        try:
+            return (render_tvlogo_preview(source, self._tvlogo_preview_cache_dir())
+                    or resolve_asset_thumbnail_path(source.parent, "tvlogo"))
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"TV logo preview failed for {source}", exc)
+            return None
+
+    def _scoreboard_preview_cache_dir(self):
+        return self.base_dir / "runtime" / "scoreboard_previews"
+
+    def _resolve_scoreboard_folder_preview(self, folder, label: str):
+        from .scoreboard_preview import resolve_scoreboard_preview_path
+        try:
+            return resolve_scoreboard_preview_path(folder, self._scoreboard_preview_cache_dir())
+        except Exception as exc:  # noqa: BLE001 -- a bad pack must never break a preview panel
+            self.log(f"Scoreboard preview failed for {label!r}", exc)
+            return None
+
+    def _resolve_scoreboard_pack_preview(self, pack_name: str):
+        """Preview image for a scoreboard pack by its list name
+        (ScoreBoardGBD/<name>; "default" = the vanilla FSW/ScoreBoard, which
+        draws its bar from vector shapes and so has none): its render/thumbnail
+        picture, else the score bar from its overlay_N002.big
+        (scoreboard_preview), else None. Archives (.zip/.rar) get None."""
+        from pathlib import Path as _Path
+        name = (pack_name or "").strip()
+        if not name or name in {"-", "None"}:
+            return None
+        root = getattr(self, "ScoreBoard", None)
+        folder = _Path(root) / name if root is not None else None
+        if name.lower() == "default" and (folder is None or not folder.is_dir()):
+            folder = _Path(self.exedir) / "FSW" / "ScoreBoard"
+        if folder is None:
+            return None
+        return self._resolve_scoreboard_folder_preview(folder, name)
+
+    def _resolve_installed_scoreboard_preview(self):
+        """Preview of the scoreboard folder installed for the current match
+        (_scoreboard_installed_source, set by AssetRuntime.apply_scoreboard_runtime:
+        the pack folder, or its tvlogo-type variant subfolder); None if none."""
+        source = getattr(self, "_scoreboard_installed_source", None)
+        if source is None:
+            return None
+        return self._resolve_scoreboard_folder_preview(source, str(source))
+
+    def _resolve_installed_movie_preview(self):
+        """Still frame of the movie installed for the current match: the file
+        FIFA plays (data/movies/bootflowoutro.vp8, whichever apply_movie_runtime
+        or the stadium job copied there -- assigned, stadium or default movie),
+        cached by movie_still; None if it has none or is missing."""
+        from .movie_still import render_movie_still
+        movie = getattr(self, "Movdata", None)
+        if movie is None:
+            return None
+        try:
+            return render_movie_still(movie, self.base_dir / "runtime" / "movie_previews")
+        except Exception as exc:  # noqa: BLE001 -- a bad movie must never break the dashboard
+            self.log(f"Movie still failed for {movie}", exc)
+            return None
+
+    def _resolve_match_kits_preview(self) -> str:
+        """Picture of the home and away kits of the current match for the F12
+        Dashboard's Kits card (match_kits_preview: drawn on a worker, so ""
+        until it is ready, and re-checked every few seconds); "" without a
+        FIFA folder or both teams."""
+        from .match_kits_preview import MatchKitsPreview
+        if getattr(self, "fifaEXE", "default") == "default":
+            return ""
+        try:
+            home, away = int(str(self.HID or "0").strip()), int(str(self.AID or "0").strip())
+        except (TypeError, ValueError, AttributeError):
+            return ""
+        preview = getattr(self, "_match_kits_preview_runtime", None)
+        if preview is None:
+            preview = self._match_kits_preview_runtime = MatchKitsPreview(
+                lambda: getattr(self, "kit_classic", None),
+                self.base_dir / "runtime" / "kit_previews",
+                log=self.log,
+            )
+        return preview.current(home, away)
+
     def _resolve_stadium_preview_path_or_default(self, stadium_name: str):
         """Like `_resolve_stadium_preview_path`, but falls back to the bundled generic
         stadium image (`resources/stadium-placeholder.png`) when a stadium is actually

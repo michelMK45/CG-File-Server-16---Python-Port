@@ -10,7 +10,7 @@ from .file_tools import (
     copy,
     copy_file_atomic,
     copy_if_exists,
-    copy_tvlogo,
+    copy_tvlogo_choice,
     install_tracked_files,
     install_tracked_selection,
     list_pack_files,
@@ -200,7 +200,13 @@ class AssetRuntime:
         app._set_display("scoreboard", "default")
         app.tvlogoscoreboardtype = "default"
         app._tvlogo_assignment_type = ""
+        # The .big copy_tvlogo_choice installed (the dashboard's TV logo card
+        # previews exactly that one); None while the module is off.
+        app._tvlogo_installed_source = None
         app._scoreboard_assignment_type = ""
+        # The scoreboard folder installed from ScoreBoardGBD (the dashboard's
+        # scoreboard card previews it); None for default, archives, module off.
+        app._scoreboard_installed_source = None
         if app.module_enabled("TvLogo"):
             default_source = app.exedir / "FSW" / "TVLogo"
             source = default_source
@@ -227,7 +233,7 @@ class AssetRuntime:
             if not Path(source).exists():
                 app.log(f"TV logo source not found, falling back to default: {source}")
                 source = default_source
-            app.tvlogoscoreboardtype = copy_tvlogo(source, app.TVdata)
+            app.tvlogoscoreboardtype, app._tvlogo_installed_source = copy_tvlogo_choice(source, app.TVdata)
             app._set_display("tvlogo", Path(source).name)
             app.log(f"Applied TV logo source: {source}")
             if source != default_source:
@@ -305,8 +311,10 @@ class AssetRuntime:
                     variant = scoreboard_dir / app.tvlogoscoreboardtype
                     if app.tvlogoscoreboardtype != "default" and variant.exists():
                         self._install_scoreboard_pack(variant)
+                        app._scoreboard_installed_source = variant
                     else:
                         self._install_scoreboard_pack(scoreboard_dir)
+                        app._scoreboard_installed_source = scoreboard_dir
                 else:
                     app.log(f"Scoreboard not found, keeping default: {scoreboard_path}")
                     scoreboard = ""

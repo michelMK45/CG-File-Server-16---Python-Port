@@ -303,6 +303,13 @@ class _DashboardShared(ctypes.Structure):
         # set_panel_opacity() (NOT under the seqlock: it applies on every
         # tab, not only the Dashboard). 0 = never written.
         ("panel_opacity",      ctypes.c_long),
+        # --- appended 2026-12-17: per-card thumbnail (the TV logo card shows
+        # the installed logo); "" = none. Under the seqlock, from DashCard.thumb.
+        ("card_thumbs",        (ctypes.c_wchar * _MAX_IMG) * _DASH_CARDS),
+        # --- appended 2026-12-18: "Pause movie preview" settings row (the
+        # movie card shows its still instead of playing). Under the seqlock.
+        ("opt_pause_label",    ctypes.c_wchar * _DASH_VALUE),
+        ("opt_pause_on",       ctypes.c_long),
     ]
 
 
@@ -323,6 +330,7 @@ class DashCard:
     icon: str = ""
     badge_kind: int = DASH_BADGE_NONE
     target_tab: int = -1
+    thumb: str = ""          # image path shown at the card's right (_DashboardShared.card_thumbs)
 
 
 @dataclass(frozen=True)
@@ -392,6 +400,8 @@ class DashboardState:
     opt_opacity_label: str = ""
     opt_open_on: bool = False
     modules: tuple = ()         # DashModule
+    opt_pause_label: str = ""
+    opt_pause_on: bool = False
 
 
 _DASH_NEVER = object()   # set_dashboard(): nothing written yet (None is a real state)
@@ -925,6 +935,7 @@ class D3DOverlayInjector:
             dst.icon = text(card.icon, _DASH_LABEL)
             dst.badge_kind = int(card.badge_kind)
             dst.target_tab = int(card.target_tab)
+            block.card_thumbs[i].value = _dash_path(card.thumb)
         block.card_count = len(cards)
         block.stadium_preview_path = _dash_path(state.stadium_preview_path)
 
@@ -970,6 +981,8 @@ class D3DOverlayInjector:
         block.opt_open_label = text(state.opt_open_label, _DASH_VALUE)
         block.opt_opacity_label = text(state.opt_opacity_label, _DASH_VALUE)
         block.opt_open_on = 1 if state.opt_open_on else 0
+        block.opt_pause_label = text(state.opt_pause_label, _DASH_VALUE)
+        block.opt_pause_on = 1 if state.opt_pause_on else 0
         modules = tuple(state.modules or ())[:_DASH_MODULES]
         for i in range(_DASH_MODULES):
             module = modules[i] if i < len(modules) else DashModule("")

@@ -41,7 +41,7 @@ def _sources(**overrides) -> DashboardSources:
         stadium="Benito Villamarin", stadium_id="261", stadium_type="Home Team",
         scoreboard="LaLiga 15-16", scoreboard_type="Tournament",
         tvlogo="default", tvlogo_type="", movie="Intro", movie_type="Round",
-        chant="Betis anthem", substitutions="5 / 5",
+        substitutions="5 / 5",
         home_name="Real Betis", away_name="Sevilla FC",
         stadium_preview=r"C:\p\betis.png",
         safe_loading=SafeLoadingInfo("ready", "", None),
@@ -122,15 +122,17 @@ class CardTests(unittest.TestCase):
         labels = [card.label for card in state.cards]
         self.assertEqual(labels, [
             "overlay.dash.card.stadium", "overlay.dash.card.scoreboard", "overlay.dash.card.tvlogo",
-            "overlay.dash.card.movie", "overlay.dash.card.chants",
+            "overlay.dash.card.movie", "overlay.dash.card.kits",
         ])
-        stadium, scoreboard, tvlogo, movie, chants = state.cards
+        stadium, scoreboard, tvlogo, movie, kits = state.cards
         self.assertEqual((stadium.value, stadium.badge, stadium.badge_kind, stadium.target_tab),
                          ("Benito Villamarin", "overlay.dash.badge.team", inj.DASH_BADGE_TEAM, 2))
         self.assertEqual((scoreboard.badge_kind, scoreboard.target_tab), (inj.DASH_BADGE_TOURNAMENT, 1))
         self.assertEqual((movie.badge_kind, movie.target_tab), (inj.DASH_BADGE_ROUND, 3))
         self.assertEqual(tvlogo.target_tab, 4)
-        self.assertEqual(chants.target_tab, -1)
+        self.assertEqual(kits.target_tab, 5)
+        self.assertEqual((kits.value, kits.icon, kits.badge),
+                         ("overlay.dash.card.kits_match|away=Sevilla FC,home=Real Betis", "kit", ""))
         self.assertEqual(state.stadium_preview_path, r"C:\p\betis.png")
 
     def test_default_asset_shows_default_text_without_badge(self) -> None:
@@ -138,6 +140,38 @@ class CardTests(unittest.TestCase):
         tvlogo = state.cards[2]
         self.assertEqual((tvlogo.value, tvlogo.badge, tvlogo.badge_kind),
                          ("overlay.dash.card.default", "", inj.DASH_BADGE_NONE))
+
+    def test_tvlogo_card_carries_the_installed_logo_thumb(self) -> None:
+        state = build_dashboard_state(_sources(tvlogo="BT SPORTS", tvlogo_type="Tournament",
+                                               tvlogo_preview=r"C:\c\bt.png"), tr, TABS)
+        stadium, scoreboard, tvlogo, movie, kits = state.cards
+        self.assertEqual((tvlogo.value, tvlogo.thumb), ("BT SPORTS", r"C:\c\bt.png"))
+        self.assertEqual((stadium.thumb, scoreboard.thumb, movie.thumb, kits.thumb), ("", "", "", ""))
+
+    def test_default_tvlogo_keeps_its_thumb(self) -> None:
+        state = build_dashboard_state(_sources(tvlogo_preview=r"C:\c\vanilla.png"), tr, TABS)
+        self.assertEqual((state.cards[2].value, state.cards[2].thumb),
+                         ("overlay.dash.card.default", r"C:\c\vanilla.png"))
+
+    def test_scoreboard_card_carries_the_installed_score_bar(self) -> None:
+        state = build_dashboard_state(_sources(scoreboard_preview=r"C:\c\bar.png"), tr, TABS)
+        stadium, scoreboard, tvlogo, movie, kits = state.cards
+        self.assertEqual((scoreboard.value, scoreboard.thumb), ("LaLiga 15-16", r"C:\c\bar.png"))
+        self.assertEqual(tvlogo.thumb, "")
+
+    def test_kits_card_shows_the_match_kits(self) -> None:
+        state = build_dashboard_state(_sources(kits_preview=r"C:\k\match.png"), tr, TABS)
+        self.assertEqual(state.cards[4].thumb, r"C:\k\match.png")
+
+    def test_kits_card_without_a_match(self) -> None:
+        state = build_dashboard_state(_sources(home_name="", away_name="-"), tr, ["dashboard", "movies"])
+        kits = state.cards[4]
+        self.assertEqual((kits.value, kits.target_tab, kits.thumb), ("overlay.dash.card.kits_none", -1, ""))
+
+    def test_movie_card_carries_the_installed_movie_still(self) -> None:
+        state = build_dashboard_state(_sources(movie_preview=r"C:\m\still.png"), tr, TABS)
+        self.assertEqual(state.cards[3].thumb, r"C:\m\still.png")
+        self.assertEqual(state.cards[4].thumb, "")
 
     def test_unknown_assignment_type_is_shown_as_is(self) -> None:
         state = build_dashboard_state(_sources(scoreboard_type="Competition 7"), tr, TABS)
@@ -378,6 +412,12 @@ class _App:
         self.module_states = {"Stadium": True, "Ball": False, "DiscordRPC": True}
         self.settings = SimpleNamespace(overlay_open_on_dashboard=True)
         self.preview_calls: list[str] = []
+        self._tvlogo_installed_source = None
+        self.tvlogo_calls: list[str] = []
+        self._scoreboard_installed_source = None
+        self.scoreboard_calls: list[str] = []
+        self.Movdata = None
+        self.movie_calls = 0
         self.texts = {"tour": "LaLiga", "round": "1188", "stadium": "Villamarin", "stadid": "261",
                       "scoreboard": "LaLiga 15-16", "tvlogo": "default", "movie": "default",
                       "audio_current": "-", "substitution_status": "5 / 5",
@@ -389,6 +429,18 @@ class _App:
     def _resolve_stadium_preview_path(self, name):
         self.preview_calls.append(name)
         return Path(r"C:\p") / f"{name}.png" if name != "-" else None
+
+    def _resolve_installed_tvlogo_preview(self):
+        self.tvlogo_calls.append(str(self._tvlogo_installed_source))
+        return Path(r"C:\t") / (Path(self._tvlogo_installed_source).stem + ".png")
+
+    def _resolve_installed_scoreboard_preview(self):
+        self.scoreboard_calls.append(str(self._scoreboard_installed_source))
+        return Path(r"C:\s") / (Path(self._scoreboard_installed_source).name + ".png")
+
+    def _resolve_installed_movie_preview(self):
+        self.movie_calls += 1
+        return Path(r"C:\m") / f"still{self.movie_calls}.png"
 
     def _plugins_view_model(self):
         self.plugin_calls += 1
@@ -437,6 +489,60 @@ class CollectorTests(unittest.TestCase):
         app.texts["stadium"] = "Sanchez Pizjuan"
         self.assertEqual(collector.collect().stadium_preview, r"C:\p\Sanchez Pizjuan.png")
         self.assertEqual(app.preview_calls, ["Villamarin", "Sanchez Pizjuan"])
+
+    def test_tvlogo_preview_follows_the_installed_file(self) -> None:
+        app = _App()
+        collector = DashboardCollector(app, clock=lambda: 0.0)
+        self.assertEqual(collector.collect().tvlogo_preview, "")   # nothing installed yet
+        app._tvlogo_installed_source = Path(r"E:\g\TVLogoGBD\BT\BTHD_1.big")
+        collector.collect()
+        self.assertEqual(collector.collect().tvlogo_preview, r"C:\t\BTHD_1.png")
+        app._tvlogo_installed_source = Path(r"E:\g\TVLogoGBD\BT\BTHD_2.big")
+        self.assertEqual(collector.collect().tvlogo_preview, r"C:\t\BTHD_2.png")
+        self.assertEqual(len(app.tvlogo_calls), 2)
+        app._tvlogo_installed_source = None
+        self.assertEqual(collector.collect().tvlogo_preview, "")
+
+    def test_scoreboard_preview_follows_the_installed_folder(self) -> None:
+        app = _App()
+        collector = DashboardCollector(app, clock=lambda: 0.0)
+        self.assertEqual(collector.collect().scoreboard_preview, "")   # default / nothing installed
+        app._scoreboard_installed_source = Path(r"E:\g\ScoreBoardGBD\UEFA")
+        collector.collect()
+        self.assertEqual(collector.collect().scoreboard_preview, r"C:\s\UEFA.png")
+        self.assertEqual(app.scoreboard_calls, [r"E:\g\ScoreBoardGBD\UEFA"])
+        app._scoreboard_installed_source = Path(r"E:\g\ScoreBoardGBD\SKY")
+        self.assertEqual(collector.collect().scoreboard_preview, r"C:\s\SKY.png")
+        app._scoreboard_installed_source = None
+        self.assertEqual(collector.collect().scoreboard_preview, "")
+
+    def test_movie_preview_follows_the_installed_file(self) -> None:
+        import os
+        import tempfile
+        app = _App()
+        collector = DashboardCollector(app, clock=lambda: 0.0)
+        self.assertEqual(collector.collect().movie_preview, "")      # no Movdata
+        with tempfile.TemporaryDirectory() as tmp:
+            app.Movdata = Path(tmp) / "bootflowoutro.vp8"
+            self.assertEqual(collector.collect().movie_preview, "")  # not installed yet
+            app.Movdata.write_bytes(b"one")
+            self.assertEqual(collector.collect().movie_preview, r"C:\m\still1.png")
+            self.assertEqual(collector.collect().movie_preview, r"C:\m\still1.png")
+            self.assertEqual(app.movie_calls, 1)                    # same size + mtime: cached
+            app.Movdata.write_bytes(b"other movie")                 # a new copy over the same path
+            os.utime(app.Movdata, ns=(10**18, 10**18))
+            self.assertEqual(collector.collect().movie_preview, r"C:\m\still2.png")
+
+    def test_failing_tvlogo_preview_gives_no_thumb(self) -> None:
+        app = _App()
+        app._tvlogo_installed_source = Path(r"E:\x.big")
+
+        def boom():
+            raise RuntimeError("no")
+
+        app._resolve_installed_tvlogo_preview = boom
+        src = DashboardCollector(app, clock=lambda: 0.0).collect()
+        self.assertEqual((src.tvlogo_preview, src.stadium), ("", "Villamarin"))
 
     def test_a_failing_source_does_not_break_the_rest(self) -> None:
         app = _App()

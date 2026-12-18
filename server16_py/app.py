@@ -143,6 +143,8 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self.derby = ""
         self.tvlogoscoreboardtype = "default"
         self._tvlogo_assignment_type = ""
+        self._tvlogo_installed_source = None
+        self._scoreboard_installed_source = None
         self._scoreboard_assignment_type = ""
         self._movie_assignment_type = ""
         self._stadium_assignment_type = ""

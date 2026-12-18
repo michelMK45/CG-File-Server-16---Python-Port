@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import time
 import threading
@@ -52,6 +53,7 @@ from .overlay_dashboard_nav import (
     MODULES as DASH_MODULES_ZONE,
     SETTING_OPACITY,
     SETTING_OPEN_ON_DASHBOARD,
+    SETTING_PAUSE_MOVIE,
     SETTINGS as DASH_SETTINGS_ZONE,
     SETTINGS_ROWS as DASH_SETTINGS_ROWS,
     DashboardNav,
@@ -69,6 +71,7 @@ from .stadium_catalog import (
 )
 from .stadium_keyboard import KEYS as OSK_KEYS, MAX_QUERY_LEN, apply_key as osk_apply_key, char_for_vk, move as osk_move
 from .movie_preview_runtime import player_available as movie_player_available
+from .movie_still import snapshot_movie
 from .net_mesh import resolve_net_mesh_preview_path
 from .kit_mixer import KIT_TYPES
 from .kit_classic_art import ART_LAYERS
@@ -2810,6 +2813,18 @@ class OverlayMixin:
         self.log(f"Overlay 'always open on Dashboard' -> {settings.overlay_open_on_dashboard} via {source}")
         self._refresh_overlay_dashboard_now()
 
+    def _overlay_pause_movie_preview(self) -> bool:
+        settings = getattr(self, "settings", None)
+        return bool(getattr(settings, "overlay_pause_movie_preview", False))
+
+    def _toggle_overlay_pause_movie_preview(self, source: str) -> None:
+        settings = getattr(self, "settings", None)
+        if settings is None:
+            return
+        settings.overlay_pause_movie_preview = not settings.overlay_pause_movie_preview
+        self.log(f"Overlay 'pause movie preview' -> {settings.overlay_pause_movie_preview} via {source}")
+        self._refresh_overlay_dashboard_now()   # also starts / stops the card's playback
+
     def _toggle_dashboard_module(self, index: int, source: str) -> None:
         """Modules panel row: the same switch as the Tk Modules card —
         flips its Tk var and calls the handler the Tk checkbox calls
@@ -2845,6 +2860,8 @@ class OverlayMixin:
             self._activate_dashboard_card(row, source)
         elif zone == DASH_SETTINGS_ZONE and row == SETTING_OPEN_ON_DASHBOARD:
             self._toggle_overlay_open_on_dashboard(source)
+        elif zone == DASH_SETTINGS_ZONE and row == SETTING_PAUSE_MOVIE:
+            self._toggle_overlay_pause_movie_preview(source)
         elif zone == DASH_MODULES_ZONE:
             self._toggle_dashboard_module(row, source)
 
@@ -2860,6 +2877,45 @@ class OverlayMixin:
         self.log(f"Overlay dashboard card {index} -> {self._overlay_tab_names[target]} via {source}")
         self._set_overlay_tab(target, f"dashboard-{source}")
 
+    def _sync_dashboard_movie_playback(self) -> None:
+        """While the Dashboard tab is shown, play the installed movie in its
+        movie card (the DLL draws the frames over the card's thumbnail, like
+        the Movies tab hero). Plays a private copy (movie_still.snapshot_movie)
+        re-made when the installed file's size/mtime change, so the decoder
+        never holds data/movies/bootflowoutro.vp8 open while a match
+        preparation copies over it. Performance mode or no ffpyplayer: stop,
+        the card keeps its still; so does the "Pause movie preview" setting.
+        Leaving the tab / closing the menu stops it (_update_d3d_preview_image,
+        _publish_overlay_menu_state)."""
+        runtime = getattr(self, "movie_preview_runtime", None)
+        if runtime is None:
+            return
+        movie = getattr(self, "Movdata", None)
+        if movie is None or self.overlay_performance_mode_var.get() or self._overlay_pause_movie_preview() \
+                or not movie_player_available():
+            runtime.stop()
+            self._dashboard_movie = None
+            return
+        try:
+            stat = os.stat(movie)
+            key = f"{movie}|{stat.st_size}|{stat.st_mtime_ns}"
+        except OSError:
+            key = ""
+        cached = getattr(self, "_dashboard_movie", None)
+        if cached is None or cached[0] != key:
+            path = None
+            if key:
+                try:
+                    path = snapshot_movie(movie, self.base_dir / "runtime" / "movie_previews")
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"Dashboard movie copy failed for {movie}", exc)
+            cached = self._dashboard_movie = (key, path)
+        if cached[1] is None:
+            runtime.stop()
+            return
+        runtime.start_for_item(cached[1])
+        self._push_movie_mute_icon()
+
     def _push_overlay_dashboard(self, inj, force: bool = False) -> None:
         """Refresh both the generic dashboard stat-line list and the compact
         score/time text shown next to the team crests (see #dash-score in
@@ -2874,6 +2930,7 @@ class OverlayMixin:
                     inj.set_dashboard(state)
                 except Exception:
                     pass
+            self._sync_dashboard_movie_playback()
         try:
             # Every tab: the panel background follows the saved opacity
             # (the setter only writes when the block differs, e.g. a freshly
@@ -2903,7 +2960,11 @@ class OverlayMixin:
         preview_path = ""
         phase = self._overlay_wizard_phase
         tab_name = self._overlay_tab_names[self._overlay_tab_index]
-        if tab_name != "movies" or not selected_item:
+        if tab_name == "dashboard":
+            # The Dashboard's movie card plays the installed movie through the
+            # same runtime; _sync_dashboard_movie_playback owns it there.
+            pass
+        elif tab_name != "movies" or not selected_item:
             # Any selection/tab change away from Movies (or an empty
             # Movies list) must stop the live video decode loop (see
             # movie_preview_runtime.py) — cheap/no-op if nothing is
@@ -2997,9 +3058,9 @@ class OverlayMixin:
         elif tab_name == "kits" and selected_item:
             preview_path = self._resolve_kits_menu_preview()
         elif tab_name == "scoreboards" and selected_item:
-            preview_path = self._resolve_scoreboard_or_tvlogo_preview("scoreboard", "scoreboard", getattr(self, "ScoreBoard", None), selected_item)
+            preview_path = self._resolve_scoreboard_menu_preview(selected_item)
         elif tab_name == "tvlogos" and selected_item:
-            preview_path = self._resolve_scoreboard_or_tvlogo_preview("tvlogo", "tv", getattr(self, "TVLogo", None), selected_item)
+            preview_path = self._resolve_tvlogo_menu_preview(selected_item)
         elif tab_name == "movies" and selected_item:
             preview_path = self._resolve_movies_menu_preview(selected_item)
         try:
@@ -3077,6 +3138,40 @@ class OverlayMixin:
         if path is not None:
             return str(path)
         fallback = asset_placeholder_path(placeholder_kind)
+        return str(fallback) if fallback else ""
+
+    def _resolve_tvlogo_menu_preview(self, selected_item: str) -> str:
+        """TVLogo tab hero preview: the logo decoded from the highlighted pack's
+        .big (app_ui._resolve_tvlogo_pack_preview -- a cached PNG after the
+        first visit, a few ms to render on the first), its render/thumbnail
+        picture when the .big has none, else the bundled tv-placeholder.png.
+        Performance mode skips the lookup, as for ScoreBoards."""
+        path = None
+        if selected_item and not self.overlay_performance_mode_var.get():
+            try:
+                path = self._resolve_tvlogo_pack_preview(selected_item)
+            except Exception:
+                path = None
+        if path is not None:
+            return str(path)
+        fallback = asset_placeholder_path("tv")
+        return str(fallback) if fallback else ""
+
+    def _resolve_scoreboard_menu_preview(self, selected_item: str) -> str:
+        """ScoreBoard tab hero preview: the highlighted pack's render/thumbnail
+        picture, else the score bar decoded from its overlay_N002.big
+        (app_ui._resolve_scoreboard_pack_preview -- a cached PNG after the
+        first visit), else the bundled scoreboard-placeholder.png. Performance
+        mode skips the lookup, as for TV logos."""
+        path = None
+        if selected_item and not self.overlay_performance_mode_var.get():
+            try:
+                path = self._resolve_scoreboard_pack_preview(selected_item)
+            except Exception:
+                path = None
+        if path is not None:
+            return str(path)
+        fallback = asset_placeholder_path("scoreboard")
         return str(fallback) if fallback else ""
 
     def _kits_menu_preview_source(self, sel_index: int | None = None) -> tuple[Path | None, str | None]:
@@ -3394,14 +3489,15 @@ class OverlayMixin:
         elif kind == 17 and self._overlay_on_dashboard():
             # dash_row — a click on a list / settings row: index = zone * 1000
             # + row (same code as DashboardShared.focus). Focuses it; a module
-            # row or the "always open on Dashboard" row is also toggled, like
+            # row or a switch row (always open on Dashboard, pause movie preview) is also toggled, like
             # the Tk switches (plugins / activity rows are read-only).
             nav = self._dashboard_nav()
             nav.focus_on(index // 1000, index % 1000)
             self._publish_dashboard_focus()
             if nav.focus_code == index and (
                     index // 1000 == DASH_MODULES_ZONE
-                    or index == DASH_SETTINGS_ZONE * 1000 + SETTING_OPEN_ON_DASHBOARD):
+                    or index in (DASH_SETTINGS_ZONE * 1000 + SETTING_OPEN_ON_DASHBOARD,
+                                 DASH_SETTINGS_ZONE * 1000 + SETTING_PAUSE_MOVIE)):
                 self._activate_dashboard_focus("click")
         elif kind == 18 and self._overlay_on_dashboard():
             # dash_opacity — the opacity slider moved (index = its value, %).

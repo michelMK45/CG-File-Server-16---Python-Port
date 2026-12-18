@@ -11,7 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from server16_py.overlay_dashboard import DashboardSources, dashboard_module_names
-from server16_py.overlay_dashboard_nav import CARDS, FEED, MODULES, PLUGINS, SETTINGS
+from server16_py.overlay_dashboard_nav import (
+    CARDS, FEED, MODULES, PLUGINS, SETTING_OPACITY, SETTING_PAUSE_MOVIE, SETTINGS,
+)
 from server16_py.settings_store import SettingsStore
 from server16_py.app_overlay import OverlayMixin
 from server16_py.win32_types import (
@@ -95,7 +97,7 @@ class DashboardTabApp(_ModulesHost, FakeOverlayApp):
         from server16_py.overlay_dashboard import FeedEvent
         self.sources = DashboardSources(
             attached=True, stadium="Benito Villamarin", stadium_type="Home Team",
-            scoreboard="LaLiga 15-16", tvlogo="default", movie="Intro", chant="Betis anthem",
+            scoreboard="LaLiga 15-16", tvlogo="default", movie="Intro",
             feed=tuple(FeedEvent("21:0%d" % i, f"event {i}", False) for i in range(4)),
         )
 
@@ -104,7 +106,8 @@ class DashboardTabApp(_ModulesHost, FakeOverlayApp):
             self.collects += 1
             return replace(self.sources,
                            modules=tuple(self.module_states.items()),
-                           open_on_dashboard=self.settings.overlay_open_on_dashboard)
+                           open_on_dashboard=self.settings.overlay_open_on_dashboard,
+                           pause_movie_preview=self.settings.overlay_pause_movie_preview)
 
         self._overlay_dashboard_collector = SimpleNamespace(collect=collect)
         self.closed = False
@@ -162,12 +165,12 @@ class DashboardTabTests(unittest.TestCase):
         self.app._activate_overlay_selected_item("test")   # focus starts on the stadium card
         self.assertEqual(TABS[self.app._overlay_tab_index], "stadiums")
 
-    def test_static_card_does_nothing(self) -> None:
+    def test_kits_card_opens_the_kits_tab(self) -> None:
         self.app._update_menu_content()
-        chants = next(i for i, c in enumerate(self.inj.dashboards[-1].cards) if c.target_tab < 0)
-        self.app._overlay_dashboard_nav.focus_on(CARDS, chants)
+        kits = [c.label for c in self.inj.dashboards[-1].cards].index("Kits")
+        self.app._overlay_dashboard_nav.focus_on(CARDS, kits)
         self.app._activate_overlay_selected_item("test")
-        self.assertEqual(TABS[self.app._overlay_tab_index], "dashboard")
+        self.assertEqual(TABS[self.app._overlay_tab_index], "kits")
 
     def test_card_click_event_opens_its_tab(self) -> None:
         self.app._update_menu_content()
@@ -265,7 +268,7 @@ class DashboardInputApp(_ModulesHost, InputApp):
         self._overlay_kit_mode_last = None
         from server16_py.overlay_dashboard import FeedEvent
         sources = DashboardSources(attached=True, stadium="Anfield", scoreboard="EPL", tvlogo="Sky",
-                                   movie="Intro", chant="YNWA",
+                                   movie="Intro",
                                    feed=tuple(FeedEvent("10:0%d" % i, f"e{i}", False) for i in range(3)))
         self._overlay_dashboard_collector = SimpleNamespace(collect=lambda: sources)
 
@@ -345,8 +348,9 @@ class DashboardInputTests(unittest.TestCase):
     def go_to_opacity(self) -> None:
         for _ in range(4):
             self.app.press_button(XINPUT_GAMEPAD_DPAD_DOWN)   # card rows 0..2, then settings row 0
-        self.app.press_button(XINPUT_GAMEPAD_DPAD_DOWN)
-        self.assertEqual(self.focus(), (SETTINGS, 1))
+        for _ in range(SETTING_OPACITY):
+            self.app.press_button(XINPUT_GAMEPAD_DPAD_DOWN)
+        self.assertEqual(self.focus(), (SETTINGS, SETTING_OPACITY))
 
     def test_left_right_on_the_opacity_row_change_the_value(self) -> None:
         self.go_to_opacity()
@@ -356,7 +360,7 @@ class DashboardInputTests(unittest.TestCase):
         self.app.press_button(XINPUT_GAMEPAD_DPAD_LEFT)
         self.app.press_button(XINPUT_GAMEPAD_DPAD_LEFT)
         self.assertEqual(self.app.settings.overlay_panel_opacity, start - 5)
-        self.assertEqual(self.focus(), (SETTINGS, 1))
+        self.assertEqual(self.focus(), (SETTINGS, SETTING_OPACITY))
         self.assertEqual(self.app._d3d_injector.opacity[-1], start - 5)
 
     def test_arrow_keys_on_the_opacity_row_never_switch_tab(self) -> None:
@@ -441,8 +445,20 @@ class ModulesAndSettingsTabTests(unittest.TestCase):
         self.assertFalse(self.app.settings.overlay_open_on_dashboard)
         self.assertFalse(self.inj.dashboards[-1].opt_open_on)
 
+    def test_pause_movie_preview_toggles_from_a_and_from_a_click(self) -> None:
+        self.app._overlay_dashboard_nav.focus_on(SETTINGS, SETTING_PAUSE_MOVIE)
+        self.app._activate_overlay_selected_item("test")
+        self.assertTrue(self.app.settings.overlay_pause_movie_preview)
+        self.assertTrue(SettingsStore(self.app.settings.path).overlay_pause_movie_preview)
+        self.assertTrue(self.inj.dashboards[-1].opt_pause_on)
+        self.assertEqual(self.inj.dashboards[-1].opt_pause_label, "Pause movie preview")
+        self.click(17, SETTINGS * 1000 + SETTING_PAUSE_MOVIE)
+        self.assertFalse(self.app.settings.overlay_pause_movie_preview)
+        self.assertFalse(self.inj.dashboards[-1].opt_pause_on)
+        self.assertFalse(self.app.settings.overlay_open_on_dashboard)   # the other switch untouched
+
     def test_a_on_the_opacity_row_does_nothing(self) -> None:
-        self.app._overlay_dashboard_nav.focus_on(SETTINGS, 1)
+        self.app._overlay_dashboard_nav.focus_on(SETTINGS, SETTING_OPACITY)
         before = self.app.settings.overlay_panel_opacity
         self.app._activate_overlay_selected_item("test")
         self.assertEqual(self.app.settings.overlay_panel_opacity, before)

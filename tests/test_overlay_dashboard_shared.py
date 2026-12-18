@@ -65,7 +65,7 @@ class LayoutTests(unittest.TestCase):
         shared = d3d_injector._OverlayShared
         self.assertEqual(shared.stadium_browser.offset, 417660)
         self.assertEqual(shared.dashboard.offset, _SIZE_BEFORE_DASHBOARD)
-        self.assertEqual(ctypes.sizeof(shared), 464108)
+        self.assertEqual(ctypes.sizeof(shared), 471408)
 
     def test_row_structs_match_the_cpp_sizes(self) -> None:
         self.assertEqual(ctypes.sizeof(d3d_injector._DashStatusRowShared), 200)
@@ -78,7 +78,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_block_layout_matches_the_design(self) -> None:
         block = d3d_injector._DashboardShared
-        self.assertEqual(ctypes.sizeof(block), 30320)
+        self.assertEqual(ctypes.sizeof(block), 37620)
         expected = {
             "seq": 0, "active": 4, "section_titles": 8, "header_status": 392, "header_status_tone": 520,
             "header_detail": 524, "match_title": 652, "home_name": 908, "away_name": 972,
@@ -91,6 +91,10 @@ class LayoutTests(unittest.TestCase):
             "modules_title": 26756, "settings_title": 26820, "opt_open_label": 26884,
             "opt_opacity_label": 27012, "opt_open_on": 27140, "module_count": 27144,
             "modules": 27148, "panel_opacity": 30316,
+            # appended 2026-12-17 (per-card thumbnails: the TV logo card)
+            "card_thumbs": 30320,
+            # appended 2026-12-18 ("Pause movie preview" settings row)
+            "opt_pause_label": 37488, "opt_pause_on": 37616,
         }
         for name, offset in expected.items():
             self.assertEqual(getattr(block, name).offset, offset, name)
@@ -207,6 +211,30 @@ class SetterTests(unittest.TestCase):
         inj.set_dashboard(_state())
         self.assertEqual(inj._shared.dashboard.seq, 0)
 
+
+
+class CardThumbTests(unittest.TestCase):
+    def test_card_thumb_is_written_per_card(self) -> None:
+        inj = _injector()
+        cards = (
+            DashCard("Stadium", "", "Benito Villamarin"),
+            DashCard("TV logo", "", "BT SPORTS", thumb=r"C:\runtime\tvlogo_previews\bt.png"),
+        )
+        inj.set_dashboard(_state(cards=cards))
+        block = inj._shared.dashboard
+        self.assertEqual(block.card_thumbs[0].value, "")
+        self.assertEqual(block.card_thumbs[1].value, r"C:\runtime\tvlogo_previews\bt.png")
+
+    def test_card_thumb_is_cleared_with_the_card(self) -> None:
+        inj = _injector()
+        inj.set_dashboard(_state(cards=(DashCard("TV logo", "", "BT", thumb=r"C:\a.png"),)))
+        inj.set_dashboard(_state(cards=()))
+        self.assertEqual(inj._shared.dashboard.card_thumbs[0].value, "")
+
+    def test_too_long_thumb_path_is_dropped(self) -> None:
+        inj = _injector()
+        inj.set_dashboard(_state(cards=(DashCard("TV logo", "", "BT", thumb="C:\\" + "a" * 600 + ".png"),)))
+        self.assertEqual(inj._shared.dashboard.card_thumbs[0].value, "")
 
 
 class FocusTests(unittest.TestCase):

@@ -10,7 +10,8 @@ layout of menu.rml's #dash-tab (the match / state cards have nothing to select):
                  |   row 3: card 5 | card 6         |
                  | settings                         |
                  |   row 0: always open on Dashboard|
-                 |   row 1: panel opacity (slider)  |
+                 |   row 1: pause movie preview     |
+                 |   row 2: panel opacity (slider)  |
 
 The centre column is cards + settings: down past the last card row enters the settings,
 up from the first setting goes back to the cards. Leaving a side list returns to the
@@ -34,8 +35,9 @@ _CENTRE = (CARDS, SETTINGS)
 _CARD_ROWS = ((0,), (1, 2), (3, 4), (5, 6))   # d3d_injector._DASH_CARDS = 7
 
 SETTING_OPEN_ON_DASHBOARD = 0
-SETTING_OPACITY = 1
-SETTINGS_ROWS = 2
+SETTING_PAUSE_MOVIE = 1      # = menu.rml #dt-opt1, cgfs16_rmlui_menu.cpp DASH_OPT_PAUSE_MOVIE
+SETTING_OPACITY = 2
+SETTINGS_ROWS = 3
 
 
 class DashboardNav:

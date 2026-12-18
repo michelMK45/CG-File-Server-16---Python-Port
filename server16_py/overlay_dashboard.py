@@ -5,7 +5,11 @@ Three pieces (design: docs/overlay-dashboard.md):
 - `DashboardCollector(app).collect()` reads the app into a plain `DashboardSources`
   snapshot. Every source is read defensively (one failing never blanks the rest), and the
   slow ones (plugin folder scan + FIFA module list, driver checks) are cached for
-  `SLOW_SOURCES_S`; the stadium preview is resolved once per stadium name.
+  `SLOW_SOURCES_S`; the stadium preview is resolved once per stadium name, the TV logo
+  card's thumbnail once per installed .big (tvlogo_preview), the scoreboard card's once
+  per installed pack folder (scoreboard_preview), the movie card's once per size/mtime of
+  the installed bootflowoutro.vp8 (movie_still); the kits card's picture comes from
+  match_kits_preview (drawn on a worker, "" until ready).
 - `build_dashboard_state(sources, tr, tab_names)` turns that snapshot into the localized
   `d3d_injector.DashboardState` the overlay draws. Pure: same input, equal output, so
   `D3DOverlayInjector.set_dashboard()` skips unchanged states.
@@ -15,6 +19,7 @@ Three pieces (design: docs/overlay-dashboard.md):
 from __future__ import annotations
 
 import datetime as dt
+import os
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -89,11 +94,14 @@ class DashboardSources:
     tvlogo_type: str = ""
     movie: str = ""
     movie_type: str = ""
-    chant: str = ""
     substitutions: str = ""
     home_name: str = ""
     away_name: str = ""
     stadium_preview: str = ""
+    tvlogo_preview: str = ""           # PNG of the installed TV logo .big, "" = none
+    scoreboard_preview: str = ""       # score bar of the installed scoreboard pack, "" = none
+    movie_preview: str = ""            # still frame of the installed movie, "" = none
+    kits_preview: str = ""             # home + away kits of the match (match_kits_preview), "" = none
     safe_loading: SafeLoadingInfo | None = None
     plugins: object | None = None      # app_plugins.PluginsView (duck-typed)
     feed: tuple = ()                   # FeedEvent, newest first
@@ -102,6 +110,7 @@ class DashboardSources:
     vigembus_installed: bool | None = None
     modules: tuple = ()                # (ini name, enabled), dashboard_module_names() order
     open_on_dashboard: bool = False    # settings.json OVERLAY_OPEN_ON_DASHBOARD
+    pause_movie_preview: bool = False  # settings.json OVERLAY_PAUSE_MOVIE_PREVIEW
 
 
 # ----------------------------------------------------------------------------- feed
@@ -150,13 +159,26 @@ def _tab(tab_names, name: str) -> int:
     return names.index(name) if name in names else -1
 
 
-def _card(tr: Translate, key: str, value: str, assignment_type: str, icon: str, target: int) -> DashCard:
+def _card(tr: Translate, key: str, value: str, assignment_type: str, icon: str, target: int,
+          thumb: str = "") -> DashCard:
     shown = _value(value)
     if not shown or shown.lower() == "default":
         return DashCard(tr(f"overlay.dash.card.{key}"), "", tr("overlay.dash.card.default"), "", icon,
-                        DASH_BADGE_NONE, target)
+                        DASH_BADGE_NONE, target, thumb)
     badge, kind = _badge(assignment_type, tr)
-    return DashCard(tr(f"overlay.dash.card.{key}"), badge, shown, "", icon, kind, target)
+    return DashCard(tr(f"overlay.dash.card.{key}"), badge, shown, "", icon, kind, target, thumb)
+
+
+def _kits_card(src: DashboardSources, tr: Translate, target: int) -> DashCard:
+    """The kits the match will use: "Home vs Away" and both kits drawn
+    (match_kits_preview); "no match" until FIFA has both teams."""
+    home, away = _value(src.home_name), _value(src.away_name)
+    if home and away:
+        value = tr("overlay.dash.card.kits_match", home=home, away=away)
+    else:
+        value = tr("overlay.dash.card.kits_none")
+    return DashCard(tr("overlay.dash.card.kits"), "", value, "", "kit", DASH_BADGE_NONE, target,
+                    src.kits_preview)
 
 
 def _safe_loading_row(info: SafeLoadingInfo | None, tr: Translate) -> DashStatusRow:
@@ -258,10 +280,11 @@ def build_dashboard_state(src: DashboardSources, tr: Translate, tab_names) -> Da
 
     cards = (
         _card(tr, "stadium", src.stadium, src.stadium_type, "stadium", _tab(tab_names, "stadiums")),
-        _card(tr, "scoreboard", src.scoreboard, src.scoreboard_type, "scoreboard", _tab(tab_names, "scoreboards")),
-        _card(tr, "tvlogo", src.tvlogo, src.tvlogo_type, "tv", _tab(tab_names, "tvlogos")),
-        _card(tr, "movie", src.movie, src.movie_type, "movie", _tab(tab_names, "movies")),
-        _card(tr, "chants", src.chant, "", "volume", -1),
+        _card(tr, "scoreboard", src.scoreboard, src.scoreboard_type, "scoreboard", _tab(tab_names, "scoreboards"),
+              src.scoreboard_preview),
+        _card(tr, "tvlogo", src.tvlogo, src.tvlogo_type, "tv", _tab(tab_names, "tvlogos"), src.tvlogo_preview),
+        _card(tr, "movie", src.movie, src.movie_type, "movie", _tab(tab_names, "movies"), src.movie_preview),
+        _kits_card(src, tr, _tab(tab_names, "kits")),
     )
     plugins, total, note, empty = _plugin_rows(src.plugins, tr)
     notes = tuple(n for n in (_note(src.hidhide_installed, "hidhide", tr),
@@ -294,6 +317,8 @@ def build_dashboard_state(src: DashboardSources, tr: Translate, tab_names) -> Da
         opt_opacity_label=tr("overlay.dash.opt.opacity"),
         opt_open_on=bool(src.open_on_dashboard),
         modules=_module_rows(src.modules, tr),
+        opt_pause_label=tr("overlay.dash.opt.pause_movie_preview"),
+        opt_pause_on=bool(src.pause_movie_preview),
     )
 
 
@@ -315,6 +340,9 @@ class DashboardCollector:
         self._slow_at: float | None = None
         self._slow: tuple = (None, None, None)          # plugins view, hidhide, vigembus
         self._preview: tuple[str, str] | None = None    # (stadium name, preview path)
+        self._tvlogo: tuple[str, str] | None = None     # (installed .big, preview path)
+        self._scoreboard: tuple[str, str] | None = None # (installed folder, preview path)
+        self._movie: tuple[str, str] | None = None      # (installed movie path|size|mtime, still path)
 
     def _text(self, key: str) -> str:
         return str(_try(lambda: self.app._overlay_label_text(key, "-"), "-") or "-")
@@ -338,6 +366,45 @@ class DashboardCollector:
             path = _try(lambda: self.app._resolve_stadium_preview_path(stadium))
             self._preview = (stadium, str(path) if path else "")
         return self._preview[1]
+
+    def _tvlogo_preview(self) -> str:
+        # Keyed by the installed source file: a new match's copy_tvlogo_choice
+        # (random among a pack's .big files) changes it.
+        source = str(getattr(self.app, "_tvlogo_installed_source", None) or "")
+        if not source:
+            return ""
+        if self._tvlogo is None or self._tvlogo[0] != source:
+            path = _try(self.app._resolve_installed_tvlogo_preview)
+            self._tvlogo = (source, str(path) if path else "")
+        return self._tvlogo[1]
+
+    def _scoreboard_preview(self) -> str:
+        # Keyed by the installed folder (pack or its tvlogo-type variant).
+        source = str(getattr(self.app, "_scoreboard_installed_source", None) or "")
+        if not source:
+            return ""
+        if self._scoreboard is None or self._scoreboard[0] != source:
+            path = _try(self.app._resolve_installed_scoreboard_preview)
+            self._scoreboard = (source, str(path) if path else "")
+        return self._scoreboard[1]
+
+    def _movie_preview(self) -> str:
+        # The installed movie always sits at the same path (app.Movdata), so the
+        # key is its size + mtime: every copy over it changes them. One stat per
+        # collect; a copy caught half-way is re-read once it completes.
+        movie = getattr(self.app, "Movdata", None)
+        if movie is None:
+            return ""
+        try:
+            stat = os.stat(movie)
+        except (OSError, TypeError, ValueError):
+            self._movie = None
+            return ""
+        key = f"{movie}|{stat.st_size}|{stat.st_mtime_ns}"
+        if self._movie is None or self._movie[0] != key:
+            path = _try(self.app._resolve_installed_movie_preview)
+            self._movie = (key, str(path) if path else "")
+        return self._movie[1]
 
     def _safe_loading(self) -> SafeLoadingInfo | None:
         runtime = getattr(self.app, "safe_loading", None)
@@ -388,11 +455,14 @@ class DashboardCollector:
             tvlogo_type=str(getattr(app, "_tvlogo_assignment_type", "") or ""),
             movie=self._text("movie"),
             movie_type=str(getattr(app, "_movie_assignment_type", "") or ""),
-            chant=self._text("audio_current"),
             substitutions=self._text("substitution_status"),
             home_name=self._text("home_name"),
             away_name=self._text("away_name"),
             stadium_preview=self._stadium_preview(stadium),
+            tvlogo_preview=self._tvlogo_preview(),
+            scoreboard_preview=self._scoreboard_preview(),
+            movie_preview=self._movie_preview(),
+            kits_preview=str(_try(lambda: app._resolve_match_kits_preview(), "") or ""),
             safe_loading=self._safe_loading(),
             plugins=plugins,
             feed=feed.events() if feed is not None else (),
@@ -401,4 +471,5 @@ class DashboardCollector:
             vigembus_installed=vigembus,
             modules=self._modules(),
             open_on_dashboard=bool(_try(lambda: app.settings.overlay_open_on_dashboard, False)),
+            pause_movie_preview=bool(_try(lambda: app.settings.overlay_pause_movie_preview, False)),
         )
