@@ -1,6 +1,6 @@
 {
   "version": "fase4-pestanas",
-  "installed": "2026-11-14 14:51",
+  "installed": "2026-12-18 21:36",
   "screen": "menu",
   "files": [
     "data/ui/cgfs16/data.big",
@@ -11,8 +11,9 @@
   ],
   "variants": {
     "data/ui/game/screens/playnow/kickoffhub.big": {
-      "e6d1f9a8f1eb509bb08e3a6975499026583b8d20": "variants/e6d1f9a8f1eb509bb08e3a6975499026583b8d20.big",
-      "e1d6cb580f9f4d82cae36a6819cc83d4f4284021": "variants/e1d6cb580f9f4d82cae36a6819cc83d4f4284021.big"
+      "c2720db42290070fb756c5c98476051bae532b84": "variants/c2720db42290070fb756c5c98476051bae532b84.big",
+      "e1d6cb580f9f4d82cae36a6819cc83d4f4284021": "variants/e1d6cb580f9f4d82cae36a6819cc83d4f4284021.big",
+      "e6d1f9a8f1eb509bb08e3a6975499026583b8d20": "variants/e6d1f9a8f1eb509bb08e3a6975499026583b8d20.big"
     }
   },
   "hooks": {
