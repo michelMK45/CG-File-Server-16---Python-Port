@@ -31,7 +31,7 @@ from . import ingame_hubpatch, ingame_modinstall, safe_loading
 from .file_tools import _bundled_resource_path
 
 PACKAGE_INFO = "ingame/mod/" + ingame_modinstall.PACKAGE_INFO
-GENERATED_DIR = Path("data/ui/cgfs16")   # data.big and the previews the app makes (ingame_images.py)
+GENERATED_DIR = Path("data/ui/cgfs16")   # menu.txt, menu_out and the previews the app makes (ingame_images.py)
 SOURCE = "CG Server 16"
 
 

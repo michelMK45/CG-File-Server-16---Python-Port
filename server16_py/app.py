@@ -653,7 +653,7 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self.kit_mixer = KitMixRuntime(self)
         self.kit_classic = KitClassicRuntime(self)
         self.substitution_runtime = SubstitutionRuntime(self)
-        # The CGFS16 menu inside FIFA's own UI (cgfs-ingame): data.big for it, its saves read back.
+        # The CGFS16 menu inside FIFA's own UI (cgfs-ingame): menu.txt for it, its saves (menu_out) applied.
         self.ingame_menu = InGameMenuRuntime(self)
         # SERVER 16 Safe Loading: the state files the KickOffHub hook reads while the stadium copies.
         self.safe_loading = SafeLoadingRuntime(self)
