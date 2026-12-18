@@ -2,6 +2,7 @@
 // Built and run by build.bat test; main returns the number of failed checks.
 
 #include <cstdint>
+#include <algorithm>
 #include <cstdio>
 #include <map>
 #include <stdexcept>
@@ -682,7 +683,7 @@ static void TestMenuOpenAndData() {
     bridge::MenuState s;
     CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");  // before any OPEN
     f.files[kMenuTxt] = std::string("A=1\nB=2") + '\x1e' + "C=3" + '\x1e' + "STADIUM+=x|\xC3\xB1|\xE2\x82\xAC";
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-1|3");
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|3");
     CHECK(Ask(f, s, "DATA|0") == "A=1\nB=2");
     CHECK(Ask(f, s, "DATA|1") == "C=3");
     CHECK(Ask(f, s, "DATA|2") == "STADIUM+=x|\xC3\xB1|\xE2\x82\xAC");  // UTF-8 bytes untouched
@@ -696,10 +697,10 @@ static void TestMenuSnapshot() {
     FakeFiles f;
     bridge::MenuState s;
     f.files[kMenuTxt] = std::string("old0") + '\x1e' + "old1";
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-1|2");
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|2");
     f.files[kMenuTxt] = std::string("new0") + '\x1e' + "new1" + '\x1e' + "new2";  // the app rewrote it
     CHECK(Ask(f, s, "DATA|1") == "old1");
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-1|3");
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|3");
     CHECK(Ask(f, s, "DATA|1") == "new1");
     f.files.erase(kMenuTxt);
     CHECK(Ask(f, s, "OPEN") == "ERR|nodata");
@@ -710,7 +711,7 @@ static void TestMenuOversizedChunk() {
     FakeFiles f;
     bridge::MenuState s;
     f.files[kMenuTxt] = std::string(bridge::kMaxAnswerBytes + 1, 'x');
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-1|1");
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|1");
     CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");
 }
 
@@ -751,9 +752,116 @@ static void TestMenuSaveErrors() {
 static void TestMenuPingAndUnknown() {
     FakeFiles f;
     bridge::MenuState s;
-    CHECK(Ask(f, s, "PING") == "PONG|menu-1");
+    CHECK(Ask(f, s, "PING") == "PONG|menu-2");
     CHECK(Ask(f, s, "LIST|0|5|") == "ERR|LIST");
     CHECK(Ask(f, s, "") == "ERR|empty");
+}
+
+// a menu.txt with two chunks and a catalog: '*', ESP (2 stadiums), ENG (1), XX (no S lines)
+static std::string CatalogFile() {
+    return std::string("A=1") + '\x1e' + "B=2" + '\x1d' +
+           "G\t*\tTodos\t3\nG\tESP\tEspa\xC3\xB1" "a\t2\nG\tENG\tInglaterra\t1\n"
+           "S\tESP - Santiago Bernab\xC3\xA9u\tSantiago Bernab\xC3\xA9u\tESP\tS\tsantiago bernabeu espana spain esp real madrid\tcgfs16/img/s/1.dds\n"
+           "S\tENG - Anfield\tAnfield\tENG\tA\tanfield england eng liverpool\t\n"
+           "S\tESP - 1860\t1860\tESP\t#\tmunich 1860 espana\tp.dds\n"
+           "S\tshort\tline\n"
+           "X\tignored";
+}
+
+static void TestMenuCatalogOpenAndGroups() {
+    FakeFiles f;
+    bridge::MenuState s;
+    CHECK(Ask(f, s, "GROUPS") == "GROUPS|0");  // before OPEN
+    f.files[kMenuTxt] = CatalogFile();
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|2");
+    CHECK(Ask(f, s, "DATA|1") == "B=2");  // the catalog is not a chunk
+    CHECK(Ask(f, s, "DATA|2") == "ERR|DATA");
+    CHECK(Ask(f, s, "GROUPS") == "GROUPS|3\n*\tTodos\t3\nESP\tEspa\xC3\xB1" "a\t2\nENG\tInglaterra\t1");
+    CHECK(s.stadiums.size() == 3);
+}
+
+static void TestMenuCatalogStep1File() {
+    FakeFiles f;
+    bridge::MenuState s;
+    f.files[kMenuTxt] = std::string("A=1") + '\x1e' + "B=2";
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|2");
+    CHECK(Ask(f, s, "GROUPS") == "GROUPS|0");
+    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|") == "LIST|0|0|");
+}
+
+static void TestMenuStadiumsFilters() {
+    FakeFiles f;
+    bridge::MenuState s;
+    f.files[kMenuTxt] = CatalogFile();
+    Ask(f, s, "OPEN");
+    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|") ==
+          "LIST|3|0|AS#\nESP - Santiago Bernab\xC3\xA9u\tSantiago Bernab\xC3\xA9u\tcgfs16/img/s/1.dds\n"
+          "ENG - Anfield\tAnfield\t\nESP - 1860\t1860\tp.dds");
+    CHECK(Ask(f, s, "STADIUMS|0|20|ESP|*|") ==
+          "LIST|2|0|S#\nESP - Santiago Bernab\xC3\xA9u\tSantiago Bernab\xC3\xA9u\tcgfs16/img/s/1.dds\nESP - 1860\t1860\tp.dds");
+    CHECK(Ask(f, s, "STADIUMS|0|20|ESP|#|") == "LIST|1|0|S#\nESP - 1860\t1860\tp.dds");  // letters ignore the letter
+    CHECK(Ask(f, s, "STADIUMS|0|20|XX|*|") == "LIST|0|0|");
+}
+
+static void TestMenuStadiumsQuery() {
+    FakeFiles f;
+    bridge::MenuState s;
+    f.files[kMenuTxt] = CatalogFile();
+    Ask(f, s, "OPEN");
+    const std::string bernabeu = "ESP - Santiago Bernab\xC3\xA9u\tSantiago Bernab\xC3\xA9u\tcgfs16/img/s/1.dds";
+    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|bernab") == "LIST|1|0|S\n" + bernabeu);
+    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|real mad") == "LIST|1|0|S\n" + bernabeu);   // every word
+    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|REAL") == "LIST|1|0|S\n" + bernabeu);       // ASCII case folded
+    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|  espana  ") == "LIST|2|0|S#\n" + bernabeu + "\nESP - 1860\t1860\tp.dds");
+    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|real zzz") == "LIST|0|0|");
+    CHECK(Ask(f, s, "STADIUMS|0|20|ENG|*|madrid") == "LIST|0|0|");
+}
+
+static void TestMenuStadiumsPages() {
+    FakeFiles f;
+    bridge::MenuState s;
+    std::string cat = std::string("A=1") + '\x1d' + "G\t*\tAll\t45";
+    for (int i = 0; i < 45; ++i) {
+        char row[96];
+        std::snprintf(row, sizeof row, "\nS\tS%02d\tT%02d\tESP\tT\tt%02d\t", i, i, i);
+        cat += row;
+    }
+    f.files[kMenuTxt] = cat;
+    Ask(f, s, "OPEN");
+    const std::string p1 = Ask(f, s, "STADIUMS|20|20|*|*|");
+    CHECK(p1.rfind("LIST|45|20|T\nS20\tT20\t\n", 0) == 0);
+    CHECK(std::count(p1.begin(), p1.end(), '\n') == 20);
+    const std::string p2 = Ask(f, s, "STADIUMS|40|20|*|*|");
+    CHECK(std::count(p2.begin(), p2.end(), '\n') == 5);
+    CHECK(Ask(f, s, "STADIUMS|60|20|*|*|") == "LIST|45|60|T");
+    CHECK(Ask(f, s, "STADIUMS|0|0|*|*|") == "ERR|STADIUMS");
+    CHECK(Ask(f, s, "STADIUMS|0|51|*|*|") == "ERR|STADIUMS");
+    CHECK(Ask(f, s, "STADIUMS|x|20|*|*|") == "ERR|STADIUMS");
+    CHECK(Ask(f, s, "STADIUMS|-1|20|*|*|") == "ERR|STADIUMS");
+    CHECK(Ask(f, s, "STADIUMS|0|20|*|*") == "ERR|STADIUMS");  // five fields
+}
+
+static void TestMenuStadiumsAnswerLimit() {
+    FakeFiles f;
+    bridge::MenuState s;
+    std::string cat = std::string("A=1") + '\x1d';
+    const std::string big(400, 'n');
+    for (int i = 0; i < 50; ++i) cat += "S\t" + big + std::to_string(i) + "\t" + big + "\tESP\tN\tx\t\n";
+    f.files[kMenuTxt] = cat;
+    Ask(f, s, "OPEN");
+    const std::string a = Ask(f, s, "STADIUMS|0|50|*|*|");
+    CHECK(a.size() <= bridge::kMaxAnswerBytes);
+    CHECK(a.rfind("LIST|50|0|N\n", 0) == 0);
+    CHECK(a.back() == '\t' || a.back() != '\n');  // ends at a full row (its preview is empty)
+    const size_t rows = static_cast<size_t>(std::count(a.begin(), a.end(), '\n'));
+    CHECK(rows > 0 && rows < 50);
+}
+
+static void TestMenuLogAndPing() {
+    FakeFiles f;
+    bridge::MenuState s;
+    CHECK(Ask(f, s, "LOG|key code=4 ascii=98 row=STADIUMSEARCH") == "OK");
+    CHECK(Ask(f, s, "PING") == "PONG|menu-2");
 }
 
 int main() {
@@ -775,6 +883,13 @@ int main() {
     TestMenuSaveContinuesNumbering();
     TestMenuSaveErrors();
     TestMenuPingAndUnknown();
+    TestMenuCatalogOpenAndGroups();
+    TestMenuCatalogStep1File();
+    TestMenuStadiumsFilters();
+    TestMenuStadiumsQuery();
+    TestMenuStadiumsPages();
+    TestMenuStadiumsAnswerLimit();
+    TestMenuLogAndPing();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }

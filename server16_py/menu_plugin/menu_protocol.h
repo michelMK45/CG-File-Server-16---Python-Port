@@ -1,18 +1,28 @@
-// menu_protocol.h - the menu-1 protocol of SERVER16_Menu.asi: the in-game R3 menu's data and saves through
+// menu_protocol.h - the menu-2 protocol of SERVER16_Menu.asi: the in-game R3 menu's data and saves through
 // ION_Settings.CGFS16Call. Pure logic over a Files interface (the plugin passes Win32 files, the host test a
 // fake), so bridge_core_test.cpp builds and runs it on the host. Everything is inline.
 //
 // Files in data_dir = <game>\data\ui\cgfs16:
-//   menu.txt                  written by the app: the menu's data text in chunks separated by '\x1e'
+//   menu.txt                  written by the app: the menu's data text in chunks separated by '\x1e', then
+//                             '\x1d' and the stadium catalog (step 2; a file without it has no catalog):
+//                             'G\t<group>\t<label>\t<count>' and 'S\t<name>\t<title>\t<group>\t<letter>\t<search>\t<preview>'
 //   menu_out\NNNNNNNN.txt     written here: one menu save (a CGFS16OUT record) per file, read by the app
 //
 // Requests (text in, text out):
-//   OPEN            -> OK|menu-1|<n chunks>  (menu.txt read and kept: DATA serves this snapshot until the next
+//   OPEN            -> OK|menu-2|<n chunks>  (menu.txt read and kept: DATA serves this snapshot until the next
 //                      OPEN, so the app replacing the file meanwhile never mixes two versions) | ERR|nodata
 //   DATA|<k>        -> chunk k of the last OPEN | ERR|DATA (no OPEN, bad k, or a chunk over kMaxAnswerBytes)
 //   SAVE|<record>   -> OK|<seq> (record written to menu_out\<seq>.txt) | ERR|record | ERR|write
 //                      record = "CGFS16OUT|v1|...|END"; seq continues after the highest NNNNNNNN.txt found
-//   PING            -> PONG|menu-1
+//   GROUPS          -> GROUPS|<n> + "\n<group>\t<label>\t<count>" per group, in file order (GROUPS|0: none)
+//   STADIUMS|<from>|<count>|<group>|<letter>|<query>
+//                   -> LIST|<total>|<from>|<letters> + "\n<name>\t<title>\t<preview>" per row (file order).
+//                      total: stadiums of <group> ('*' all) with <letter> ('*' all) whose search text holds every
+//                      word of <query> (spaces split it; ASCII case folded; empty: all). <letters>: the letters of
+//                      the stadiums of <group> and <query>, the letter filter ignored, A-Z then '#'. count 1..50;
+//                      rows stop before the answer passes kMaxAnswerBytes | ERR|STADIUMS
+//   LOG|<text>      -> OK (the plugin's LogCall writes it to SERVER16_Menu.log)
+//   PING            -> PONG|menu-2
 //   anything else   -> ERR|<command, or "empty">
 
 #pragma once
@@ -27,8 +37,10 @@
 
 namespace bridge {
 
-constexpr const char* kProtocol = "menu-1";
+constexpr const char* kProtocol = "menu-2";
 constexpr char kChunkSep = '\x1e';
+constexpr char kCatalogSep = '\x1d';
+constexpr long long kMaxPageRows = 50;
 
 struct Files {
     virtual ~Files() = default;
@@ -38,8 +50,13 @@ struct Files {
     virtual bool MakeDir(const std::wstring& dir) = 0;
 };
 
+struct Stadium { std::string name, title, group, letter, search, preview; };
+struct Group { std::string group, label, count; };
+
 struct MenuState {
     std::vector<std::string> chunks;
+    std::vector<Group> groups;      // the catalog of the last OPEN
+    std::vector<Stadium> stadiums;
     bool opened = false;
     uint32_t next_seq = 0;  // 0: not looked at menu_out yet
 };
@@ -61,11 +78,43 @@ inline uint32_t SeqOfName(const std::wstring& name) {
     return v;
 }
 
+// s split at every `sep` (an empty s gives one empty part)
+inline std::vector<std::string_view> SplitView(std::string_view s, char sep) {
+    std::vector<std::string_view> out;
+    size_t start = 0;
+    for (;;) {
+        const size_t at = s.find(sep, start);
+        out.push_back(s.substr(start, at == std::string_view::npos ? std::string_view::npos : at - start));
+        if (at == std::string_view::npos) return out;
+        start = at + 1;
+    }
+}
+
+inline void ReadCatalog(std::string_view text, MenuState& state) {
+    for (std::string_view line : SplitView(text, '\n')) {
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        const std::vector<std::string_view> f = SplitView(line, '\t');
+        if (f[0] == "G" && f.size() == 4) {
+            state.groups.push_back({std::string(f[1]), std::string(f[2]), std::string(f[3])});
+        } else if (f[0] == "S" && f.size() == 7) {
+            state.stadiums.push_back({std::string(f[1]), std::string(f[2]), std::string(f[3]), std::string(f[4]),
+                                      std::string(f[5]), std::string(f[6])});
+        }
+    }
+}
+
 inline std::string Open(Files& files, MenuState& state, const std::wstring& data_dir) {
     state.chunks.clear();
+    state.groups.clear();
+    state.stadiums.clear();
     state.opened = false;
     std::string data;
     if (!files.Read(data_dir + L"\\menu.txt", &data)) return "ERR|nodata";
+    const size_t cat = data.find(kCatalogSep);
+    if (cat != std::string::npos) {
+        ReadCatalog(std::string_view(data).substr(cat + 1), state);
+        data.resize(cat);
+    }
     size_t start = 0;
     for (;;) {
         const size_t sep = data.find(kChunkSep, start);
@@ -110,6 +159,57 @@ inline std::string Save(std::string_view record, Files& files, MenuState& state,
     return "OK|" + std::to_string(state.next_seq++);
 }
 
+inline std::string Groups(const MenuState& state) {
+    std::string out = "GROUPS|" + std::to_string(state.groups.size());
+    for (const Group& g : state.groups) out += "\n" + g.group + "\t" + g.label + "\t" + g.count;
+    return out;
+}
+
+inline char LowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+// every space-separated word of query (ASCII case folded) is a substring of search
+inline bool Matches(std::string_view search, std::string_view query) {
+    std::string lowered(search);
+    for (char& c : lowered) c = LowerAscii(c);
+    for (std::string_view word : SplitView(query, ' ')) {
+        if (word.empty()) continue;
+        std::string w(word);
+        for (char& c : w) c = LowerAscii(c);
+        if (lowered.find(w) == std::string::npos) return false;
+    }
+    return true;
+}
+
+inline std::string Stadiums(std::string_view args, const MenuState& state) {
+    const std::vector<std::string_view> a = SplitView(args, '|');
+    long long from = 0, count = 0;
+    if (a.size() != 5 || !detail::ParseInt(a[0], from) || from < 0 || !detail::ParseInt(a[1], count) ||
+        count < 1 || count > kMaxPageRows) {
+        return "ERR|STADIUMS";
+    }
+    const std::string_view group = a[2], letter = a[3], query = a[4];
+    std::string present;  // letters of group + query
+    std::vector<const Stadium*> hits;
+    for (const Stadium& st : state.stadiums) {
+        if ((group != "*" && st.group != group) || !Matches(st.search, query)) continue;
+        if (present.find(st.letter) == std::string::npos) present += st.letter;
+        if (letter == "*" || st.letter == letter) hits.push_back(&st);
+    }
+    std::string letters;
+    for (char c = 'A'; c <= 'Z'; ++c) {
+        if (present.find(c) != std::string::npos) letters += c;
+    }
+    if (present.find('#') != std::string::npos) letters += '#';
+    std::string out = "LIST|" + std::to_string(hits.size()) + "|" + std::to_string(from) + "|" + letters;
+    for (long long i = from; i < from + count && i < static_cast<long long>(hits.size()); ++i) {
+        const Stadium& st = *hits[static_cast<size_t>(i)];
+        std::string row = "\n" + st.name + "\t" + st.title + "\t" + st.preview;
+        if (out.size() + row.size() > kMaxAnswerBytes) break;
+        out += row;
+    }
+    return out;
+}
+
 }  // namespace menu_detail
 
 inline std::string AnswerMenu(std::string_view request, Files& files, MenuState& state,
@@ -120,6 +220,9 @@ inline std::string AnswerMenu(std::string_view request, Files& files, MenuState&
     if (command == "OPEN" && bar == std::string_view::npos) return menu_detail::Open(files, state, data_dir);
     if (command == "DATA") return bar == std::string_view::npos ? "ERR|DATA" : menu_detail::Data(args, state);
     if (command == "SAVE") return menu_detail::Save(args, files, state, data_dir);
+    if (command == "GROUPS" && bar == std::string_view::npos) return menu_detail::Groups(state);
+    if (command == "STADIUMS") return bar == std::string_view::npos ? "ERR|STADIUMS" : menu_detail::Stadiums(args, state);
+    if (command == "LOG") return "OK";
     if (command == "PING" && bar == std::string_view::npos) return std::string("PONG|") + kProtocol;
     return detail::Err(command);
 }

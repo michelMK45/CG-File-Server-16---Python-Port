@@ -77,7 +77,7 @@ bridge::Addrs g_addrs{0};
 bool g_registered_ok = false;
 GetBufferFn g_get_buffer = nullptr;  // set by the worker before the first TryArm
 
-// menu-1 (menu_protocol.h): <game>\data\ui\cgfs16, the .asi being in <game>\plugins. Set by Start.
+// menu-2 (menu_protocol.h): <game>\data\ui\cgfs16, the .asi being in <game>\plugins. Set by Start.
 std::wstring g_data_dir;
 CRITICAL_SECTION g_menu_lock;  // guards g_menu_state (CGFS16Call runs on FIFA's Apt thread only; explicit anyway)
 bridge::MenuState g_menu_state;
@@ -179,7 +179,7 @@ T Fifa(uint64_t absolute) {
     return reinterpret_cast<T>(bridge::detail::Rebase(g_addrs, absolute));
 }
 
-// ---- files of menu-1 ----------------------------------------------------------------------------------------
+// ---- files of menu-2 ----------------------------------------------------------------------------------------
 
 constexpr LONGLONG kMaxReadBytes = 64ll << 20;  // menu.txt is a few hundred KB at most
 
@@ -282,7 +282,8 @@ std::string Shown(const std::string& text) {
     return shown;
 }
 
-// OPEN and SAVE always; DATA only when it fails; anything else for the first kLoggedRequests calls.
+// OPEN, SAVE and LOG always; DATA, GROUPS and STADIUMS only when they fail; anything else for the first
+// kLoggedRequests calls.
 void LogCall(const std::string& request, const std::string& answer) {
     const LONG n = InterlockedIncrement(&g_calls);
     const bool error = answer.rfind("ERR|", 0) == 0;
@@ -290,8 +291,10 @@ void LogCall(const std::string& request, const std::string& answer) {
         Log("CGFS16Call #%ld OPEN -> %s", n, answer.c_str());
     } else if (request.rfind("SAVE|", 0) == 0) {
         Log("CGFS16Call #%ld SAVE (%zu bytes) -> %s", n, request.size() - 5, answer.c_str());
-    } else if (request.rfind("DATA|", 0) == 0) {
-        if (error) Log("CGFS16Call #%ld %s -> %s", n, request.c_str(), answer.c_str());
+    } else if (request.rfind("LOG|", 0) == 0) {
+        Log("menu: %s", Shown(request.substr(4)).c_str());
+    } else if (request.rfind("DATA|", 0) == 0 || request.rfind("STADIUMS|", 0) == 0 || request == "GROUPS") {
+        if (error || answer == "GROUPS|0") Log("CGFS16Call #%ld %s -> %s", n, Shown(request).c_str(), Shown(answer).c_str());
     } else if (n <= kLoggedRequests) {
         Log("CGFS16Call #%ld '%s' (%zu bytes) -> %s", n, Shown(request).c_str(), request.size(),
             Shown(answer).c_str());
