@@ -121,6 +121,29 @@ bool SafeCopy(void* dst, const void* src, size_t n) {
     return true;
 }
 
+volatile LONG g_write_refusal_logged = 0;
+
+// The 8-byte slot must lie inside one committed, non-guard, read-write region (a heap data page).
+bool IsWritableSlot(uint64_t addr) {
+    MEMORY_BASIC_INFORMATION mbi = {};
+    if (!VirtualQuery(reinterpret_cast<const void*>(addr), &mbi, sizeof(mbi))) return false;
+    if (mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD)) return false;
+    const DWORD prot = mbi.Protect & 0xFF;
+    if (prot != PAGE_READWRITE && prot != PAGE_EXECUTE_READWRITE) return false;
+    const uint64_t begin = reinterpret_cast<uint64_t>(mbi.BaseAddress);
+    return addr >= begin && addr + 8 <= begin + mbi.RegionSize;
+}
+
+// No C++ objects here (__try). 0 or the exception code.
+DWORD SehExchange64(uint64_t addr, uint64_t value) {
+    __try {
+        InterlockedExchange64(reinterpret_cast<volatile LONG64*>(addr), static_cast<LONG64>(value));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+    return 0;
+}
+
 struct RealMem : bridge::Mem {
     bool Read64(uint64_t addr, uint64_t* out) override { return Read8(addr, reinterpret_cast<uint8_t*>(out), 8); }
     bool Read8(uint64_t addr, uint8_t* out, size_t n) override {
@@ -132,7 +155,11 @@ struct RealMem : bridge::Mem {
             Log("write refused: unaligned or null address 0x%llx", Hex(addr));
             return;
         }
-        InterlockedExchange64(reinterpret_cast<volatile LONG64*>(addr), static_cast<LONG64>(value));
+        const char* why = IsWritableSlot(addr) ? nullptr : "slot not committed read-write memory";
+        DWORD code = 0;
+        if (!why && (code = SehExchange64(addr, value)) != 0) why = "exception during the exchange";
+        if (why && InterlockedExchange(&g_write_refusal_logged, 1) == 0)
+            Log("write refused at 0x%llx: %s (0x%08lX); nothing written", Hex(addr), why, code);
     }
     uint64_t Export(const char* name) override {
         return reinterpret_cast<uint64_t>(GetProcAddress(GetModuleHandleW(nullptr), name));
@@ -304,16 +331,18 @@ DWORD WINAPI Worker(LPVOID) {
         const bridge::ArmState st = g_state;
         const bool registered = g_registered_ok;
         LeaveCriticalSection(&g_state_lock);
+        // TryArm only sets `why` on Mismatch; NotReady returns early and would show a stale one.
+        const std::string why = r == bridge::ArmResult::Mismatch ? st.why : std::string();
 
         if (r == bridge::ArmResult::Armed) {
             Log("Armed: ion=0x%llx obj=0x%llx orig=0x%llx trampoline=0x%llx", Hex(st.ion), Hex(st.obj),
                 Hex(st.orig), Hex(st.trampoline));
-        } else if (!have_last || r != last || st.why != last_why) {
-            Log("TryArm: %s%s%s", ResultName(r), st.why.empty() ? "" : ": ", st.why.c_str());
+        } else if (!have_last || r != last || why != last_why) {
+            Log("TryArm: %s%s%s", ResultName(r), why.empty() ? "" : ": ", why.c_str());
         }
         have_last = true;
         last = r;
-        last_why = st.why;
+        last_why = why;
 
         if (r == bridge::ArmResult::Mismatch) {
             const ULONGLONG now = GetTickCount64();
