@@ -11,6 +11,7 @@
 
 #include "bridge_arm.h"
 #include "bridge_core.h"
+#include "menu_protocol.h"
 
 namespace {
 
@@ -692,6 +693,138 @@ static void TestOnFirstCallNeverReturnsNull() {
     }
 }
 
+// --- menu-1 protocol (menu_protocol.h) ---------------------------------------------------------------------
+
+namespace {
+
+struct FakeFiles : bridge::Files {
+    std::map<std::wstring, std::string> files;  // full path -> bytes
+    std::vector<std::wstring> dirs;
+    bool fail_write = false;
+    bool Read(const std::wstring& path, std::string* data) override {
+        auto it = files.find(path);
+        if (it == files.end()) return false;
+        *data = it->second;
+        return true;
+    }
+    bool WriteAtomic(const std::wstring& path, const std::string& data) override {
+        if (fail_write) return false;
+        files[path] = data;
+        return true;
+    }
+    std::vector<std::wstring> List(const std::wstring& dir) override {
+        std::vector<std::wstring> out;
+        const std::wstring prefix = dir + L"\\";
+        for (const auto& kv : files) {
+            if (kv.first.compare(0, prefix.size(), prefix) == 0 &&
+                kv.first.find(L'\\', prefix.size()) == std::wstring::npos) {
+                out.push_back(kv.first.substr(prefix.size()));
+            }
+        }
+        return out;
+    }
+    bool MakeDir(const std::wstring& dir) override {
+        dirs.push_back(dir);
+        return true;
+    }
+};
+
+const std::wstring kDir = L"C:\\game\\data\\ui\\cgfs16";
+const std::wstring kMenuTxt = kDir + L"\\menu.txt";
+const std::wstring kOut = kDir + L"\\menu_out";
+
+std::string Ask(FakeFiles& f, bridge::MenuState& s, const std::string& request) {
+    return bridge::AnswerMenu(request, f, s, kDir);
+}
+
+}  // namespace
+
+static void TestMenuOpenMissing() {
+    FakeFiles f;
+    bridge::MenuState s;
+    CHECK(Ask(f, s, "OPEN") == "ERR|nodata");
+    CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");
+}
+
+static void TestMenuOpenAndData() {
+    FakeFiles f;
+    bridge::MenuState s;
+    CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");  // before any OPEN
+    f.files[kMenuTxt] = std::string("A=1\nB=2") + '\x1e' + "C=3" + '\x1e' + "STADIUM+=x|\xC3\xB1|\xE2\x82\xAC";
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-1|3");
+    CHECK(Ask(f, s, "DATA|0") == "A=1\nB=2");
+    CHECK(Ask(f, s, "DATA|1") == "C=3");
+    CHECK(Ask(f, s, "DATA|2") == "STADIUM+=x|\xC3\xB1|\xE2\x82\xAC");  // UTF-8 bytes untouched
+    CHECK(Ask(f, s, "DATA|3") == "ERR|DATA");
+    CHECK(Ask(f, s, "DATA|-1") == "ERR|DATA");
+    CHECK(Ask(f, s, "DATA|x") == "ERR|DATA");
+    CHECK(Ask(f, s, "DATA") == "ERR|DATA");
+}
+
+static void TestMenuSnapshot() {
+    FakeFiles f;
+    bridge::MenuState s;
+    f.files[kMenuTxt] = std::string("old0") + '\x1e' + "old1";
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-1|2");
+    f.files[kMenuTxt] = std::string("new0") + '\x1e' + "new1" + '\x1e' + "new2";  // the app rewrote it
+    CHECK(Ask(f, s, "DATA|1") == "old1");
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-1|3");
+    CHECK(Ask(f, s, "DATA|1") == "new1");
+    f.files.erase(kMenuTxt);
+    CHECK(Ask(f, s, "OPEN") == "ERR|nodata");
+    CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");  // state cleared
+}
+
+static void TestMenuOversizedChunk() {
+    FakeFiles f;
+    bridge::MenuState s;
+    f.files[kMenuTxt] = std::string(bridge::kMaxAnswerBytes + 1, 'x');
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-1|1");
+    CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");
+}
+
+static void TestMenuSave() {
+    FakeFiles f;
+    bridge::MenuState s;
+    const std::string rec = "CGFS16OUT|v1|1|SCOREBOARD=2:Marcador \xC3\xB1|END";
+    CHECK(Ask(f, s, "SAVE|" + rec) == "OK|1");
+    CHECK(f.files[kOut + L"\\00000001.txt"] == rec);
+    CHECK(!f.dirs.empty() && f.dirs.back() == kOut);
+    CHECK(Ask(f, s, "SAVE|" + rec) == "OK|2");
+    CHECK(f.files.count(kOut + L"\\00000002.txt") == 1);
+}
+
+static void TestMenuSaveContinuesNumbering() {
+    FakeFiles f;
+    bridge::MenuState s;
+    f.files[kOut + L"\\00000007.txt"] = "x";
+    f.files[kOut + L"\\junk.txt"] = "x";
+    f.files[kOut + L"\\123.txt"] = "x";
+    const std::string rec = "CGFS16OUT|v1|3|END";
+    CHECK(Ask(f, s, "SAVE|" + rec) == "OK|8");
+    CHECK(f.files.count(kOut + L"\\00000008.txt") == 1);
+    CHECK(Ask(f, s, "SAVE|" + rec) == "OK|9");
+}
+
+static void TestMenuSaveErrors() {
+    FakeFiles f;
+    bridge::MenuState s;
+    CHECK(Ask(f, s, "SAVE|hello") == "ERR|record");
+    CHECK(Ask(f, s, "SAVE|CGFS16OUT|v1|1|A=1:x|") == "ERR|record");
+    CHECK(Ask(f, s, "SAVE") == "ERR|record");
+    CHECK(f.files.empty());
+    f.fail_write = true;
+    CHECK(Ask(f, s, "SAVE|CGFS16OUT|v1|1|END") == "ERR|write");
+}
+
+static void TestMenuPingAndUnknown() {
+    FakeFiles f;
+    bridge::MenuState s;
+    CHECK(Ask(f, s, "PING") == "PONG|menu-1");
+    CHECK(Ask(f, s, "LIST|0|5|") == "ERR|LIST");
+    CHECK(Ask(f, s, "") == "ERR|empty");
+}
+
 int main() {
     TestPing();
     TestEcho();
@@ -707,6 +840,14 @@ int main() {
     TestRebased();
     TestOnFirstCall();
     TestOnFirstCallNeverReturnsNull();
+    TestMenuOpenMissing();
+    TestMenuOpenAndData();
+    TestMenuSnapshot();
+    TestMenuOversizedChunk();
+    TestMenuSave();
+    TestMenuSaveContinuesNumbering();
+    TestMenuSaveErrors();
+    TestMenuPingAndUnknown();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }
