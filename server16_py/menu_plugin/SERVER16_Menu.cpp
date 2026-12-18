@@ -1,4 +1,4 @@
-// SERVER16_Menu.cpp - FIFA Plugin Loader plugin (plugins\SERVER16_Menu.asi), ION bridge spike.
+// SERVER16_Menu.cpp - FIFA Plugin Loader plugin (plugins\SERVER16_Menu.asi), ION_Settings bridge of the in-game R3 menu.
 //
 // What it does in FIFA 16 (x64):
 //   - DllMain only records paths, initialises the locks and starts one worker thread (nothing is logged under
@@ -10,8 +10,9 @@
 //     the original pointer back and registers ION_Settings.CGFS16Call with FIFA's own StubApt_70/69; the call is
 //     then forwarded unchanged to the original native.
 //   - CGFS16Call(request) reads its string argument (StubApt_66/30 + EAStringC::GetInternalBuffer), answers it
-//     with bridge::Answer and returns a new Apt string (StubApt_161).
-// Pure logic lives in bridge_core.h / bridge_arm.h (tested by bridge_core_test.cpp); this file is Win32 glue.
+//     with bridge::AnswerMenu (menu_protocol.h: menu.txt / menu_out in <game>\data\ui\cgfs16) and returns a
+//     new Apt string (StubApt_161).
+// Pure logic lives in bridge_core.h / bridge_arm.h / menu_protocol.h (tested by bridge_core_test.cpp); this file is Win32 glue.
 //
 // Build: build.bat in this folder -> build\menu_plugin\SERVER16_Menu.asi (not bundled in build_exe.bat).
 
@@ -29,6 +30,7 @@
 
 #include "bridge_arm.h"
 #include "bridge_core.h"
+#include "menu_protocol.h"
 
 namespace {
 
@@ -74,6 +76,11 @@ bridge::ArmState g_state;
 bridge::Addrs g_addrs{0};
 bool g_registered_ok = false;
 GetBufferFn g_get_buffer = nullptr;  // set by the worker before the first TryArm
+
+// menu-1 (menu_protocol.h): <game>\data\ui\cgfs16, the .asi being in <game>\plugins. Set by Start.
+std::wstring g_data_dir;
+CRITICAL_SECTION g_menu_lock;  // guards g_menu_state (CGFS16Call runs on FIFA's Apt thread only; explicit anyway)
+bridge::MenuState g_menu_state;
 volatile LONG g_calls = 0;
 volatile LONG g_exception_logged = 0;
 
@@ -172,6 +179,68 @@ T Fifa(uint64_t absolute) {
     return reinterpret_cast<T>(bridge::detail::Rebase(g_addrs, absolute));
 }
 
+// ---- files of menu-1 ----------------------------------------------------------------------------------------
+
+constexpr LONGLONG kMaxReadBytes = 64ll << 20;  // menu.txt is a few hundred KB at most
+
+struct RealFiles : bridge::Files {
+    bool Read(const std::wstring& path, std::string* data) override {
+        // FILE_SHARE_DELETE: the app replaces menu.txt with os.replace while it may be open here
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        LARGE_INTEGER size{};
+        bool ok = GetFileSizeEx(h, &size) && size.QuadPart >= 0 && size.QuadPart <= kMaxReadBytes;
+        if (ok) {
+            data->assign(static_cast<size_t>(size.QuadPart), '\0');
+            size_t done = 0;
+            while (ok && done < data->size()) {
+                DWORD got = 0;
+                const DWORD want = static_cast<DWORD>(data->size() - done);
+                ok = ReadFile(h, &(*data)[done], want, &got, nullptr) && got > 0;
+                done += got;
+            }
+        }
+        CloseHandle(h);
+        return ok;
+    }
+    bool WriteAtomic(const std::wstring& path, const std::string& data) override {
+        const std::wstring tmp = path + L".tmp";  // the app only reads *.txt
+        HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        DWORD wrote = 0;
+        const bool ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &wrote, nullptr) &&
+                        wrote == data.size();
+        CloseHandle(h);
+        if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            DeleteFileW(tmp.c_str());
+            return false;
+        }
+        return true;
+    }
+    std::vector<std::wstring> List(const std::wstring& dir) override {
+        std::vector<std::wstring> out;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return out;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) out.push_back(fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        return out;
+    }
+    bool MakeDir(const std::wstring& dir) override {
+        return CreateDirectoryW(dir.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
+    }
+};
+
+RealFiles g_files;
+
+struct MenuLock {
+    MenuLock() { EnterCriticalSection(&g_menu_lock); }
+    ~MenuLock() { LeaveCriticalSection(&g_menu_lock); }
+};
+
 // ---- CGFS16Call ---------------------------------------------------------------------------------------------
 
 // Reads native argument 0 as text ("" when missing or not a string). No C++ objects (__try). 0 or the
@@ -205,16 +274,27 @@ DWORD SehMakeAptString(const char* text, void** out) {
     }
 }
 
-void LogRequest(const std::string& request) {
+std::string Shown(const std::string& text) {
+    std::string shown = text.substr(0, kLoggedRequestChars);
+    for (char& c : shown)
+        if (static_cast<unsigned char>(c) < 0x20) c = '.';
+    if (text.size() > kLoggedRequestChars) shown += "...";
+    return shown;
+}
+
+// OPEN and SAVE always; DATA only when it fails; anything else for the first kLoggedRequests calls.
+void LogCall(const std::string& request, const std::string& answer) {
     const LONG n = InterlockedIncrement(&g_calls);
-    if (n <= kLoggedRequests) {
-        std::string shown = request.substr(0, kLoggedRequestChars);
-        for (char& c : shown)
-            if (static_cast<unsigned char>(c) < 0x20) c = '.';
-        Log("CGFS16Call #%ld: '%s'%s (%zu bytes)", n, shown.c_str(), request.size() > kLoggedRequestChars ? "..." : "",
-            request.size());
-    } else if (n % 100 == 0) {
-        Log("CGFS16Call: %ld requests so far", n);
+    const bool error = answer.rfind("ERR|", 0) == 0;
+    if (request == "OPEN") {
+        Log("CGFS16Call #%ld OPEN -> %s", n, answer.c_str());
+    } else if (request.rfind("SAVE|", 0) == 0) {
+        Log("CGFS16Call #%ld SAVE (%zu bytes) -> %s", n, request.size() - 5, answer.c_str());
+    } else if (request.rfind("DATA|", 0) == 0) {
+        if (error) Log("CGFS16Call #%ld %s -> %s", n, request.c_str(), answer.c_str());
+    } else if (n <= kLoggedRequests) {
+        Log("CGFS16Call #%ld '%s' (%zu bytes) -> %s", n, Shown(request).c_str(), request.size(),
+            Shown(answer).c_str());
     }
 }
 
@@ -233,8 +313,11 @@ void* CGFS16Call(void*, void*, void*, void*) {
     } else {
         try {  // /EHa: also catches a fault while reading `text`
             const std::string request(text);
-            LogRequest(request);
-            answer = bridge::Answer(request);
+            {
+                MenuLock lock;
+                answer = bridge::AnswerMenu(request, g_files, g_menu_state, g_data_dir);
+            }
+            LogCall(request, answer);
         } catch (...) {
             LogExceptionOnce("answering", 0);
             answer = "ERR|exception";
@@ -311,7 +394,8 @@ void OpenLog() {
 
 DWORD WINAPI Worker(LPVOID) {
     OpenLog();
-    Log("SERVER16_Menu.asi loaded, bridge version %s", bridge::kVersion);
+    Log("SERVER16_Menu.asi loaded, protocol %s", bridge::kProtocol);
+    Log("menu data folder: %ls", g_data_dir.c_str());
     if (GetPrivateProfileIntW(L"Menu", L"Enabled", 1, g_ini_path) == 0) {
         Log("disabled by ini ([Menu] Enabled=0)");
         return 0;
@@ -361,6 +445,7 @@ DWORD WINAPI Worker(LPVOID) {
 void Start(HMODULE module) {
     InitializeCriticalSection(&g_log_lock);
     InitializeCriticalSection(&g_state_lock);
+    InitializeCriticalSection(&g_menu_lock);
     g_start_tick = GetTickCount64();
 
     wchar_t path[MAX_PATH] = {};
@@ -373,6 +458,11 @@ void Start(HMODULE module) {
     if (base.size() + 5 > MAX_PATH) return;
     wcscpy(g_log_path, (base + L".log").c_str());  // SERVER16_Menu.asi -> SERVER16_Menu.log, next to the .asi
     wcscpy(g_ini_path, (base + L".ini").c_str());
+    // <game>\plugins\SERVER16_Menu.asi -> <game>\data\ui\cgfs16
+    std::wstring game = slash == std::wstring::npos ? std::wstring(L".") : base.substr(0, slash);
+    const size_t up = game.find_last_of(L"\\/");
+    game = up == std::wstring::npos ? std::wstring(L".") : game.substr(0, up);
+    g_data_dir = game + L"\\data\\ui\\cgfs16";
 
     if (HANDLE thread = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr)) CloseHandle(thread);
 }
