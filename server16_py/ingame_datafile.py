@@ -206,6 +206,42 @@ def menu_chunks(s):
     return s.split(SEP)
 
 
+# The stadium catalog for the picker (step 2) follows the data chunks after GROUP_SEP: lines
+# 'G\t<group>\t<label>\t<count>' ('*' first: all) and 'S\t<name>\t<title>\t<group>\t<letter>\t<search>\t<preview>'.
+# The plugin keeps it and answers GROUPS / STADIUMS from it; the menu never reads it whole.
+GROUP_SEP = '\x1d'
+_UNSAFE = ('\t', '\n', '\r', GROUP_SEP, SEP)
+
+
+def first_letter(title):
+    """'A'..'Z' of a title's first character, accents folded (É -> E, Ñ -> N); anything else '#'."""
+    import unicodedata
+    folded = unicodedata.normalize('NFKD', title[:1]).encode('ascii', 'ignore').decode('ascii').upper()
+    return folded if len(folded) == 1 and 'A' <= folded <= 'Z' else '#'
+
+
+def _safe(fields):
+    return not any(u in str(f) for f in fields for u in _UNSAFE)
+
+
+def catalog_text(stadiums, groups):
+    """stadiums: (name, title, group, letter, search, preview); groups: (group, label, count). A row with a tab,
+    newline or separator in a field is left out."""
+    lines = ['G\t' + '\t'.join(str(f) for f in g) for g in groups if _safe(g)]
+    lines += ['S\t' + '\t'.join(s) for s in stadiums if _safe(s)]
+    return '\n'.join(lines)
+
+
+def menu_file(data_text, catalog):
+    return menu_text(data_text) + GROUP_SEP + catalog
+
+
+def split_menu_file(s):
+    """(chunks, catalog) of a menu.txt; a step-1 file (no GROUP_SEP) has no catalog."""
+    data, sep, catalog = s.partition(GROUP_SEP)
+    return menu_chunks(data), catalog if sep else ''
+
+
 def unpack(chunks):
     """The text pack() was given, from its chunks (empty ones are ignored), read as the menu reads it."""
     lines = []
