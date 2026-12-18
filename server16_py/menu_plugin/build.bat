@@ -1,0 +1,60 @@
+@echo off
+setlocal EnableDelayedExpansion
+REM Builds build\menu_plugin\SERVER16_Menu.asi (x64 FIFA Plugin Loader plugin, spike). Not part of build_exe.bat.
+REM   build.bat        -> build the .asi only
+REM   build.bat test   -> build and run bridge_core_test.exe first; a failed test aborts the build
+
+set "RUN_TESTS=0"
+if /i "%~1"=="test" set "RUN_TESTS=1"
+
+where cl >nul 2>&1
+if not errorlevel 1 goto compile
+
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" (
+  echo ERROR: vswhere.exe not found. Install Visual Studio with "Desktop development with C++".
+  exit /b 1
+)
+set "VSINSTALL="
+for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -property installationPath`) do set "VSINSTALL=%%i"
+if not defined VSINSTALL (
+  echo ERROR: No Visual Studio installation found.
+  exit /b 1
+)
+call "%VSINSTALL%\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul
+if errorlevel 1 (
+  echo ERROR: vcvarsall.bat x64 failed.
+  exit /b 1
+)
+
+:compile
+set "SRCDIR=%~dp0"
+set "OUTDIR=%~dp0..\..\build\menu_plugin"
+if not exist "%OUTDIR%" mkdir "%OUTDIR%"
+
+if "%RUN_TESTS%"=="1" (
+  cl /nologo /O2 /W4 /EHa /std:c++17 /MT ^
+    "%SRCDIR%bridge_core_test.cpp" ^
+    /Fo:"%OUTDIR%\\" /Fd:"%OUTDIR%\bridge_core_test.pdb" ^
+    /link /OUT:"%OUTDIR%\bridge_core_test.exe"
+  if errorlevel 1 (
+    echo BUILD FAILED: bridge_core_test.exe
+    exit /b 1
+  )
+  "%OUTDIR%\bridge_core_test.exe"
+  if errorlevel 1 (
+    echo TESTS FAILED: bridge_core_test.exe
+    exit /b 1
+  )
+)
+
+cl /nologo /O2 /W4 /EHa /std:c++17 /MT /LD ^
+  "%SRCDIR%SERVER16_Menu.cpp" ^
+  /Fo:"%OUTDIR%\\" /Fd:"%OUTDIR%\SERVER16_Menu.pdb" ^
+  /link /DLL /OUT:"%OUTDIR%\SERVER16_Menu.asi" /IMPLIB:"%OUTDIR%\SERVER16_Menu.lib" kernel32.lib user32.lib
+if errorlevel 1 (
+  echo BUILD FAILED: SERVER16_Menu.asi
+  exit /b 1
+)
+echo BUILD OK: %OUTDIR%\SERVER16_Menu.asi
+exit /b 0
