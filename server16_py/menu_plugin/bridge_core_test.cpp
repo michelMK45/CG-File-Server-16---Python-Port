@@ -1082,28 +1082,18 @@ static void TestStyleOfMenuText() {
     CHECK(bridge::StyleOfMenuText("").empty());
 }
 
-// Which pointer may become our "next" for FIFA's own Present table (rich_hook.h).
+// FIFA's own Present table is never chained (rich_hook.h): only "same table" or "reached by forwarding".
 static void TestFifaTableDecision() {
     using rich_hook::Decide;
     using rich_hook::FifaTable;
-    int probe_tbl = 0, fifa_tbl = 0, self = 0, other_hook = 0;
-    int mod_self = 0, mod_overlay = 0, mod_fifa = 0;
+    int probe_tbl = 0, fifa_tbl = 0;
     void** probe = reinterpret_cast<void**>(&probe_tbl);
     void** fifa = reinterpret_cast<void**>(&fifa_tbl);
-    // FIFA presents through the probe's table: nothing to chain.
-    CHECK(Decide(probe, probe, 1, &self, &other_hook, &mod_overlay, &mod_fifa) == FifaTable::SameTable);
-    // Already inside our own hook further up: never chain from a nested call.
-    CHECK(Decide(probe, fifa, 2, &self, &other_hook, &mod_overlay, &mod_fifa) == FifaTable::RefuseNested);
-    // FIFA's slot already holds us: nothing to chain (and never our own hook as next).
-    CHECK(Decide(probe, fifa, 1, &self, &self, &mod_self, &mod_fifa) == FifaTable::RefuseSelf);
-    // The slot holder is the hook that called us (the F12 overlay forwarding into us): chaining it -> recursion.
-    CHECK(Decide(probe, fifa, 1, &self, &other_hook, &mod_overlay, &mod_overlay) == FifaTable::RefuseCaller);
-    // Unknown slot module: cannot prove it is not the caller -> refuse.
-    CHECK(Decide(probe, fifa, 1, &self, &other_hook, nullptr, &mod_overlay) == FifaTable::RefuseCaller);
-    // Slot holder is not the caller: chain.
-    CHECK(Decide(probe, fifa, 1, &self, &other_hook, &mod_overlay, &mod_fifa) == FifaTable::Chain);
-    // No slot pointer at all.
-    CHECK(Decide(probe, fifa, 1, &self, nullptr, nullptr, &mod_fifa) == FifaTable::RefuseCaller);
+    CHECK(Decide(probe, probe, 1) == FifaTable::SameTable);
+    CHECK(Decide(probe, fifa, 1) == FifaTable::NotChained);  // reached by forwarding: already in the chain
+    CHECK(Decide(probe, fifa, 2) == FifaTable::RefuseNested);
+    CHECK(Decide(probe, probe, 2) == FifaTable::RefuseNested);
+    CHECK(Decide(nullptr, fifa, 1) == FifaTable::NotChained);
 }
 
 int main() {
