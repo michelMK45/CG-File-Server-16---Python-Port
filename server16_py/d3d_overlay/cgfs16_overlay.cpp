@@ -32,6 +32,7 @@
 
 #include "cgfs16_rmlui.h"
 #include "ui_pipeline_state.h"
+#include "present_chain.h"
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -900,13 +901,13 @@ static HRESULT WINAPI HookedPresent(IDXGISwapChain *sc, UINT syncInterval, UINT 
         void **scVtbl = *reinterpret_cast<void***>(sc);
         if (scVtbl != g_tmpVtbl) {
             g_fifaVtbl = scVtbl;
-            DWORD old = 0;
-            if (VirtualProtect(&g_fifaVtbl[8], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) {
-                g_fifaVtbl[8] = reinterpret_cast<void*>(HookedPresent);
-                VirtualProtect(&g_fifaVtbl[8], sizeof(void*), old, &old);
-            }
-            Log("[Present] patched FIFA vtable sc=%p vtbl=%p origFn=%p",
-                sc, g_fifaVtbl, g_OrigPresent);
+            // Chain onto whatever FIFA's table holds: another Present hook (the in-game menu
+            // plugin) must keep running, so its pointer becomes our next, not the probe's original.
+            void *probeOrig = reinterpret_cast<void*>(g_OrigPresent);
+            void *prev = present_chain::ChainSlot(g_fifaVtbl, 8, reinterpret_cast<void*>(HookedPresent));
+            if (prev) g_OrigPresent = reinterpret_cast<PFN_Present>(prev);
+            Log("[Present] patched FIFA vtable sc=%p vtbl=%p next=%p (%s)",
+                sc, g_fifaVtbl, prev, (prev && prev != probeOrig) ? "chained" : "dxgi");
         } else {
             g_fifaVtbl = g_tmpVtbl;
             Log("[Present] FIFA uses same vtable as probe sc=%p", sc);
@@ -1180,14 +1181,13 @@ static DWORD WINAPI HookThread(LPVOID) {
 
     // Save original vtable[8] then replace with our hook
     g_OrigPresent = reinterpret_cast<PFN_Present>(vt[8]);
-    DWORD old = 0;
-    if (VirtualProtect(&vt[8], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) {
-        vt[8] = reinterpret_cast<void*>(HookedPresent);
-        VirtualProtect(&vt[8], sizeof(void*), old, &old);
+    void *probePrev = present_chain::ChainSlot(vt, 8, reinterpret_cast<void*>(HookedPresent));
+    if (probePrev) {
+        g_OrigPresent = reinterpret_cast<PFN_Present>(probePrev);
         Log("[HookThread] vtable hook installed on probe sc=%p vt=%p origFn=%p",
             tmpSC, vt, g_OrigPresent);
     } else {
-        Log("[HookThread] VirtualProtect vtable failed err=%lu", GetLastError());
+        Log("[HookThread] vtable hook on probe failed err=%lu", GetLastError());
         g_OrigPresent = nullptr;
     }
 
