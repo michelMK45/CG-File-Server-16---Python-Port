@@ -12,7 +12,10 @@
 //   - CGFS16Call(request) reads its string argument (StubApt_66/30 + EAStringC::GetInternalBuffer), answers it
 //     with bridge::AnswerMenu (menu_protocol.h: menu.txt / menu_out in <game>\data\ui\cgfs16) and returns a
 //     new Apt string (StubApt_161).
-// Pure logic lives in bridge_core.h / bridge_arm.h / menu_protocol.h (tested by bridge_core_test.cpp); this file is Win32 glue.
+//   - The worker also installs the Rich panel renderer (rich_render.cpp: Present hook + RmlUi) after the bridge
+//     setup; it reads g_rich_state under g_menu_lock and sets renderer_ready / failed on it.
+// Pure logic lives in bridge_core.h / bridge_arm.h / menu_protocol.h / rich_core.h / rich_theme.h (tested by
+// bridge_core_test.cpp); this file is Win32 glue.
 //
 // Build: build.bat in this folder -> build\menu_plugin\SERVER16_Menu.asi (not bundled in build_exe.bat).
 
@@ -31,6 +34,7 @@
 #include "bridge_arm.h"
 #include "bridge_core.h"
 #include "menu_protocol.h"
+#include "rich_render.h"
 
 namespace {
 
@@ -63,6 +67,7 @@ constexpr DWORD kPollMs = 250;
 constexpr DWORD kPollRegisteredMs = 1000;
 constexpr ULONGLONG kMismatchGiveUpMs = 10ull * 60 * 1000;
 constexpr int kLoggedRequests = 20;
+constexpr LONG kLoggedKeys = 30;  // ordinary KEY -> OK / SND|... lines per FIFA session (the key codes)
 constexpr size_t kLoggedRequestChars = 120;
 
 wchar_t g_log_path[MAX_PATH] = {};
@@ -78,26 +83,32 @@ bool g_registered_ok = false;
 GetBufferFn g_get_buffer = nullptr;  // set by the worker before the first TryArm
 
 // menu-2 (menu_protocol.h): <game>\data\ui\cgfs16, the .asi being in <game>\plugins. Set by Start.
+std::wstring g_game_dir;
 std::wstring g_data_dir;
 CRITICAL_SECTION g_menu_lock;  // guards g_menu_state (CGFS16Call runs on FIFA's Apt thread only; explicit anyway)
 bridge::MenuState g_menu_state;
-bridge::RichState g_rich_state;  // rich-1 (also under g_menu_lock); renderer_ready stays false until a renderer exists
+bridge::RichState g_rich_state;  // rich-1 (also under g_menu_lock); rich_render.cpp sets renderer_ready / failed
 volatile LONG g_calls = 0;
+volatile LONG g_key_logs = 0;
 volatile LONG g_exception_logged = 0;
 
-void Log(const char* fmt, ...) {
+void LogV(const char* fmt, va_list args) {
     EnterCriticalSection(&g_log_lock);
     if (g_log) {
         const ULONGLONG ms = GetTickCount64() - g_start_tick;
         std::fprintf(g_log, "[%7llu.%03llu] ", ms / 1000, ms % 1000);
-        va_list args;
-        va_start(args, fmt);
         std::vfprintf(g_log, fmt, args);
-        va_end(args);
         std::fputc('\n', g_log);
         std::fflush(g_log);
     }
     LeaveCriticalSection(&g_log_lock);
+}
+
+void Log(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    LogV(fmt, args);
+    va_end(args);
 }
 
 unsigned long long Hex(uint64_t v) { return static_cast<unsigned long long>(v); }
@@ -283,12 +294,25 @@ std::string Shown(const std::string& text) {
     return shown;
 }
 
-// OPEN, SAVE and LOG always; DATA, GROUPS and STADIUMS only when they fail; anything else for the first
-// kLoggedRequests calls.
+// OPEN, SAVE, LOG, RICH|open and RICH|close always; KEY always when the answer is not OK / SND|... (EXIT,
+// OFF), otherwise for the first kLoggedKeys keys; DATA, GROUPS and STADIUMS only when they fail; anything else for
+// the first kLoggedRequests calls.
 void LogCall(const std::string& request, const std::string& answer) {
     const LONG n = InterlockedIncrement(&g_calls);
     const bool error = answer.rfind("ERR|", 0) == 0;
-    if (request == "OPEN") {
+    if (request.rfind("RICH|open", 0) == 0 || request == "RICH|close") {
+        Log("CGFS16Call #%ld '%s' -> %s", n, Shown(request).c_str(), Shown(answer).c_str());
+    } else if (request.rfind("KEY|", 0) == 0) {
+        const bool ordinary = answer == "OK" || answer.rfind("SND|", 0) == 0;
+        if (!ordinary) {
+            Log("CGFS16Call #%ld %s -> %s", n, Shown(request).c_str(), Shown(answer).c_str());
+        } else {
+            const LONG k = InterlockedIncrement(&g_key_logs);
+            if (k <= kLoggedKeys)
+                Log("CGFS16Call #%ld %s -> %s%s", n, Shown(request).c_str(), Shown(answer).c_str(),
+                    k == kLoggedKeys ? " (further ordinary KEY lines not logged)" : "");
+        }
+    } else if (request == "OPEN") {
         Log("CGFS16Call #%ld OPEN -> %s", n, answer.c_str());
     } else if (request.rfind("SAVE|", 0) == 0) {
         Log("CGFS16Call #%ld SAVE (%zu bytes) -> %s", n, request.size() - 5, answer.c_str());
@@ -409,6 +433,15 @@ DWORD WINAPI Worker(LPVOID) {
     g_get_buffer = reinterpret_cast<GetBufferFn>(g_mem.Export(bridge::addr::kGetInternalBufferName));
     Log("exe base 0x%llx, polling every %lu ms", Hex(g_addrs.base), kPollMs);
 
+    // Rich panel renderer (rich_render.cpp): a Present hook; without it RICH|open answers RICH|off and the host
+    // keeps the native menu. [Menu] RichRenderer=0 skips it.
+    if (GetPrivateProfileIntW(L"Menu", L"RichRenderer", 1, g_ini_path) == 0) {
+        Log("[Rich] renderer disabled by ini ([Menu] RichRenderer=0)");
+    } else {
+        rich::Bind(&g_menu_lock, &g_rich_state);
+        rich::Install(g_game_dir);
+    }
+
     bool have_last = false;
     bridge::ArmResult last = bridge::ArmResult::NotReady;
     std::string last_why;
@@ -467,12 +500,21 @@ void Start(HMODULE module) {
     std::wstring game = slash == std::wstring::npos ? std::wstring(L".") : base.substr(0, slash);
     const size_t up = game.find_last_of(L"\\/");
     game = up == std::wstring::npos ? std::wstring(L".") : game.substr(0, up);
+    g_game_dir = game;
     g_data_dir = game + L"\\data\\ui\\cgfs16";
 
     if (HANDLE thread = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr)) CloseHandle(thread);
 }
 
 }  // namespace
+
+// rich_rml_dx11.h: the renderer's one-time lines go to the same log.
+void rich::Log(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    LogV(fmt, args);
+    va_end(args);
+}
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {

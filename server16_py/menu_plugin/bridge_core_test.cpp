@@ -13,6 +13,7 @@
 #include "bridge_arm.h"
 #include "bridge_core.h"
 #include "menu_protocol.h"
+#include "rich_theme.h"
 
 namespace {
 
@@ -1029,6 +1030,48 @@ static void TestRichOtherProtocol() {
     CHECK(AskRich(f, s, r, "RICH|open") == "RICH|off");
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Rich theme (rich_theme.h): two backbuffer texels -> panel colours.
+// ---------------------------------------------------------------------------------------------------------
+
+static bool SameRgb(rich_theme::Rgb a, rich_theme::Rgb b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
+
+static void TestThemeFromPixelsBgra() {
+    const unsigned char header[4] = {0x6F, 0x3B, 0x1B, 0xFF};  // B, G, R, A
+    const unsigned char panel[4] = {0x2B, 0x1A, 0x0E, 0xFF};
+    const rich_theme::Theme t = rich_theme::FromPixels(DXGI_FORMAT_B8G8R8A8_UNORM, header, panel);
+    CHECK(t.sampled);
+    CHECK(SameRgb(t.header, {0x1B, 0x3B, 0x6F}));
+    CHECK(SameRgb(t.panel, {0x0E, 0x1A, 0x2B}));
+    CHECK(SameRgb(t.text, {0xFF, 0xFF, 0xFF}));                      // dark panel -> white text
+    CHECK(SameRgb(t.highlight, rich_theme::Default().highlight));
+    const rich_theme::Theme s = rich_theme::FromPixels(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, header, panel);
+    CHECK(s.sampled && SameRgb(s.header, {0x1B, 0x3B, 0x6F}));
+}
+
+static void TestThemeFromPixelsRgbaLightPanel() {
+    const unsigned char header[4] = {0x1B, 0x3B, 0x6F, 0xFF};  // R, G, B, A
+    const unsigned char panel[4] = {0xEE, 0xEE, 0xEE, 0xFF};
+    const rich_theme::Theme t = rich_theme::FromPixels(DXGI_FORMAT_R8G8B8A8_UNORM, header, panel);
+    CHECK(t.sampled);
+    CHECK(SameRgb(t.header, {0x1B, 0x3B, 0x6F}));
+    CHECK(SameRgb(t.panel, {0xEE, 0xEE, 0xEE}));
+    CHECK(SameRgb(t.text, {0x00, 0x00, 0x00}));                      // light panel -> black text
+    CHECK(rich_theme::FromPixels(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, header, panel).sampled);
+}
+
+static void TestThemeFromPixelUnknownFormat() {
+    const unsigned char px[4] = {0x10, 0x20, 0x30, 0xFF};
+    const rich_theme::Theme t = rich_theme::FromPixels(DXGI_FORMAT_R10G10B10A2_UNORM, px, px);
+    const rich_theme::Theme d = rich_theme::Default();
+    CHECK(!t.sampled);
+    CHECK(!d.sampled);
+    CHECK(SameRgb(t.header, d.header) && SameRgb(t.panel, d.panel) && SameRgb(t.text, d.text) &&
+          SameRgb(t.highlight, d.highlight));
+    CHECK(SameRgb(d.header, {0x1B, 0x3B, 0x6F}) && SameRgb(d.panel, {0x0E, 0x1A, 0x2B}) &&
+          SameRgb(d.text, {0xFF, 0xFF, 0xFF}) && SameRgb(d.highlight, {0xF2, 0xC2, 0x30}));
+}
+
 int main() {
     TestParseIntAndLimit();
     TestNotReady();
@@ -1065,6 +1108,9 @@ int main() {
     TestRichFailWhileOpen();
     TestRichStyleFromMenuTxt();
     TestRichOtherProtocol();
+    TestThemeFromPixelsBgra();
+    TestThemeFromPixelsRgbaLightPanel();
+    TestThemeFromPixelUnknownFormat();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }

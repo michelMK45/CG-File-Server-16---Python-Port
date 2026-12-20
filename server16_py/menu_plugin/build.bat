@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
 REM Builds build\menu_plugin\SERVER16_Menu.asi (x64 FIFA Plugin Loader plugin, spike). Not part of build_exe.bat.
+REM Needs the overlay's RmlUi/FreeType libs (run scripts\setup_rmlui_thirdparty.bat once if they are missing).
 REM   build.bat        -> build the .asi only
 REM   build.bat test   -> build and run bridge_core_test.exe first; a failed test aborts the build
 
@@ -48,10 +49,19 @@ if "%RUN_TESTS%"=="1" (
   )
 )
 
+REM Rich panel renderer: RmlUi + FreeType are the overlay's static /MT libs (scripts\setup_rmlui_thirdparty.bat
+REM builds them). The D3D DLLs are delay-loaded, so a missing one only disables the renderer (SEH in rich::Install),
+REM never the bridge.
+set "THIRDPARTY=%SRCDIR%..\d3d_overlay\thirdparty"
 cl /nologo /O2 /W4 /EHa /std:c++17 /MT /LD ^
-  "%SRCDIR%SERVER16_Menu.cpp" ^
+  "%SRCDIR%SERVER16_Menu.cpp" "%SRCDIR%rich_render.cpp" "%SRCDIR%rich_rml_dx11.cpp" ^
+  /I "%THIRDPARTY%\RmlUi\Include" /I "%SRCDIR%..\d3d_overlay" ^
   /Fo:"%OUTDIR%\\" /Fd:"%OUTDIR%\SERVER16_Menu.pdb" ^
-  /link /DLL /OUT:"%OUTDIR%\SERVER16_Menu.asi" /IMPLIB:"%OUTDIR%\SERVER16_Menu.lib" kernel32.lib user32.lib
+  /link /DLL /OUT:"%OUTDIR%\SERVER16_Menu.asi" /IMPLIB:"%OUTDIR%\SERVER16_Menu.lib" kernel32.lib user32.lib ^
+  d3d11.lib dxgi.lib d3dcompiler.lib ole32.lib windowscodecs.lib ^
+  /LIBPATH:"%THIRDPARTY%\build\RmlUi" rmlui.lib ^
+  /LIBPATH:"%THIRDPARTY%\install\freetype\lib" freetype.lib ^
+  delayimp.lib /DELAYLOAD:d3d11.dll /DELAYLOAD:d3dcompiler_47.dll
 if errorlevel 1 (
   echo BUILD FAILED: SERVER16_Menu.asi
   exit /b 1
