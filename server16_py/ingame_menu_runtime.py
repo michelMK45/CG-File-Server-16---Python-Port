@@ -168,6 +168,7 @@ class InGameMenuRuntime:
         self.images_busy = False   # the previews are being made in a worker thread
         self.kits = InGameKits(self)   # the Equipaciones tab
         self._catalog_cache: tuple | None = None   # (key, entries, chips) of the picker's stadium catalog
+        self.menu_on_screen = False   # FIFA is showing the menu's page (the F12 overlay stays closed over a Rich one)
 
     # --- language ----------------------------------------------------------------------------
     def language(self) -> str:
@@ -186,6 +187,13 @@ class InGameMenuRuntime:
         return ingame_menu_texts.render(value, self.language())
 
     # --- state -------------------------------------------------------------------------------
+    def menu_style(self) -> str:
+        """"rich" only when settings.json asks for it (INGAME_MENU_STYLE), else "native". The plugin reads it from
+        menu.txt (STYLE=) when FIFA starts."""
+        settings = getattr(self.app, "settings", None)
+        data = getattr(settings, "data", None) or {}
+        return "rich" if data.get("INGAME_MENU_STYLE") == "rich" else "native"
+
     def installed(self) -> bool:
         exedir = getattr(self.app, "exedir", None)
         return bool(exedir) and (Path(exedir) / MENU_MOVIE).exists()
@@ -774,6 +782,7 @@ class InGameMenuRuntime:
     def _write_data(self, reason: str, force: bool) -> bool:
         values, selected = self.rows()
         extra: list[str] = [f"LANG={self.language()}",   # the app's guess, for the log / diagnosis only
+                            f"STYLE={self.menu_style()}",   # SERVER16_Menu.asi reads it once, when FIFA starts
                             "INFO=" + self.t("info", source="CG Server 16", stamp=STAMP_SLOT),
                             "BEHIND=" + self.t("behind")]
         extra += [f"TAB_{tab}=" + self.t(key) for tab, key in TAB_TEXTS.items()]
@@ -848,6 +857,7 @@ class InGameMenuRuntime:
         if not self.installed():
             return
         self.attached(pid)
+        self.menu_on_screen = page == MENU_PAGE
         if page == MENU_PAGE and previous != MENU_PAGE:
             self.kits.menu_opened()   # the menu has just read menu.txt (OPEN)
         elif page != MENU_PAGE:

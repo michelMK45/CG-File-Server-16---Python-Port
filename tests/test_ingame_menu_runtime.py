@@ -145,6 +145,22 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         self.rt = InGameMenuRuntime(self.app)
         self.rt._images_started = True  # no preview thread in the tests (tested directly, it would race the cleanup)
 
+    def test_menu_txt_says_the_style(self) -> None:
+        self.rt.write_data("test", force=True)
+        self.assertEqual(read_data(self.app, lang=None)["STYLE"], "native")
+        self.app.settings = type("FakeSettings", (), {"data": {"INGAME_MENU_STYLE": "rich"}})()
+        self.rt.write_data("test", force=True)
+        self.assertEqual(read_data(self.app, lang=None)["STYLE"], "rich")
+        self.app.settings.data["INGAME_MENU_STYLE"] = "bogus"
+        self.assertEqual(self.rt.menu_style(), "native")
+
+    def test_menu_on_screen_follows_the_page(self) -> None:
+        self.assertFalse(self.rt.menu_on_screen)
+        self.rt.on_page(None, ingame_menu_runtime.MENU_PAGE, 1)
+        self.assertTrue(self.rt.menu_on_screen)
+        self.rt.on_page(ingame_menu_runtime.MENU_PAGE, "game/screens/other/Page", 1)
+        self.assertFalse(self.rt.menu_on_screen)
+
     def test_not_installed_does_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as other:
             app = FakeApp(Path(other), installed=False)

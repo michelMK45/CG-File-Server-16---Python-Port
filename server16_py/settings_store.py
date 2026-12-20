@@ -55,6 +55,9 @@ class SettingsStore:
         # does not expose it yet.
         "SHOW_STADIUM_LOADING_NOTIFICATION": True,
         "SHOW_OVERLAY": True,
+        # In-game CGFS16 menu look: "native" (FIFA's own UI) or "rich" (drawn over the R3 screen by
+        # SERVER16_Menu.asi). Goes to the plugin as menu.txt's STYLE line, read when FIFA starts.
+        "INGAME_MENU_STYLE": "native",
         # F12 Dashboard "Overlay" settings (overlay-dashboard.md): open the menu
         # on the Dashboard every time, and the panel background opacity (%).
         "OVERLAY_OPEN_ON_DASHBOARD": False,
