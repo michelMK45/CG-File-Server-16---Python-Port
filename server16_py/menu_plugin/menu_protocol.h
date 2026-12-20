@@ -234,6 +234,12 @@ inline std::string Stadiums(std::string_view args, const MenuState& state) {
 
 }  // namespace menu_detail
 
+// STYLE of a whole menu.txt text: ReadStyle of the data part (before the catalog separator). The worker uses it
+// at plugin start to decide whether the Rich renderer is installed at all.
+inline std::string StyleOfMenuText(std::string_view text) {
+    return menu_detail::ReadStyle(text.substr(0, text.find(kCatalogSep)));
+}
+
 // rich/now_ms: the plugin's one RichState and the clock (GetTickCount64); the host test passes its own.
 inline std::string AnswerMenu(std::string_view request, Files& files, MenuState& state,
                               const std::wstring& data_dir, RichState& rich, unsigned long long now_ms) {

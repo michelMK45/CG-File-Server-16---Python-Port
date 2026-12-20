@@ -1,12 +1,13 @@
 // rich_render.cpp - draws the Rich panel of SERVER16_Menu.asi over FIFA's R3 screen.
 //
 // Hook (as the F12 overlay's HookThread / HookedPresent, cgfs16_overlay.cpp):
-//   Install (worker thread) creates a device + swap chain on a hidden 1x1 window and chains slot 8 (Present) of
-//   that probe table with present_chain::ChainSlot. At the first hooked call, if FIFA's swap chain uses another
-//   table, that table's slot is chained too. Each table keeps its own "next" (whatever the slot held: dxgi, or
-//   the F12 overlay's hook), picked by the table of the swap chain being presented, so neither path recurses.
-//   A per-thread depth counter lets a nested call (one hook calling the next through the other table) only
-//   forward.
+//   Install (its own thread, started by the worker only when menu.txt says STYLE=rich) creates a device + swap
+//   chain on a hidden 1x1 window and chains slot 8 (Present) of that probe table with present_chain::ChainSlot.
+//   At the first hooked call, if FIFA's swap chain uses another table, rich_hook::Decide says whether that
+//   table's slot may be chained too: never from a nested call, never with our own hook as next, and never when
+//   the slot holder is the hook that forwarded the call to us (the F12 overlay: chaining it would make the two
+//   hooks call each other forever). Each table keeps its own "next", picked by the table of the swap chain
+//   being presented. A per-thread depth counter lets a nested call only forward.
 // Frames:
 //   - First hooked frame: RmlUi is initialised on FIFA's device (font, context, the in-memory document). Success
 //     publishes RichState.renderer_ready; any failure publishes RichState.failed. Never retried this session.
@@ -25,6 +26,7 @@
 
 #include <d3d11.h>
 #include <dxgi.h>
+#include <intrin.h>  // _ReturnAddress
 
 #include <algorithm>
 #include <climits>
@@ -35,6 +37,7 @@
 
 #include "../d3d_overlay/present_chain.h"
 #include "../d3d_overlay/ui_pipeline_state.h"
+#include "rich_hook.h"
 #include "rich_rml_dx11.h"
 #include "rich_theme.h"
 
@@ -478,27 +481,47 @@ void Frame(IDXGISwapChain* sc) {
 
 HRESULT WINAPI HookedPresent(IDXGISwapChain* sc, UINT sync_interval, UINT flags);
 
-void SwitchToFifaTable(IDXGISwapChain* sc, void** vtbl) {
-    if (vtbl == g_probe_vtbl) {
+const void* ModuleOf(const void* address) {
+    HMODULE module = nullptr;
+    if (!address || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                        static_cast<LPCWSTR>(address), &module))
+        return nullptr;
+    return module;
+}
+
+// Once, at the first hooked call (rich_hook.h decides; see there why the caller matters).
+void SwitchToFifaTable(IDXGISwapChain* sc, void** vtbl, const void* return_address) {
+    void* const self = reinterpret_cast<void*>(&HookedPresent);
+    void* const slot = vtbl[kPresentSlot];
+    const rich_hook::FifaTable d = rich_hook::Decide(g_probe_vtbl, vtbl, t_depth, self, slot, ModuleOf(slot),
+                                                     ModuleOf(return_address));
+    void* prev = nullptr;
+    if (d == rich_hook::FifaTable::Chain) {
+        prev = present_chain::ChainSlot(vtbl, kPresentSlot, self);
+        if (prev && prev != self && prev == slot) {
+            g_next_fifa = reinterpret_cast<PresentFn>(prev);
+            g_fifa_vtbl = vtbl;
+        } else if (prev && prev != slot) {
+            // The slot changed between the read and the write: put back what ChainSlot replaced and keep out.
+            present_chain::ChainSlot(vtbl, kPresentSlot, prev);
+            prev = nullptr;
+        }
+    } else if (d == rich_hook::FifaTable::SameTable) {
         g_fifa_vtbl = g_probe_vtbl;
-        Log("[Rich] hook probe=%p fifa=%p next=%p (same table)", static_cast<void*>(g_probe_vtbl),
-            static_cast<void*>(vtbl), reinterpret_cast<void*>(g_next_probe));
-        return;
     }
-    void* prev = present_chain::ChainSlot(vtbl, kPresentSlot, reinterpret_cast<void*>(&HookedPresent));
-    if (prev) {
-        g_next_fifa = reinterpret_cast<PresentFn>(prev);
-        g_fifa_vtbl = vtbl;
-    }
-    Log("[Rich] hook probe=%p fifa=%p next=%p sc=%p (%s)", static_cast<void*>(g_probe_vtbl), static_cast<void*>(vtbl),
-        prev, static_cast<void*>(sc), prev ? "chained on FIFA's table" : "FIFA's table not patched");
+    Log("[Rich] hook probe=%p fifa=%p slot=%p next=%p sc=%p (%s%s)", static_cast<void*>(g_probe_vtbl),
+        static_cast<void*>(vtbl), slot,
+        d == rich_hook::FifaTable::SameTable ? reinterpret_cast<void*>(g_next_probe) : prev, static_cast<void*>(sc),
+        rich_hook::Name(d), d == rich_hook::FifaTable::Chain && !g_next_fifa ? ", ChainSlot failed" : "");
 }
 
 HRESULT WINAPI HookedPresent(IDXGISwapChain* sc, UINT sync_interval, UINT flags) {
     void** vtbl = *reinterpret_cast<void***>(sc);
-    if (InterlockedCompareExchange(&g_switched, 1, 0) == 0) SwitchToFifaTable(sc, vtbl);
+    ++t_depth;
+    if (InterlockedCompareExchange(&g_switched, 1, 0) == 0) SwitchToFifaTable(sc, vtbl, _ReturnAddress());
     const PresentFn next = (g_fifa_vtbl && vtbl == g_fifa_vtbl && g_next_fifa) ? g_next_fifa : g_next_probe;
-    if (++t_depth == 1 && (g_init != Init::Failed || g_publish_failed)) Frame(sc);
+    if (t_depth == 1 && (g_init != Init::Failed || g_publish_failed)) Frame(sc);
     const HRESULT hr = next ? next(sc, sync_interval, flags) : S_OK;
     --t_depth;
     return hr;

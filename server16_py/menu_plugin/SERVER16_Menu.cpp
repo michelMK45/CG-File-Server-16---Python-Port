@@ -12,8 +12,9 @@
 //   - CGFS16Call(request) reads its string argument (StubApt_66/30 + EAStringC::GetInternalBuffer), answers it
 //     with bridge::AnswerMenu (menu_protocol.h: menu.txt / menu_out in <game>\data\ui\cgfs16) and returns a
 //     new Apt string (StubApt_161).
-//   - The worker also installs the Rich panel renderer (rich_render.cpp: Present hook + RmlUi) after the bridge
-//     setup; it reads g_rich_state under g_menu_lock and sets renderer_ready / failed on it.
+//   - Only when menu.txt says STYLE=rich at plugin start, the worker starts a thread that installs the Rich panel
+//     renderer (rich_render.cpp: Present hook + RmlUi); it reads g_rich_state under g_menu_lock and sets
+//     renderer_ready / failed on it. Otherwise nothing of the renderer runs.
 // Pure logic lives in bridge_core.h / bridge_arm.h / menu_protocol.h / rich_core.h / rich_theme.h (tested by
 // bridge_core_test.cpp); this file is Win32 glue.
 //
@@ -421,6 +422,30 @@ void OpenLog() {
     g_log = _wfopen(g_log_path, L"w");  // truncated at every start
 }
 
+DWORD WINAPI RichInstallThread(LPVOID) {
+    rich::Install(g_game_dir);
+    return 0;
+}
+
+// Rich panel renderer (rich_render.cpp: Present hook + RmlUi). Only when menu.txt says STYLE=rich at plugin start:
+// with any other style, or no menu.txt, there is no device, no probe swap chain, no hook and no RmlUi (the
+// pre-Rich plugin; RICH|open answers RICH|off). A style change made by the app takes effect at the next FIFA start.
+// Install runs on its own thread: the bridge never waits for D3D11CreateDeviceAndSwapChain. [Menu] RichRenderer=0
+// skips it too.
+void StartRichRenderer() {
+    std::string data;
+    const std::string style = g_files.Read(g_data_dir + L"\\menu.txt", &data) ? bridge::StyleOfMenuText(data) : "";
+    const bool on = style == "rich" && GetPrivateProfileIntW(L"Menu", L"RichRenderer", 1, g_ini_path) != 0;
+    Log("[Rich] style=%s -> renderer %s%s", style.empty() ? "(none)" : Shown(style).c_str(), on ? "on" : "off",
+        style == "rich" && !on ? " ([Menu] RichRenderer=0)" : "");
+    if (!on) return;
+    rich::Bind(&g_menu_lock, &g_rich_state);
+    if (HANDLE thread = CreateThread(nullptr, 0, RichInstallThread, nullptr, 0, nullptr))
+        CloseHandle(thread);
+    else
+        Log("[Rich] renderer off: install thread not created (err=%lu)", GetLastError());
+}
+
 DWORD WINAPI Worker(LPVOID) {
     OpenLog();
     Log("SERVER16_Menu.asi loaded, protocol %s", bridge::kProtocol);
@@ -433,14 +458,7 @@ DWORD WINAPI Worker(LPVOID) {
     g_get_buffer = reinterpret_cast<GetBufferFn>(g_mem.Export(bridge::addr::kGetInternalBufferName));
     Log("exe base 0x%llx, polling every %lu ms", Hex(g_addrs.base), kPollMs);
 
-    // Rich panel renderer (rich_render.cpp): a Present hook; without it RICH|open answers RICH|off and the host
-    // keeps the native menu. [Menu] RichRenderer=0 skips it.
-    if (GetPrivateProfileIntW(L"Menu", L"RichRenderer", 1, g_ini_path) == 0) {
-        Log("[Rich] renderer disabled by ini ([Menu] RichRenderer=0)");
-    } else {
-        rich::Bind(&g_menu_lock, &g_rich_state);
-        rich::Install(g_game_dir);
-    }
+    StartRichRenderer();
 
     bool have_last = false;
     bridge::ArmResult last = bridge::ArmResult::NotReady;

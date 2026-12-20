@@ -26,7 +26,8 @@ void Log(const char* fmt, ...);
 // failed on it.
 void Bind(CRITICAL_SECTION* lock, bridge::RichState* state);
 
-// From the plugin's worker thread, never from DllMain. game_dir is FIFA's folder (for the game font). Probes a
+// From a thread of the plugin's own (never DllMain, never the bridge's worker loop: it may block in
+// D3D11CreateDeviceAndSwapChain). game_dir is FIFA's folder (for the game font). Probes a
 // device + swap chain on a hidden window and chains the Present slot of its table. false: no hook, nothing
 // written, RichState.renderer_ready stays false (the host keeps showing the native menu).
 bool Install(const std::wstring& game_dir);

@@ -13,6 +13,7 @@
 #include "bridge_arm.h"
 #include "bridge_core.h"
 #include "menu_protocol.h"
+#include "rich_hook.h"
 #include "rich_theme.h"
 
 namespace {
@@ -1072,6 +1073,39 @@ static void TestThemeFromPixelUnknownFormat() {
           SameRgb(d.text, {0xFF, 0xFF, 0xFF}) && SameRgb(d.highlight, {0xF2, 0xC2, 0x30}));
 }
 
+static void TestStyleOfMenuText() {
+    CHECK(bridge::StyleOfMenuText(std::string("A=1\r\nSTYLE=rich\r\nB=2") + '\x1e' + "C=3" + '\x1d' + "G\tg\tL\t1\n") ==
+          "rich");
+    CHECK(bridge::StyleOfMenuText(std::string("A=1") + '\x1e' + "STYLE=rich") == "rich");          // later chunk
+    CHECK(bridge::StyleOfMenuText(std::string("A=1") + '\x1d' + "STYLE=rich\n").empty());         // catalog part
+    CHECK(bridge::StyleOfMenuText("STYLE=native\n") == "native");
+    CHECK(bridge::StyleOfMenuText("").empty());
+}
+
+// Which pointer may become our "next" for FIFA's own Present table (rich_hook.h).
+static void TestFifaTableDecision() {
+    using rich_hook::Decide;
+    using rich_hook::FifaTable;
+    int probe_tbl = 0, fifa_tbl = 0, self = 0, other_hook = 0;
+    int mod_self = 0, mod_overlay = 0, mod_fifa = 0;
+    void** probe = reinterpret_cast<void**>(&probe_tbl);
+    void** fifa = reinterpret_cast<void**>(&fifa_tbl);
+    // FIFA presents through the probe's table: nothing to chain.
+    CHECK(Decide(probe, probe, 1, &self, &other_hook, &mod_overlay, &mod_fifa) == FifaTable::SameTable);
+    // Already inside our own hook further up: never chain from a nested call.
+    CHECK(Decide(probe, fifa, 2, &self, &other_hook, &mod_overlay, &mod_fifa) == FifaTable::RefuseNested);
+    // FIFA's slot already holds us: nothing to chain (and never our own hook as next).
+    CHECK(Decide(probe, fifa, 1, &self, &self, &mod_self, &mod_fifa) == FifaTable::RefuseSelf);
+    // The slot holder is the hook that called us (the F12 overlay forwarding into us): chaining it -> recursion.
+    CHECK(Decide(probe, fifa, 1, &self, &other_hook, &mod_overlay, &mod_overlay) == FifaTable::RefuseCaller);
+    // Unknown slot module: cannot prove it is not the caller -> refuse.
+    CHECK(Decide(probe, fifa, 1, &self, &other_hook, nullptr, &mod_overlay) == FifaTable::RefuseCaller);
+    // Slot holder is not the caller: chain.
+    CHECK(Decide(probe, fifa, 1, &self, &other_hook, &mod_overlay, &mod_fifa) == FifaTable::Chain);
+    // No slot pointer at all.
+    CHECK(Decide(probe, fifa, 1, &self, nullptr, nullptr, &mod_fifa) == FifaTable::RefuseCaller);
+}
+
 int main() {
     TestParseIntAndLimit();
     TestNotReady();
@@ -1111,6 +1145,8 @@ int main() {
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();
     TestThemeFromPixelUnknownFormat();
+    TestStyleOfMenuText();
+    TestFifaTableDecision();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }
