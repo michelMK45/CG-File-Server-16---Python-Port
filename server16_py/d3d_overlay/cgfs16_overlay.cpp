@@ -758,12 +758,24 @@ void Log(const char *fmt, ...) {
 //   (IDXGISwapChain::Present) and installs a vtable hook there.
 //   On the first HookedPresent call we also patch FIFA's real swapchain vtable
 //   if it differs from the temporary one.
+//   Each patched table keeps its own "next" (present_chain::Nexts): a call is
+//   forwarded by the table of its swap chain, so a hook another module chained
+//   on the probe table stays in the path and a proxy that forwards F -> T never
+//   loops back into F's original. A per-thread depth counter makes a nested call
+//   (reached by forwarding from our own outer call) forward only, never draw.
 //   We NEVER write inline bytes to the Present function body, so we cannot
 //   conflict with ReShade (or any other injected DLL) that also hooks Present.
 // ---------------------------------------------------------------------------
 typedef HRESULT (WINAPI *PFN_Present)(IDXGISwapChain*, UINT, UINT);
 
-static PFN_Present g_OrigPresent         = nullptr;  // original vtable[8] before our hook
+// next_probe: probe vtable[8] before our hook (HookThread); next_fifa: FIFA's
+// vtable[8] before our hook (first Present, only when FIFA's table differs).
+static present_chain::Nexts g_presentNext;
+static thread_local int t_presentDepth = 0;
+static PFN_Present NextPresent(IDXGISwapChain *sc) {
+    return reinterpret_cast<PFN_Present>(
+        present_chain::NextFor(g_presentNext, *reinterpret_cast<void***>(sc)));
+}
 
 static void      **g_tmpVtbl             = nullptr;  // vtable of the probe swapchain
 static void      **g_fifaVtbl            = nullptr;  // FIFA's swapchain vtable (may differ)
@@ -891,27 +903,54 @@ static void InitXInputEnable();
 // ---------------------------------------------------------------------------
 // Hooked IDXGISwapChain::Present
 // ---------------------------------------------------------------------------
+static HRESULT WINAPI HookedPresent(IDXGISwapChain *sc, UINT syncInterval, UINT flags);
+
+// First Present only. FIFA's table F gets its own next (g_presentNext.next_fifa), never the probe's.
+static void SwitchToFifaTable(IDXGISwapChain *sc) {
+    void **scVtbl = *reinterpret_cast<void***>(sc);
+    if (scVtbl == g_tmpVtbl) {
+        g_fifaVtbl = g_tmpVtbl;
+        Log("[Present] FIFA uses same vtable as probe sc=%p", sc);
+        return;
+    }
+    void *cur = scVtbl[8];
+    if (cur == reinterpret_cast<void*>(HookedPresent)) {  // never forward to ourselves
+        g_fifaVtbl = scVtbl;
+        Log("[Present] FIFA vtable already hooked sc=%p vtbl=%p: probe next only", sc, scVtbl);
+        return;
+    }
+    // Another thread may present through F as soon as ChainSlot writes it: next first, table second.
+    g_presentNext.next_fifa = cur;
+    g_presentNext.fifa_vtbl = scVtbl;
+    g_fifaVtbl = scVtbl;
+    void *prev = present_chain::ChainSlot(scVtbl, 8, reinterpret_cast<void*>(HookedPresent));
+    if (prev) {
+        g_presentNext.next_fifa = prev;
+        Log("[Present] patched FIFA vtable sc=%p vtbl=%p next=%p probeNext=%p",
+            sc, scVtbl, prev, g_presentNext.next_probe);
+    } else if (scVtbl[8] == reinterpret_cast<void*>(HookedPresent)) {
+        Log("[Present] FIFA vtable already hooked sc=%p vtbl=%p next=%p", sc, scVtbl, cur);
+    } else {
+        g_presentNext.next_fifa = nullptr;  // not chained: reached only by forwarding through the probe table
+        Log("[Present] patching FIFA vtable FAILED sc=%p vtbl=%p err=%lu (VirtualProtect)",
+            sc, scVtbl, GetLastError());
+    }
+}
+
 static HRESULT WINAPI HookedPresent(IDXGISwapChain *sc, UINT syncInterval, UINT flags) {
-    if (InterlockedCompareExchange(&g_unloading, 0, 0) != 0)
-        return g_OrigPresent ? g_OrigPresent(sc, syncInterval, flags) : S_OK;
+    // Nested (reached by forwarding from our own outer call on this thread), or unloading: forward only.
+    if (t_presentDepth > 0 || InterlockedCompareExchange(&g_unloading, 0, 0) != 0) {
+        PFN_Present next = NextPresent(sc);
+        ++t_presentDepth;
+        HRESULT hr = next ? next(sc, syncInterval, flags) : S_OK;
+        --t_presentDepth;
+        return hr;
+    }
 
     // If FIFA's real swapchain differs from our probe swapchain, patch its vtable too.
     if (!g_hookSwitched) {
         g_hookSwitched = true;
-        void **scVtbl = *reinterpret_cast<void***>(sc);
-        if (scVtbl != g_tmpVtbl) {
-            g_fifaVtbl = scVtbl;
-            // Chain onto whatever FIFA's table holds: another Present hook (the in-game menu
-            // plugin) must keep running, so its pointer becomes our next, not the probe's original.
-            void *probeOrig = reinterpret_cast<void*>(g_OrigPresent);
-            void *prev = present_chain::ChainSlot(g_fifaVtbl, 8, reinterpret_cast<void*>(HookedPresent));
-            if (prev) g_OrigPresent = reinterpret_cast<PFN_Present>(prev);
-            Log("[Present] patched FIFA vtable sc=%p vtbl=%p next=%p (%s)",
-                sc, g_fifaVtbl, prev, (prev && prev != probeOrig) ? "chained" : "dxgi");
-        } else {
-            g_fifaVtbl = g_tmpVtbl;
-            Log("[Present] FIFA uses same vtable as probe sc=%p", sc);
-        }
+        SwitchToFifaTable(sc);
     }
 
     LONG n = InterlockedIncrement(&g_frameCount);
@@ -975,12 +1014,15 @@ static HRESULT WINAPI HookedPresent(IDXGISwapChain *sc, UINT syncInterval, UINT 
         }
         // Call original Present inside the SEH guard so any AV in the
         // chain below is caught and logged rather than crashing silently.
-        presentResult = g_OrigPresent(sc, syncInterval, flags);
+        PFN_Present next = NextPresent(sc);
+        ++t_presentDepth;
+        presentResult = next ? next(sc, syncInterval, flags) : S_OK;
     }
     __except (EXCEPTION_EXECUTE_HANDLER) {
         Log("[Present] EXCEPTION (code=0x%08lX)", GetExceptionCode());
         presentResult = DXGI_ERROR_DRIVER_INTERNAL_ERROR;
     }
+    t_presentDepth = 0;  // outermost call (also after an exception inside the chain)
     LeaveCriticalSection(&g_drawCs);
     return presentResult;
 }
@@ -1180,15 +1222,17 @@ static DWORD WINAPI HookThread(LPVOID) {
     Log("[HookThread] SwapChain::Present at %p in %s", presentAddr, modPath);
 
     // Save original vtable[8] then replace with our hook
-    g_OrigPresent = reinterpret_cast<PFN_Present>(vt[8]);
+    g_presentNext.next_probe = vt[8];
+    g_presentNext.probe_vtbl = vt;
     void *probePrev = present_chain::ChainSlot(vt, 8, reinterpret_cast<void*>(HookedPresent));
     if (probePrev) {
-        g_OrigPresent = reinterpret_cast<PFN_Present>(probePrev);
+        g_presentNext.next_probe = probePrev;
         Log("[HookThread] vtable hook installed on probe sc=%p vt=%p origFn=%p",
-            tmpSC, vt, g_OrigPresent);
+            tmpSC, vt, probePrev);
     } else {
         Log("[HookThread] vtable hook on probe failed err=%lu", GetLastError());
-        g_OrigPresent = nullptr;
+        g_presentNext.next_probe = nullptr;
+        g_presentNext.probe_vtbl = nullptr;
     }
 
     // Keep probe SC alive until FIFA's first Present (then g_hookSwitched handles the rest).
