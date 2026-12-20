@@ -604,7 +604,11 @@ class InGameMenuRuntime:
                          else "" for n in names[1:]]
         placeholder = ingame_images.MOVIE_PLACEHOLDER_REL \
             if (exedir / "data" / "ui" / ingame_images.MOVIE_PLACEHOLDER_REL).exists() else ""
-        images = [""] + [placeholder if not v else "" for v in videos[1:]]
+        # a still of each movie (movie_still, made by start_images) under its video: seen while the video loads
+        # or if FIFA's player cannot play it; the placeholder for a pack without a video
+        images = [""] + [ingame_images.asset_image_rel("movie", n)
+                         if ingame_images.asset_image_file(exedir, "movie", n).exists()
+                         else (placeholder if not v else "") for n, v in zip(names[1:], videos[1:])]
         lines = [f"TITLE_{MOVIE_ROW}=" + self.t("tab_movies"), f"DESC_{MOVIE_ROW}=" + self.t("movies_desc")]
         if any(videos):
             lines.append(f"VID_{MOVIE_ROW}=" + "|".join(videos))
@@ -686,16 +690,15 @@ class InGameMenuRuntime:
         from .file_tools import asset_placeholder_path, resolve_movie_preview_path, stadium_preview_fallback_path
         placeholder_source = stadium_preview_fallback_path()
         movie_placeholder = asset_placeholder_path("movie")
-        from .file_tools import resolve_asset_thumbnail_path
-        for row, (_scope, _title, attr, _sections, thumb, placeholder_kind, kind) in PACK_TABS.items():
+        # scoreboard / TV logo packs: the preview the app and the F12 show (render/thumbnail, else decoded from the
+        # pack's .big by scoreboard_preview / tvlogo_preview, cached in the app's own runtime folders); resolved
+        # in the worker: decoding a .big takes time
+        runtime_dir = Path(getattr(self.app, "base_dir", self.app.exedir)) / "runtime"
+        pack_folders = []
+        for row, (_scope, _title, attr, _sections, _thumb, _placeholder_kind, kind) in PACK_TABS.items():
             root = getattr(self.app, attr, None)
             for pack in self.pack_names(row) if root else []:
-                try:
-                    source = resolve_asset_thumbnail_path(Path(root) / pack, thumb)
-                except Exception:  # noqa: BLE001
-                    source = None
-                if source is not None:
-                    assets.append((kind, pack, source))
+                pack_folders.append((kind, pack, Path(root) / pack))
         pack_placeholders = [(asset_placeholder_path(PACK_TABS[row][5]), rel) for row, rel in PACK_PLACEHOLDERS.items()]
         movies_root = getattr(self.app, "Movies", None)
         movie_videos = []
@@ -704,8 +707,23 @@ class InGameMenuRuntime:
             if video is not None:
                 movie_videos.append((name, video))
 
+        def pack_preview(kind: str, folder: Path):
+            from . import movie_still, scoreboard_preview, tvlogo_preview
+            if kind == "scoreboard":
+                return scoreboard_preview.resolve_scoreboard_preview_path(folder, runtime_dir / "scoreboard_previews")
+            if kind == "tvlogo":
+                return tvlogo_preview.resolve_tvlogo_preview_path(folder, runtime_dir / "tvlogo_previews")
+            return movie_still.render_movie_still(folder, runtime_dir / "movie_previews")   # a movie's .vp8
+
         def work() -> None:
             try:
+                for kind, pack, folder in pack_folders + [("movie", n, v) for n, v in movie_videos]:
+                    try:
+                        source = pack_preview(kind, folder)
+                    except Exception:  # noqa: BLE001 -- a bad pack must never stop the others
+                        source = None
+                    if source is not None:
+                        assets.append((kind, pack, source))
                 made, available = ingame_images.ensure_stadium_images(exedir, names, resolve)
                 if placeholder_source is not None and ingame_images.ensure_placeholder(exedir, placeholder_source):
                     made += 1

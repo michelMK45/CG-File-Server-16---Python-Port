@@ -325,6 +325,45 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         self.assertEqual(d["IMG_TVLOGO"].split("|"), ["", ingame_images.TVLOGO_PLACEHOLDER_REL,
                                                       ingame_images.TVLOGO_PLACEHOLDER_REL])
 
+    def test_previews_made_like_the_apps_for_packs_without_a_thumbnail(self) -> None:
+        """Most scoreboard / TV logo packs have no render/thumbnail picture: the menu gets the preview the app and
+        the F12 show (scoreboard_preview / tvlogo_preview decode it from the pack's .big), and each movie a still
+        (movie_still) under its video."""
+        from unittest import mock
+        made = self.app.exedir / "made.png"
+        Image.new("RGB", (400, 100), (200, 0, 0)).save(made)
+        calls = []
+
+        def board(folder, cache_dir):
+            calls.append(("sb", Path(folder).name, Path(cache_dir).name))
+            return made if Path(folder).name == "LaLiga" else None
+
+        def logo(folder, cache_dir):
+            calls.append(("tv", Path(folder).name, Path(cache_dir).name))
+            return made if Path(folder).name == "ESPN" else None
+
+        def still(movie, cache_dir):
+            calls.append(("mov", Path(movie).parent.name, Path(cache_dir).name))
+            return made
+
+        self.app.HID = "241"
+        with mock.patch("server16_py.scoreboard_preview.resolve_scoreboard_preview_path", board), \
+                mock.patch("server16_py.tvlogo_preview.resolve_tvlogo_preview_path", logo), \
+                mock.patch("server16_py.movie_still.render_movie_still", still):
+            self.rt._images_started = False
+            self.rt.start_images()
+            event = self.app._worker_queue.get(timeout=30)
+        self.rt.on_images_done(*event[1:])
+        self.assertIn(("sb", "LaLiga", "scoreboard_previews"), calls)       # the app's own caches
+        self.assertIn(("tv", "ESPN", "tvlogo_previews"), calls)
+        self.assertIn(("mov", "UCL", "movie_previews"), calls)
+        self.rt.write_data("test", force=True)
+        d = read_data(self.app)
+        self.assertEqual(d["IMG_SCOREBOARD"].split("|")[2], ingame_images.asset_image_rel("scoreboard", "LaLiga"))
+        self.assertEqual(d["IMG_TVLOGO"].split("|")[2], ingame_images.asset_image_rel("tvlogo", "ESPN"))
+        self.assertEqual(d["IMG_MOVIES"].split("|")[-1], ingame_images.asset_image_rel("movie", "UCL"))
+        self.assertTrue(d["VID_MOVIES"].split("|")[-1])                     # the video still plays over it
+
     def test_a_big_stadium_list_goes_in_chunks_the_plugin_can_answer(self) -> None:
         """FIFA Infinity 9 (2026-11-14): 949 stadiums made one 86 KB data string and FIFA crashed opening the
         menu. Now no chunk of menu.txt is over ingame_datafile.MENU_CHUNK_BYTES (one CGFS16Call answer) and the
