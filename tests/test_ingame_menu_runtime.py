@@ -620,6 +620,24 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         self.assertTrue(target.exists())
         self.assertEqual(started[-1], False)       # the previews are made again too
 
+    def test_app_start_writes_the_style_before_fifa_starts(self) -> None:
+        # SERVER16_Menu.asi reads STYLE once, when FIFA starts: the file must be current before FIFA, not only
+        # after the app first sees a page or a match (prueba 24: the plugin read the old STYLE=native)
+        self.rt.start_images = lambda: None
+        self.app.settings = type("FakeSettings", (), {"data": {"INGAME_MENU_STYLE": "native"}})()
+        self.rt.write_data("test")
+        self.app.settings.data["INGAME_MENU_STYLE"] = "rich"   # changed while the app was closed
+        fresh = InGameMenuRuntime(self.app)
+        fresh.start_images = lambda: None
+        fresh.app_started()
+        self.assertEqual(read_data(self.app, lang=None)["STYLE"], "rich")
+
+    def test_app_start_writes_nothing_without_the_menu(self) -> None:
+        app = FakeApp(Path(self._tmp.name) / "bare", installed=False)
+        rt = InGameMenuRuntime(app)
+        rt.app_started()
+        self.assertFalse((app.exedir / ingame_menu_runtime.MENU_DATA).exists())
+
     def test_one_movie_scope_has_no_scope_row(self) -> None:
         self.app.HID = "241"
         self.rt.context_changed()

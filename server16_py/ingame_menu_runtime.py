@@ -835,6 +835,12 @@ class InGameMenuRuntime:
         self.start_images()
         return True
 
+    def app_started(self) -> None:
+        """At app start, before FIFA can be launched: menu.txt written now, so SERVER16_Menu.asi (which reads STYLE
+        once, when FIFA starts) never sees a file left by an older session (prueba 24: STYLE=native read while the
+        setting said rich, because the first write only came with FIFA's first page)."""
+        self.write_data("app start", force=True)
+
     def install_changed(self) -> None:
         """The menu was just installed, updated or removed (Setup tab): its data and previews start over."""
         self._images_started = False
