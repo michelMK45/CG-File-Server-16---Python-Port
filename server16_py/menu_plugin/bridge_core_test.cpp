@@ -13,6 +13,7 @@
 #include "bridge_arm.h"
 #include "bridge_core.h"
 #include "menu_protocol.h"
+#include "rich_font.h"
 #include "rich_hook.h"
 #include "rich_theme.h"
 
@@ -899,6 +900,7 @@ static void TestRichOn() {
     bridge::MenuState s;
     bridge::RichState r;
     r.renderer_ready = true;
+    r.last_frame_ms = 4990;  // the hook is running
     OpenRichMenu(f, s);
     CHECK(AskRich(f, s, r, kRichOpen, 5000) == "RICH|on");
     CHECK(r.open && !r.failed && r.row == 0 && r.last_tick_ms == 5000);
@@ -967,6 +969,7 @@ static void TestRichTickClose() {
     CHECK(AskRich(f, s, r, "KEY|38") == "OFF");
     OpenRichMenu(f, s);
     AskRich(f, s, r, kRichOpen, 100);
+    r.last_frame_ms = 890;  // the hook is running
     CHECK(AskRich(f, s, r, "RICH|tick", 900) == "OK");
     CHECK(r.last_tick_ms == 900);
     CHECK(AskRich(f, s, r, "RICH|close", 950) == "OK");
@@ -980,6 +983,8 @@ static void TestRichTickTimeout() {
     CHECK(!bridge::RichShouldDraw(r, 0));  // not open
     r.open = true;
     r.last_tick_ms = 1000;
+    CHECK(!bridge::RichShouldDraw(r, 1000));  // not shown: the host has not ticked since RICH|open
+    r.shown = true;
     CHECK(bridge::RichShouldDraw(r, 1000));
     CHECK(bridge::RichShouldDraw(r, 3000));
     CHECK(!bridge::RichShouldDraw(r, 3001));
@@ -1029,6 +1034,50 @@ static void TestRichOtherProtocol() {
     CHECK(AskRich(f, s, r, "RICH|open|rich-9|UI_UP=38") == "RICH|off");
     CHECK(!r.open);
     CHECK(AskRich(f, s, r, "RICH|open") == "RICH|off");
+}
+
+// Finding 1: RICH|open (sent at data load, before initGUI) must not draw yet; the first RICH|tick shows the panel.
+static void TestRichShownOnlyAfterFirstTick() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    r.shown = true;  // left over from an earlier visit
+    OpenRichMenu(f, s);
+    CHECK(AskRich(f, s, r, kRichOpen, 100) == "RICH|on");
+    CHECK(r.open && !r.shown);
+    CHECK(!bridge::RichShouldDraw(r, 100));  // the outgoing hub is still on screen
+    CHECK(AskRich(f, s, r, "KEY|40", 150) == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(!r.shown && !bridge::RichShouldDraw(r, 150));  // only a tick shows it
+    CHECK(AskRich(f, s, r, "RICH|tick", 200) == "OK");
+    CHECK(r.shown && bridge::RichShouldDraw(r, 200));
+    CHECK(AskRich(f, s, r, "RICH|close", 300) == "OK");
+    CHECK(!bridge::RichShouldDraw(r, 300));
+    CHECK(AskRich(f, s, r, kRichOpen, 400) == "RICH|on");  // reopened: hidden again until its tick
+    CHECK(!r.shown && !bridge::RichShouldDraw(r, 400));
+}
+
+// Finding 2: the renderer publishes last_frame_ms every hooked frame; no frame for 500 ms = hook not reached.
+static void TestRichNoFramesAnswersOff() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    r.last_frame_ms = 1000;
+    OpenRichMenu(f, s);
+    CHECK(AskRich(f, s, r, kRichOpen, 1500) == "RICH|on");   // 500 ms: still fine
+    CHECK(AskRich(f, s, r, "RICH|tick", 1500) == "OK");
+    CHECK(AskRich(f, s, r, "RICH|tick", 1501) == "OFF");     // 501 ms without a frame
+    CHECK(!r.open);
+    CHECK(AskRich(f, s, r, "KEY|38", 1502) == "OFF");        // closed by the stale tick
+    CHECK(AskRich(f, s, r, kRichOpen, 1600) == "RICH|off");  // and it does not reopen
+    CHECK(!r.open);
+    r.last_frame_ms = 1590;                                  // frames again
+    CHECK(AskRich(f, s, r, kRichOpen, 1600) == "RICH|on");
+    CHECK(AskRich(f, s, r, kRichOpen, 1000) == "RICH|on");   // clock before the frame (never underflows)
+    bridge::RichState n;                                     // renderer not ready: frames do not matter (off anyway)
+    n.last_frame_ms = 0;
+    CHECK(!bridge::RichFramesStale(n, 100000));
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1082,6 +1131,38 @@ static void TestStyleOfMenuText() {
     CHECK(bridge::StyleOfMenuText("").empty());
 }
 
+// Finding 6: a game font RmlUi rejects (modded in FIP) falls back to segoeui.ttf instead of failing the renderer.
+static void TestFontChoice() {
+    using rich_font::Choose;
+    using rich_font::Result;
+    struct Fake {
+        bool readable[2], loads[2];
+        std::vector<int> loaded;
+    };
+    auto run = [](Fake& f) {
+        return Choose([&](int i) { return f.readable[i]; },
+                      [&](int i) {
+                          f.loaded.push_back(i);
+                          return f.loads[i];
+                      });
+    };
+    Fake ok{{true, true}, {true, true}, {}};
+    CHECK(run(ok) == Result::Game && ok.loaded == std::vector<int>({0}));
+    Fake rejected{{true, true}, {false, true}, {}};
+    CHECK(run(rejected) == Result::SystemAfterGameRejected && rejected.loaded == std::vector<int>({0, 1}));
+    Fake both_rejected{{true, true}, {false, false}, {}};
+    CHECK(run(both_rejected) == Result::Failed);
+    Fake rejected_no_system{{true, false}, {false, true}, {}};
+    CHECK(run(rejected_no_system) == Result::GameRejectedSystemUnreadable && rejected_no_system.loaded.size() == 1);
+    Fake no_game{{false, true}, {true, true}, {}};
+    CHECK(run(no_game) == Result::SystemGameUnreadable && no_game.loaded == std::vector<int>({1}));
+    Fake none{{false, false}, {true, true}, {}};
+    CHECK(run(none) == Result::NoneReadable && none.loaded.empty());
+    CHECK(rich_font::Ok(Result::Game) && rich_font::Ok(Result::SystemAfterGameRejected) &&
+          rich_font::Ok(Result::SystemGameUnreadable) && !rich_font::Ok(Result::Failed) &&
+          !rich_font::Ok(Result::NoneReadable) && !rich_font::Ok(Result::GameRejectedSystemUnreadable));
+}
+
 // FIFA's own Present table is never chained (rich_hook.h): only "same table" or "reached by forwarding".
 static void TestFifaTableDecision() {
     using rich_hook::Decide;
@@ -1132,11 +1213,14 @@ int main() {
     TestRichFailWhileOpen();
     TestRichStyleFromMenuTxt();
     TestRichOtherProtocol();
+    TestRichShownOnlyAfterFirstTick();
+    TestRichNoFramesAnswersOff();
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();
     TestThemeFromPixelUnknownFormat();
     TestStyleOfMenuText();
     TestFifaTableDecision();
+    TestFontChoice();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }

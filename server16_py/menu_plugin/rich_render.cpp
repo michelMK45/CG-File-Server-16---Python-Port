@@ -13,7 +13,8 @@
 //   - Every frame: RichShouldDraw on a snapshot of RichState taken with TryEnterCriticalSection (the Present
 //     thread never waits for CGFS16Call; a busy lock reuses the previous snapshot). False: nothing else happens
 //     (no RmlUi Update/Render, no state swap).
-//   - Drawing frames: the first one after the panel appears samples two backbuffer texels for the theme; the
+//   - Drawing frames: the first one after the panel appears (the host's first RICH|tick, rich_core `shown`)
+//     samples two backbuffer texels for the theme, and again once kThemeResampleMs later; the
 //     document is updated only when row / key / size / theme changed; Update + Render run inside the plugin's own
 //     ID3DDeviceContextState (ui_pipeline_state.h), so FIFA's whole D3D11 state is parked and comes back as it
 //     was. Everything runs inside __try/__except with HRESULT checks: an exception, a failed HRESULT, a device
@@ -35,6 +36,7 @@
 
 #include "../d3d_overlay/present_chain.h"
 #include "../d3d_overlay/ui_pipeline_state.h"
+#include "rich_font.h"
 #include "rich_hook.h"
 #include "rich_rml_dx11.h"
 #include "rich_theme.h"
@@ -50,6 +52,8 @@ constexpr float kPanelLeft = 0.06f, kPanelTop = 0.17f, kPanelRight = 0.94f, kPan
 // Theme texels as fractions of the backbuffer: FIFA's header strip and the middle of its panel.
 constexpr float kHeaderX = 0.50f, kHeaderY = 0.06f, kPanelX = 0.50f, kPanelY = 0.50f;
 constexpr float kFontPxPerHeight = 0.030f;  // body font size = backbuffer height x this
+// FIFA may still be fading the R3 screen in at the first drawn frame: the theme is sampled once more after this.
+constexpr unsigned long long kThemeResampleMs = 500;
 
 constexpr const char kDocument[] = R"(<rml>
 <head>
@@ -104,10 +108,13 @@ Rml::ElementDocument* g_doc = nullptr;
 Rml::Element* g_header = nullptr;
 Rml::Element* g_rows[bridge::kRichRows] = {};
 Rml::Element* g_footer = nullptr;
-std::vector<unsigned char> g_font;  // RmlUi keeps pointing into it: never freed
+std::vector<unsigned char> g_font;           // RmlUi keeps pointing into it: never freed
+std::vector<unsigned char> g_font_fallback;  // segoeui.ttf when RmlUi rejects the game font; never freed
 cgfs16::UiPipelineState g_ui;
 
 bool g_was_drawing = false;
+bool g_theme_resampled = false;               // second sample, kThemeResampleMs after the first drawn frame
+unsigned long long g_first_draw_ms = 0;
 rich_theme::Theme g_theme = rich_theme::Default();
 int g_shown_row = -1;
 int g_shown_key = INT_MIN;
@@ -152,13 +159,16 @@ bool ReadFile(const std::wstring& path, std::vector<unsigned char>* out) {
     return ok;
 }
 
-// TryEnter only: CGFS16Call may hold the lock while it reads menu files.
+// TryEnter only: CGFS16Call may hold the lock while it reads menu files. Runs every hooked frame, so it also
+// publishes last_frame_ms (RICH|open / tick answer off when the hook stops being reached).
 void SyncShared() {
     if (!TryEnterCriticalSection(g_lock)) return;
+    const unsigned long long now = GetTickCount64();
+    g_state->last_frame_ms = now;
     if (g_publish_ready) g_state->renderer_ready = true;
     if (g_publish_failed) g_state->failed = true;
     g_publish_ready = g_publish_failed = false;
-    g_snap.draw = g_init == Init::Ready && bridge::RichShouldDraw(*g_state, GetTickCount64());
+    g_snap.draw = g_init == Init::Ready && bridge::RichShouldDraw(*g_state, now);
     g_snap.row = g_state->row;
     g_snap.last_key = g_state->last_key;
     LeaveCriticalSection(g_lock);
@@ -251,14 +261,6 @@ const char* InitRml(IDXGISwapChain* sc, HRESULT* hr) {
 
     const std::wstring game_font = g_game_dir + L"\\data\\ui\\fonts\\eahelveticaneuemed-mod.ttf";
     const std::wstring system_font = L"C:\\Windows\\Fonts\\segoeui.ttf";
-    if (ReadFile(game_font, &g_font)) {
-        Log("[Rich] font %ls (game)", game_font.c_str());
-    } else if (ReadFile(system_font, &g_font)) {
-        Log("[Rich] font %ls (fallback: %ls not readable)", system_font.c_str(), game_font.c_str());
-    } else {
-        *hr = E_FAIL;
-        return "font: neither the game font nor segoeui.ttf is readable";
-    }
 
     g_ri = CreateRenderInterface(dev);
     if (!g_ri) {
@@ -272,8 +274,37 @@ const char* InitRml(IDXGISwapChain* sc, HRESULT* hr) {
         *hr = E_FAIL;
         return "Rml::Initialise";
     }
-    if (!Rml::LoadFontFace(Rml::Span<const Rml::byte>(g_font.data(), g_font.size()), "rich", Rml::Style::FontStyle::Normal,
-                           Rml::Style::FontWeight::Normal)) {
+    // Game font first; one RmlUi rejects (modded in FIP) falls back to segoeui.ttf (rich_font.h). Each file has
+    // its own buffer: RmlUi keeps pointing into the one it accepted.
+    const std::wstring* paths[2] = {&game_font, &system_font};
+    std::vector<unsigned char>* buffers[2] = {&g_font, &g_font_fallback};
+    const rich_font::Result font = rich_font::Choose(
+        [&](int i) { return ReadFile(*paths[i], buffers[i]); },
+        [&](int i) {
+            return Rml::LoadFontFace(Rml::Span<const Rml::byte>(buffers[i]->data(), buffers[i]->size()), "rich",
+                                     Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal);
+        });
+    switch (font) {
+    case rich_font::Result::Game:
+        Log("[Rich] font %ls (game)", game_font.c_str());
+        break;
+    case rich_font::Result::SystemGameUnreadable:
+        Log("[Rich] font %ls (fallback: %ls not readable)", system_font.c_str(), game_font.c_str());
+        break;
+    case rich_font::Result::SystemAfterGameRejected:
+        Log("[Rich] font %ls (fallback: RmlUi rejected %ls)", system_font.c_str(), game_font.c_str());
+        break;
+    case rich_font::Result::GameRejectedSystemUnreadable:
+        Log("[Rich] font: RmlUi rejected %ls and %ls is not readable", game_font.c_str(), system_font.c_str());
+        break;
+    case rich_font::Result::NoneReadable:
+        Log("[Rich] font: neither %ls nor %ls is readable", game_font.c_str(), system_font.c_str());
+        break;
+    case rich_font::Result::Failed:
+        Log("[Rich] font: RmlUi rejected every readable font (%ls, %ls)", game_font.c_str(), system_font.c_str());
+        break;
+    }
+    if (!rich_font::Ok(font)) {
         *hr = E_FAIL;
         return "Rml::LoadFontFace";
     }
@@ -382,6 +413,12 @@ const char* DrawFrame(IDXGISwapChain* sc, const Snapshot& snap, HRESULT* hr) {
         *hr = SampleTheme(dev.p, ctx.p, bb.p, bbd);
         if (FAILED(*hr)) return "theme sample";
         g_was_drawing = true;
+        g_theme_resampled = false;
+        g_first_draw_ms = GetTickCount64();
+    } else if (!g_theme_resampled && GetTickCount64() - g_first_draw_ms >= kThemeResampleMs) {
+        g_theme_resampled = true;  // once more, after FIFA's fade-in (both lines logged)
+        *hr = SampleTheme(dev.p, ctx.p, bb.p, bbd);
+        if (FAILED(*hr)) return "theme resample";
     }
 
     FrameGuard guard;
