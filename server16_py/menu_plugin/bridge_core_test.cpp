@@ -666,7 +666,21 @@ const std::wstring kMenuTxt = kDir + L"\\menu.txt";
 const std::wstring kOut = kDir + L"\\menu_out";
 
 std::string Ask(FakeFiles& f, bridge::MenuState& s, const std::string& request) {
-    return bridge::AnswerMenu(request, f, s, kDir);
+    bridge::RichState rich;  // the menu-2 tests never touch rich-1
+    return bridge::AnswerMenu(request, f, s, kDir, rich, 0);
+}
+
+std::string AskRich(FakeFiles& f, bridge::MenuState& s, bridge::RichState& rich, const std::string& request,
+                    unsigned long long now_ms = 0) {
+    return bridge::AnswerMenu(request, f, s, kDir, rich, now_ms);
+}
+
+const char* const kRichOpen = "RICH|open|rich-1|UI_UP=38|UI_DOWN=40|ADVANCE=13|BACK=27";
+
+// opens a menu.txt that carries STYLE=rich
+void OpenRichMenu(FakeFiles& f, bridge::MenuState& s) {
+    f.files[kMenuTxt] = std::string("A=1\nSTYLE=rich") + '\x1e' + "C=3";
+    Ask(f, s, "OPEN");
 }
 
 }  // namespace
@@ -864,6 +878,157 @@ static void TestMenuLogAndPing() {
     CHECK(Ask(f, s, "PING") == "PONG|menu-2");
 }
 
+// --- rich-1 (rich_core.h) ----------------------------------------------------------------------------------
+
+static void TestRichOffByDefault() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    f.files[kMenuTxt] = "A=1";
+    Ask(f, s, "OPEN");
+    CHECK(s.style.empty());
+    CHECK(AskRich(f, s, r, kRichOpen) == "RICH|off");
+    CHECK(!r.open);
+}
+
+static void TestRichOn() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    OpenRichMenu(f, s);
+    CHECK(AskRich(f, s, r, kRichOpen, 5000) == "RICH|on");
+    CHECK(r.open && !r.failed && r.row == 0 && r.last_tick_ms == 5000);
+    CHECK(r.keys.size() == 4 && r.keys["UI_UP"] == 38 && r.keys["BACK"] == 27);
+}
+
+static void TestRichNotReady() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;  // renderer_ready false
+    OpenRichMenu(f, s);
+    CHECK(AskRich(f, s, r, kRichOpen) == "RICH|off");
+    CHECK(!r.open);
+    r.renderer_ready = true;
+    r.failed = true;
+    CHECK(AskRich(f, s, r, kRichOpen) == "RICH|off");
+    CHECK(!r.open);
+}
+
+static void TestRichKeys() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    OpenRichMenu(f, s);
+    AskRich(f, s, r, kRichOpen);
+    CHECK(AskRich(f, s, r, "KEY|40", 10) == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(r.row == 1 && r.last_key == 40 && r.last_tick_ms == 10);
+    CHECK(AskRich(f, s, r, "KEY|40") == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(r.row == 2);
+    CHECK(AskRich(f, s, r, "KEY|40") == "SND|IMMEDIATE_MOVE_CURSOR");  // clamped
+    CHECK(r.row == 2);
+    CHECK(AskRich(f, s, r, "KEY|38") == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(r.row == 1);
+    CHECK(AskRich(f, s, r, "KEY|13") == "SND|PRIMARY_SELECT");
+    CHECK(r.row == 1 && r.open);
+    // a code shared by several names counts for any of them
+    AskRich(f, s, r, "RICH|open|rich-1|UI_DOWN=7|ADVANCE=7");
+    CHECK(AskRich(f, s, r, "KEY|7") == "SND|IMMEDIATE_MOVE_CURSOR");
+    // up at the top stays at 0
+    AskRich(f, s, r, kRichOpen);
+    CHECK(AskRich(f, s, r, "KEY|38") == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(r.row == 0);
+}
+
+static void TestRichUnknownKeyAndBack() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    OpenRichMenu(f, s);
+    AskRich(f, s, r, kRichOpen);
+    CHECK(AskRich(f, s, r, "KEY|1538") == "OK");
+    CHECK(r.last_key == 1538 && r.open);
+    CHECK(AskRich(f, s, r, "KEY|27") == "EXIT");
+    CHECK(!r.open);
+    CHECK(AskRich(f, s, r, "KEY|38") == "OFF");  // closed now
+}
+
+static void TestRichTickClose() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    CHECK(AskRich(f, s, r, "RICH|tick") == "OFF");  // not open
+    CHECK(AskRich(f, s, r, "KEY|38") == "OFF");
+    OpenRichMenu(f, s);
+    AskRich(f, s, r, kRichOpen, 100);
+    CHECK(AskRich(f, s, r, "RICH|tick", 900) == "OK");
+    CHECK(r.last_tick_ms == 900);
+    CHECK(AskRich(f, s, r, "RICH|close", 950) == "OK");
+    CHECK(!r.open);
+    CHECK(AskRich(f, s, r, "RICH|tick") == "OFF");
+    CHECK(AskRich(f, s, r, "RICH|bogus") == "ERR|RICH");
+}
+
+static void TestRichTickTimeout() {
+    bridge::RichState r;
+    CHECK(!bridge::RichShouldDraw(r, 0));  // not open
+    r.open = true;
+    r.last_tick_ms = 1000;
+    CHECK(bridge::RichShouldDraw(r, 1000));
+    CHECK(bridge::RichShouldDraw(r, 3000));
+    CHECK(!bridge::RichShouldDraw(r, 3001));
+    CHECK(bridge::RichShouldDraw(r, 500));  // clock before the tick (never underflows)
+    r.failed = true;
+    CHECK(!bridge::RichShouldDraw(r, 1000));
+}
+
+static void TestRichFailWhileOpen() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    OpenRichMenu(f, s);
+    CHECK(AskRich(f, s, r, kRichOpen) == "RICH|on");
+    r.failed = true;
+    CHECK(AskRich(f, s, r, "KEY|38") == "OFF");
+    CHECK(!r.open);
+    r.open = true;
+    CHECK(AskRich(f, s, r, "RICH|tick") == "OFF");
+}
+
+static void TestRichStyleFromMenuTxt() {
+    FakeFiles f;
+    bridge::MenuState s;
+    f.files[kMenuTxt] = std::string("A=1\r\nSTYLE=rich\r\nB=2") + '\x1e' + "C=3" + '\x1d' + "G\tg\tL\t1\n";
+    Ask(f, s, "OPEN");
+    CHECK(s.style == "rich");
+    f.files[kMenuTxt] = std::string("A=1") + '\x1e' + "STYLE=rich";  // in a later chunk
+    Ask(f, s, "OPEN");
+    CHECK(s.style == "rich");
+    f.files[kMenuTxt] = std::string("A=1\nB=2") + '\x1d' + "STYLE=rich\n";  // after the catalog separator: ignored
+    Ask(f, s, "OPEN");
+    CHECK(s.style.empty());
+    f.files[kMenuTxt] = "A=1";
+    Ask(f, s, "OPEN");
+    CHECK(s.style.empty());
+    CHECK(Ask(f, s, "KEY|38") == "OFF");  // KEY is routed through AnswerMenu
+}
+
+static void TestRichOtherProtocol() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    OpenRichMenu(f, s);
+    CHECK(AskRich(f, s, r, "RICH|open|rich-9|UI_UP=38") == "RICH|off");
+    CHECK(!r.open);
+    CHECK(AskRich(f, s, r, "RICH|open") == "RICH|off");
+}
+
 int main() {
     TestParseIntAndLimit();
     TestNotReady();
@@ -890,6 +1055,16 @@ int main() {
     TestMenuStadiumsPages();
     TestMenuStadiumsAnswerLimit();
     TestMenuLogAndPing();
+    TestRichOffByDefault();
+    TestRichOn();
+    TestRichNotReady();
+    TestRichKeys();
+    TestRichUnknownKeyAndBack();
+    TestRichTickClose();
+    TestRichTickTimeout();
+    TestRichFailWhileOpen();
+    TestRichStyleFromMenuTxt();
+    TestRichOtherProtocol();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }

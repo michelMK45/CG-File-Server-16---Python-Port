@@ -22,6 +22,7 @@
 //                      the stadiums of <group> and <query>, the letter filter ignored, A-Z then '#'. count 1..50;
 //                      rows stop before the answer passes kMaxAnswerBytes | ERR|STADIUMS
 //   LOG|<text>      -> OK (the plugin's LogCall writes it to SERVER16_Menu.log)
+//   RICH|... , KEY|<code>  -> rich-1, see rich_core.h (the data text may hold a "STYLE=rich" line: MenuState::style)
 //   PING            -> PONG|menu-2
 //   anything else   -> ERR|<command, or "empty">
 
@@ -58,8 +59,15 @@ struct MenuState {
     std::vector<Group> groups;      // the catalog of the last OPEN
     std::vector<Stadium> stadiums;
     bool opened = false;
+    std::string style;      // value of the STYLE= data line of the last OPEN ("rich": the plugin draws the menu)
     uint32_t next_seq = 0;  // 0: not looked at menu_out yet
 };
+
+}  // namespace bridge
+
+#include "rich_core.h"  // RichState + AnswerRich; needs MenuState above
+
+namespace bridge {
 
 namespace menu_detail {
 
@@ -103,10 +111,23 @@ inline void ReadCatalog(std::string_view text, MenuState& state) {
     }
 }
 
+// value of the last "STYLE=<value>" line of the data text (all chunks, before the catalog); empty if none
+inline std::string ReadStyle(std::string_view data) {
+    std::string style;
+    for (std::string_view chunk : SplitView(data, kChunkSep)) {  // a chunk boundary also ends a line
+        for (std::string_view line : SplitView(chunk, '\n')) {
+            if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+            if (line.substr(0, 6) == "STYLE=") style = std::string(line.substr(6));
+        }
+    }
+    return style;
+}
+
 inline std::string Open(Files& files, MenuState& state, const std::wstring& data_dir) {
     state.chunks.clear();
     state.groups.clear();
     state.stadiums.clear();
+    state.style.clear();
     state.opened = false;
     std::string data;
     if (!files.Read(data_dir + L"\\menu.txt", &data)) return "ERR|nodata";
@@ -115,6 +136,7 @@ inline std::string Open(Files& files, MenuState& state, const std::wstring& data
         ReadCatalog(std::string_view(data).substr(cat + 1), state);
         data.resize(cat);
     }
+    state.style = ReadStyle(data);
     size_t start = 0;
     for (;;) {
         const size_t sep = data.find(kChunkSep, start);
@@ -212,8 +234,9 @@ inline std::string Stadiums(std::string_view args, const MenuState& state) {
 
 }  // namespace menu_detail
 
+// rich/now_ms: the plugin's one RichState and the clock (GetTickCount64); the host test passes its own.
 inline std::string AnswerMenu(std::string_view request, Files& files, MenuState& state,
-                              const std::wstring& data_dir) {
+                              const std::wstring& data_dir, RichState& rich, unsigned long long now_ms) {
     const size_t bar = request.find('|');
     const std::string_view command = request.substr(0, bar);
     const std::string_view args = bar == std::string_view::npos ? std::string_view() : request.substr(bar + 1);
@@ -222,6 +245,7 @@ inline std::string AnswerMenu(std::string_view request, Files& files, MenuState&
     if (command == "SAVE") return menu_detail::Save(args, files, state, data_dir);
     if (command == "GROUPS" && bar == std::string_view::npos) return menu_detail::Groups(state);
     if (command == "STADIUMS") return bar == std::string_view::npos ? "ERR|STADIUMS" : menu_detail::Stadiums(args, state);
+    if (command == "RICH" || command == "KEY") return AnswerRich(request, state, rich, now_ms);
     if (command == "LOG") return "OK";
     if (command == "PING" && bar == std::string_view::npos) return std::string("PONG|") + kProtocol;
     return detail::Err(command);

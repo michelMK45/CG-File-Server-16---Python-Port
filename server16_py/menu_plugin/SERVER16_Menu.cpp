@@ -81,6 +81,7 @@ GetBufferFn g_get_buffer = nullptr;  // set by the worker before the first TryAr
 std::wstring g_data_dir;
 CRITICAL_SECTION g_menu_lock;  // guards g_menu_state (CGFS16Call runs on FIFA's Apt thread only; explicit anyway)
 bridge::MenuState g_menu_state;
+bridge::RichState g_rich_state;  // rich-1 (also under g_menu_lock); renderer_ready stays false until a renderer exists
 volatile LONG g_calls = 0;
 volatile LONG g_exception_logged = 0;
 
@@ -318,7 +319,8 @@ void* CGFS16Call(void*, void*, void*, void*) {
             const std::string request(text);
             {
                 MenuLock lock;
-                answer = bridge::AnswerMenu(request, g_files, g_menu_state, g_data_dir);
+                answer = bridge::AnswerMenu(request, g_files, g_menu_state, g_data_dir, g_rich_state,
+                                            GetTickCount64());
             }
             LogCall(request, answer);
         } catch (...) {
