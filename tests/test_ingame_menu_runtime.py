@@ -441,10 +441,10 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         d = read_data(self.app)
         self.assertEqual(d["STADIUM_LIST"], "ESP - Estadio de la Cerámica")   # "ESP - Gone": not on disk
         self.assertEqual(d["STADIUMPOLICE_SEL@ESP - Estadio de la Cerámica"], "6")
-        self.assertEqual((d["TITLE_STADIUMGROUP"], d["TITLE_STADIUMSEARCH"], d["TITLE_STADIUMLETTER"],
-                          d["STADIUMLETTER_ALL"], d["TITLE_STADIUMPAGE"], d["STADIUMSEARCH_EMPTY"]),
-                         ("País", "Buscar", "Letra", "Todas", "Página", "(pulsa A)"))
-        for key in ("DESC_STADIUMGROUP", "DESC_STADIUMSEARCH", "DESC_STADIUMLETTER", "DESC_STADIUMPAGE",
+        self.assertEqual((d["TITLE_STADIUMGROUP"], d["TITLE_STADIUMSEARCH"], d["TITLE_STADIUMPAGE"],
+                          d["STADIUMSEARCH_EMPTY"]), ("País", "Buscar", "Página", "(pulsa A)"))
+        self.assertFalse([k for k in d if "STADIUMLETTER" in k])           # no Letra row since prueba 23
+        for key in ("DESC_STADIUMGROUP", "DESC_STADIUMSEARCH", "DESC_STADIUMPAGE",
                     "DESC_STADIUMPICK", "STADIUMPICK_NONE"):
             self.assertTrue(d[key])
 

@@ -386,8 +386,6 @@ class InGameMenuRuntime:
         lines += [f"TITLE_{r}GROUP=" + self.t("pick_country"), f"DESC_{r}GROUP=" + self.t("pick_country_desc"),
                   f"TITLE_{r}SEARCH=" + self.t("pick_search"), f"DESC_{r}SEARCH=" + self.t("pick_search_desc"),
                   f"{r}SEARCH_EMPTY=" + self.t("pick_search_empty"),
-                  f"TITLE_{r}LETTER=" + self.t("pick_letter"), f"DESC_{r}LETTER=" + self.t("pick_letter_desc"),
-                  f"{r}LETTER_ALL=" + self.t("pick_all_letters"),
                   f"TITLE_{r}PAGE=" + self.t("pick_page"), f"DESC_{r}PAGE=" + self.t("pick_page_desc"),
                   f"DESC_{r}PICK=" + self.t("pick_desc"), f"{r}PICK_NONE=" + self.t("pick_none")]
         for g, (_label, section, key) in enumerate(scopes):
