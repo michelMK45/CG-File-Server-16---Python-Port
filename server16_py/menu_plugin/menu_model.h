@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "rich_texts.h"
@@ -39,7 +40,8 @@ struct Model {
 };
 
 // Where the player is: tab index, highlighted row of the rows shown, the list entry opened (list tabs).
-// first_visible is the windowing of Task 4 (kept here, not used by Build).
+// first_visible is the first row of the window the view shows (kVisibleRows rows around the selection); Build
+// corrects it to keep the selection inside and View::first_visible says what it settled on.
 struct Nav {
     int tab = 0;
     int row = 0;
@@ -58,12 +60,18 @@ struct ViewRow {
     int entry = -1;     // a list tab's entry row in its list: the entry's position (ADVANCE opens it)
 };
 
+// rows the panel shows at once; a longer list is windowed around the selection
+constexpr int kVisibleRows = 12;
+
 struct View {
     std::vector<std::string> tabs;  // rendered labels
     int current_tab = 0;
     bool in_entry = false;          // the rows are an opened entry's
     int entry = -1;
-    std::vector<ViewRow> rows;
+    std::vector<ViewRow> rows;      // the window: at most kVisibleRows of the total_rows, from first_visible
+    int first_visible = 0;          // position (in all the rows) of rows[0]
+    int total_rows = 0;             // all the rows of the tab (or entry)
+    int selected_row = 0;           // position of the selected row in all the rows
     std::string notice;             // the data has no tabs: what to say instead (no rows then)
     std::uint64_t version = 0;      // a hash of everything above: changes whenever anything shown changes
 };
@@ -636,22 +644,38 @@ inline Model Parse(const std::string& menu_file) {
     return model;
 }
 
+// The menu as M.build leaves it in one language, made once per open: the model is read-only while the menu is open,
+// so every view of it is a Build from this (Make renders every value and list, which is not free).
+using Prepared = detail::Menu;
+
+inline Prepared Prepare(const Model& model, const std::string& lang) { return detail::Make(model, lang); }
+
 // What the panel shows for nav (out-of-range parts of nav are clamped; an entry that is not there is not opened).
-inline View Build(const Model& model, const Nav& nav, const std::string& lang) {
-    detail::Menu m = detail::Make(model, lang);
+// windowed: only the kVisibleRows around the selection (first_visible settled from nav.first_visible); false: every row
+// (the key rules navigate the whole list). `base` is not changed: an opened entry is built on a copy.
+inline View BuildFrom(const Prepared& base, const Nav& nav, bool windowed = true) {
     View v;
-    for (const detail::Tab& tab : m.tabs) v.tabs.push_back(tab.name);
-    if (m.tabs.empty()) {
-        v.notice = rich_tokens::Render("{{no_data}}", m.lang);
+    for (const detail::Tab& tab : base.tabs) v.tabs.push_back(tab.name);
+    if (base.tabs.empty()) {
+        v.notice = rich_tokens::Render("{{no_data}}", base.lang);
     } else {
-        v.current_tab = detail::Clamp(nav.tab, 0, static_cast<int>(m.tabs.size()) - 1);
-        detail::Tab& tab = m.tabs[static_cast<std::size_t>(v.current_tab)];
-        if (tab.entry >= 0 && nav.in_entry && nav.entry >= 0 &&
-            static_cast<std::size_t>(nav.entry) < m.ListOf(tab).size()) {
-            m.OpenEdit(tab, static_cast<std::size_t>(nav.entry));
-            v.in_entry = true;
-            v.entry = nav.entry;
+        v.current_tab = detail::Clamp(nav.tab, 0, static_cast<int>(base.tabs.size()) - 1);
+        const std::size_t tab_index = static_cast<std::size_t>(v.current_tab);
+        const detail::Menu* shown = &base;
+        detail::Menu opened;  // a copy, only when an entry is opened (OpenEdit changes the rows and their values)
+        if (base.tabs[tab_index].entry >= 0 && nav.in_entry && nav.entry >= 0) {
+            opened = base;
+            detail::Tab& tab = opened.tabs[tab_index];
+            if (static_cast<std::size_t>(nav.entry) < opened.ListOf(tab).size()) {
+                opened.OpenEdit(tab, static_cast<std::size_t>(nav.entry));
+                v.in_entry = true;
+                v.entry = nav.entry;
+                shown = &opened;
+            }
         }
+        const detail::Menu& m = *shown;
+        const detail::Tab& tab = m.tabs[tab_index];
+        std::vector<ViewRow> all;
         for (int id : tab.settings) {
             ViewRow row;
             row.name = m.rows[id].name;
@@ -664,16 +688,29 @@ inline View Build(const Model& model, const Nav& nav, const std::string& lang) {
                     if (p == id) row.entry = m.rows[id].position;
                 }
             }
-            v.rows.push_back(row);
+            all.push_back(row);
         }
-        if (!v.rows.empty()) {
-            v.rows[static_cast<std::size_t>(detail::Clamp(nav.row, 0, static_cast<int>(v.rows.size()) - 1))]
-                .selected = true;
+        v.total_rows = static_cast<int>(all.size());
+        if (!all.empty()) {
+            v.selected_row = detail::Clamp(nav.row, 0, v.total_rows - 1);
+            all[static_cast<std::size_t>(v.selected_row)].selected = true;
+        }
+        if (!windowed || v.total_rows <= kVisibleRows) {
+            v.rows = std::move(all);
+        } else {
+            // keep the window where it is while the selection is in it; else it moves just enough (one row at a time
+            // when the selection steps past an edge)
+            int first = detail::Clamp(nav.first_visible, 0, v.total_rows - kVisibleRows);
+            if (v.selected_row < first) first = v.selected_row;
+            if (v.selected_row >= first + kVisibleRows) first = v.selected_row - kVisibleRows + 1;
+            v.first_visible = first;
+            v.rows.assign(all.begin() + first, all.begin() + first + kVisibleRows);
         }
     }
     std::uint64_t h = 14695981039346656037ull;
     for (const std::string& t : v.tabs) detail::Hash(h, t);
     detail::Hash(h, std::to_string(v.current_tab) + (v.in_entry ? "+" : "-") + std::to_string(v.entry));
+    detail::Hash(h, std::to_string(v.first_visible) + "/" + std::to_string(v.total_rows));
     for (const ViewRow& r : v.rows) {
         detail::Hash(h, r.name);
         detail::Hash(h, r.label);
@@ -685,6 +722,10 @@ inline View Build(const Model& model, const Nav& nav, const std::string& lang) {
     detail::Hash(h, v.notice);
     v.version = h;
     return v;
+}
+
+inline View Build(const Model& model, const Nav& nav, const std::string& lang) {
+    return BuildFrom(Prepare(model, lang), nav);
 }
 
 // Every tab's rows, a list tab's entries and its rows with entry 0 opened, in the golden view format.

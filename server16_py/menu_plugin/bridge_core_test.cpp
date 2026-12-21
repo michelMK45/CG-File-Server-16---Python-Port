@@ -1440,6 +1440,165 @@ static void TestRichOpenReadsLangAndTabKeys() {
     CHECK(AskRich(f, s, r, "KEY|5") == "OK");
 }
 
+namespace {
+
+// a plain tab of `n` one-value rows R0..R<n-1>
+std::string ManyRowsMenu(int n) {
+    std::string rows;
+    for (int i = 0; i < n; ++i) rows += (i > 0 ? "|R" : "R") + std::to_string(i);
+    return "STYLE=rich\nTABS=T\nROWS_T=" + rows;
+}
+
+// the window invariants of a published view: exactly one selected row, inside the window, the window inside the list
+bool WindowSound(const menu_model::View& v, int row) {
+    if (v.total_rows < static_cast<int>(v.rows.size()) || static_cast<int>(v.rows.size()) > menu_model::kVisibleRows)
+        return false;
+    if (v.first_visible < 0 || v.first_visible + static_cast<int>(v.rows.size()) > v.total_rows) return false;
+    if (v.selected_row != row || row < v.first_visible || row >= v.first_visible + static_cast<int>(v.rows.size()))
+        return false;
+    int selected = 0;
+    for (size_t i = 0; i < v.rows.size(); ++i) {
+        if (!v.rows[i].selected) continue;
+        ++selected;
+        if (v.first_visible + static_cast<int>(i) != row) return false;
+    }
+    return selected == 1;
+}
+
+}  // namespace
+
+static void TestRichViewWindowAroundSelection() {
+    static_assert(menu_model::kVisibleRows == 12, "the panel shows 12 rows");
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    f.files[kMenuTxt] = ManyRowsMenu(64);
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    // the snapshot is published at open: the first 12 of the 64 rows, the first selected
+    CHECK(r.view.rows.size() == 12 && r.view.total_rows == 64 && r.view.first_visible == 0);
+    CHECK(r.view.rows.size() == 12 && r.view.rows[0].name == "R0" && r.view.rows[11].name == "R11");
+    CHECK(WindowSound(r.view, 0));
+    // down to the last row of the window: the window stays
+    for (int i = 0; i < 11; ++i) CHECK(AskRich(f, s, r, "KEY|40") == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(r.nav.row == 11 && r.nav.first_visible == 0 && r.view.first_visible == 0 && WindowSound(r.view, 11));
+    // one more: the window moves by one, the selection sits on its last row
+    CHECK(AskRich(f, s, r, "KEY|40") == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(r.nav.row == 12 && r.nav.first_visible == 1 && r.view.first_visible == 1);
+    CHECK(r.view.rows.size() == 12 && r.view.rows[0].name == "R1" && r.view.rows[11].name == "R12" &&
+          r.view.rows[11].selected);
+    CHECK(WindowSound(r.view, 12));
+    // all the way down: always inside, moves by one, clamped at the last row with the last window
+    for (int i = 13; i <= 63; ++i) {
+        CHECK(AskRich(f, s, r, "KEY|40") == "SND|IMMEDIATE_MOVE_CURSOR");
+        CHECK(r.nav.row == i && r.nav.first_visible == i - 11 && WindowSound(r.view, i));
+    }
+    CHECK(r.view.first_visible == 52 && r.view.rows[0].name == "R52" && r.view.rows[11].name == "R63");
+    const int version = r.view_version;
+    CHECK(AskRich(f, s, r, "KEY|40") == "OK");
+    CHECK(r.view_version == version && r.view.first_visible == 52 && WindowSound(r.view, 63));
+    // back up: the window stays until the selection leaves its top, then follows one by one
+    for (int i = 62; i >= 52; --i) {
+        CHECK(AskRich(f, s, r, "KEY|38") == "SND|IMMEDIATE_MOVE_CURSOR");
+        CHECK(r.nav.row == i && r.view.first_visible == 52 && WindowSound(r.view, i));
+    }
+    for (int i = 51; i >= 0; --i) {
+        CHECK(AskRich(f, s, r, "KEY|38") == "SND|IMMEDIATE_MOVE_CURSOR");
+        CHECK(r.nav.row == i && r.nav.first_visible == i && r.view.first_visible == i && WindowSound(r.view, i));
+    }
+    CHECK(AskRich(f, s, r, "KEY|38") == "OK");
+    // first_visible is kept between keys, so a build from the stored nav gives the published view
+    for (int i = 0; i < 30; ++i) AskRich(f, s, r, "KEY|40");
+    CHECK(r.nav.row == 30 && r.nav.first_visible == 19);
+    CHECK(menu_model::Build(r.model, r.nav, r.lang).version == r.view.version);
+    // a stale first_visible is brought back around the selection
+    menu_model::Nav nav;
+    nav.row = 40;
+    nav.first_visible = 0;
+    menu_model::View v = menu_model::Build(r.model, nav, "eng");
+    CHECK(v.first_visible == 29 && WindowSound(v, 40));
+    nav.row = 3;
+    nav.first_visible = 50;
+    v = menu_model::Build(r.model, nav, "eng");
+    CHECK(v.first_visible == 3 && WindowSound(v, 3));
+    nav.row = 63;
+    nav.first_visible = 99;  // past the end
+    v = menu_model::Build(r.model, nav, "eng");
+    CHECK(v.first_visible == 52 && WindowSound(v, 63));
+    // a tab change starts at the top again
+    f.files[kMenuTxt] = ManyRowsMenu(20) + "\nTABS=T|U\nU=a|b";
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    for (int i = 0; i < 15; ++i) AskRich(f, s, r, "KEY|40");
+    CHECK(r.nav.first_visible == 4 && r.view.first_visible == 4);
+    CHECK(AskRich(f, s, r, "KEY|101") == "SND|TOGGLE_UPDATE");
+    CHECK(r.nav.first_visible == 0 && r.view.first_visible == 0 && r.view.current_tab == 1 && r.view.rows.size() == 1);
+    // fewer rows than the window: all of them, no window
+    f.files[kMenuTxt] = ManyRowsMenu(12);
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    for (int i = 0; i < 20; ++i) AskRich(f, s, r, "KEY|40");
+    CHECK(r.view.rows.size() == 12 && r.view.first_visible == 0 && r.view.total_rows == 12 && WindowSound(r.view, 11));
+    f.files[kMenuTxt] = ManyRowsMenu(5);
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    CHECK(r.view.rows.size() == 5 && r.view.total_rows == 5 && r.view.first_visible == 0 && WindowSound(r.view, 0));
+}
+
+// the entry rows of a list tab are windowed too, and BACK finds the entry whatever the window
+static void TestRichViewWindowInList() {
+    std::string menu = "STYLE=rich\nTABS=T\nROWS_T=E\nLIST_T=E\nE_LIST=";
+    for (int i = 0; i < 40; ++i) menu += (i > 0 ? "|S" : "S") + std::to_string(i);
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    f.files[kMenuTxt] = menu;
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    CHECK(r.view.total_rows == 42 && r.view.rows.size() == 12);  // + Agregar, match, 40 entries
+    for (int i = 0; i < 30; ++i) AskRich(f, s, r, "KEY|40");
+    CHECK(r.nav.row == 30 && r.nav.first_visible == 19 && WindowSound(r.view, 30));
+    CHECK(r.view.rows[11].selected && r.view.rows[11].entry == 28);
+    CHECK(AskRich(f, s, r, "KEY|13") == "SND|PRIMARY_SELECT");  // opens entry 28
+    CHECK(r.nav.in_entry && r.nav.entry == 28 && r.view.in_entry && r.nav.first_visible == 0);
+    CHECK(r.view.total_rows == static_cast<int>(r.view.rows.size()) && WindowSound(r.view, r.nav.row));
+    CHECK(AskRich(f, s, r, "KEY|27") == "SND|CANCEL");  // back: on that entry again, the window around it
+    CHECK(!r.nav.in_entry && r.nav.row == 30 && WindowSound(r.view, 30));
+}
+
+static void TestRichViewNoData() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    f.files[kMenuTxt] = ReadBytes(GoldenDir() / "nodata.menu.txt");
+    CHECK(!f.files[kMenuTxt].empty());
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, "RICH|open|rich-1|UI_UP=38|UI_DOWN=40|ADVANCE=13|BACK=27|L1=100|R1=101|LANG=spa") ==
+          "RICH|on");
+    const std::string spa = rich_tokens::Render("{{no_data}}", "spa");
+    const std::string eng = rich_tokens::Render("{{no_data}}", "eng");
+    CHECK(!spa.empty() && !eng.empty() && spa != eng);
+    CHECK(r.view.notice == spa);
+    CHECK(r.view.rows.empty() && r.view.tabs.empty() && r.view.total_rows == 0 && r.view.first_visible == 0);
+    const unsigned long long version = r.view.version;
+    CHECK(AskRich(f, s, r, "KEY|40") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|38") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|13") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|100") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|101") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|37") == "OK");
+    CHECK(r.open && r.view.notice == spa && r.view.rows.empty() && r.view.version == version);
+    CHECK(AskRich(f, s, r, "KEY|27") == "EXIT");
+    CHECK(!r.open);
+    // the notice follows the language of the open
+    CHECK(AskRich(f, s, r, "RICH|open|rich-1|UI_UP=38|BACK=27|LANG=eng") == "RICH|on");
+    CHECK(r.view.notice == eng && r.view.rows.empty());
+    CHECK(AskRich(f, s, r, "KEY|27") == "EXIT");
+}
+
 int main() {
     TestRenderVectors();
     TestTextsFind();
@@ -1487,6 +1646,9 @@ int main() {
     TestRichNavKeys();
     TestRichModelKeptWhileOpen();
     TestRichOpenReadsLangAndTabKeys();
+    TestRichViewWindowAroundSelection();
+    TestRichViewWindowInList();
+    TestRichViewNoData();
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();
     TestThemeFromPixelUnknownFormat();

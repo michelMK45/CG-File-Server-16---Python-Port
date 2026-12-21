@@ -30,6 +30,9 @@
 //                                          UI_LEFT / UI_RIGHT and any other code -> OK
 //                                          last_key and tick always updated
 //                                          not open or failed: OFF (and closed)
+// The view the panel draws is built here, on the thread of the request: RICH|open and every key that changed
+// something store it in RichState::view (12 rows around the selection, the no-data notice when the data has no tab),
+// so the renderer copies a snapshot (view_version says it changed) and never builds one at Present.
 // The names are the INPUTCODE names the host sends: UI_UP, UI_DOWN, UI_LEFT, UI_RIGHT, ADVANCE, BACK, L1, R1. A
 // code may belong to several names; the first rule above whose name maps to it wins.
 // The renderer (Task 3) sets renderer_ready / failed / last_frame_ms and reads the rest under the same lock as
@@ -63,10 +66,12 @@ struct RichState {
     unsigned long long last_frame_ms = 0;  // last hooked Present (renderer, every frame)
     std::map<std::string, int> keys;   // INPUTCODE name -> code, from RICH|open
     menu_model::Model model;           // the menu text of the bridge's OPEN, parsed at RICH|open (kept while open)
+    menu_model::Prepared prepared;     // the model in the open's language, made once per open (read only while open)
     menu_model::Nav nav;
+    menu_model::View view;             // the snapshot the renderer copies: built here (Open / Key), never at Present
     std::string lang;                  // LANG= of RICH|open (the host's language); empty: none sent
     int l1 = -1, r1 = -1;              // L1= / R1= of RICH|open; -1: not sent (an older host)
-    int view_version = 0;              // changes whenever the view may have changed (open, a key that moved)
+    int view_version = 0;              // changes whenever `view` was rebuilt (open, a key that changed something)
 };
 
 // The renderer is ready but its hook has not run for kRichFrameTimeoutMs: nothing would be drawn.
@@ -120,7 +125,9 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
     rich.l1 = l1 != rich.keys.end() ? l1->second : -1;
     rich.r1 = r1 != rich.keys.end() ? r1->second : -1;
     rich.model = menu_model::Parse(menu.text);
+    rich.prepared = menu_model::Prepare(rich.model, rich.lang);
     rich.nav = menu_model::Nav();
+    rich.view = menu_model::BuildFrom(rich.prepared, rich.nav);
     rich.open = true;
     rich.row = 0;
     ++rich.view_version;
@@ -137,8 +144,8 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
     long long code = 0;
     if (!detail::ParseInt(args, code)) return "OK";
     rich.last_key = static_cast<int>(code);
-    const menu_model::View view = menu_model::Build(rich.model, rich.nav, rich.lang);
-    // nav as shown (Build clamps it)
+    // the whole list (not the window): the keys navigate every row; nav as shown (Build clamps it)
+    const menu_model::View view = menu_model::BuildFrom(rich.prepared, rich.nav, false);
     menu_model::Nav nav = rich.nav;
     nav.tab = view.current_tab;
     nav.in_entry = view.in_entry;
@@ -173,7 +180,7 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
             nav.entry = view.rows[static_cast<size_t>(nav.row)].entry;
             nav.first_visible = 0;
             nav.row = 0;
-            const menu_model::View opened = menu_model::Build(rich.model, nav, rich.lang);
+            const menu_model::View opened = menu_model::BuildFrom(rich.prepared, nav, false);
             nav.row = opened.rows.size() > 1 ? 1 : 0;  // the stadium is fixed: on its first asset (as the AS2)
             answer = "SND|PRIMARY_SELECT";
         }
@@ -185,13 +192,16 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
         nav.in_entry = false;
         nav.first_visible = 0;
         nav.row = 0;
-        const menu_model::View list = menu_model::Build(rich.model, nav, rich.lang);
+        const menu_model::View list = menu_model::BuildFrom(rich.prepared, nav, false);
         for (size_t i = 0; i < list.rows.size(); ++i) {
             if (list.rows[i].entry == nav.entry) nav.row = static_cast<int>(i);
         }
         answer = "SND|CANCEL";
     }
     if (answer != "OK") {
+        // publish the new snapshot; first_visible is kept in nav so the window moves by one row at a time
+        rich.view = menu_model::BuildFrom(rich.prepared, nav);
+        nav.first_visible = rich.view.first_visible;
         rich.nav = nav;
         rich.row = nav.row;
         ++rich.view_version;
