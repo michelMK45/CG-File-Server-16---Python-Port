@@ -60,6 +60,7 @@ struct MenuState {
     std::vector<Stadium> stadiums;
     bool opened = false;
     std::string style;      // value of the STYLE= data line of the last OPEN ("rich": the plugin draws the menu)
+    std::string text;       // the whole menu.txt of the last OPEN (RICH|open builds the Rich menu's model from it)
     uint32_t next_seq = 0;  // 0: not looked at menu_out yet
 };
 
@@ -128,9 +129,11 @@ inline std::string Open(Files& files, MenuState& state, const std::wstring& data
     state.groups.clear();
     state.stadiums.clear();
     state.style.clear();
+    state.text.clear();
     state.opened = false;
     std::string data;
     if (!files.Read(data_dir + L"\\menu.txt", &data)) return "ERR|nodata";
+    state.text = data;
     const size_t cat = data.find(kCatalogSep);
     if (cat != std::string::npos) {
         ReadCatalog(std::string_view(data).substr(cat + 1), state);

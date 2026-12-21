@@ -6,19 +6,32 @@
 // Requests (routed from AnswerMenu; text in, text out):
 //   RICH|open|rich-1|<NAME>=<code>|...  -> RICH|on  when menu.style == "rich" and the renderer is ready, has
 //                                          not failed and its hook ran in the last 500 ms: open (not shown yet),
-//                                          row 0, key names stored, tick = now
+//            [|LANG=<code>]                first tab, row 0, key names stored, the model parsed from the menu
+//                                          text of the bridge's last OPEN (menu.text: the same text the host
+//                                          read; a later OPEN is used only at the next RICH|open), LANG = the
+//                                          host's language (menu_model resolves it), tick = now
 //                                          RICH|off otherwise (another protocol, no STYLE=rich, no renderer, no
 //                                          hooked frame lately): the host then shows the native menu
 //   RICH|tick                           -> OK (tick = now, shown) while open, else OFF; also OFF (and closed)
 //                                          when the renderer saw no frame for 500 ms (the hook is no longer
 //                                          reached: another mod rewrote the slot, ...)
 //   RICH|close                          -> OK, closed
-//   KEY|<code>                          -> while open: UI_UP / UI_DOWN move row 0..2 -> SND|IMMEDIATE_MOVE_CURSOR,
-//                                          ADVANCE -> SND|PRIMARY_SELECT, BACK -> EXIT (closed), any other
-//                                          code -> OK; last_key and tick always updated
+//   KEY|<code>                          -> while open (read only: no value changes in phase 2):
+//                                          UI_UP / UI_DOWN: previous / next of the rows shown, clamped (no wrap)
+//                                            -> SND|IMMEDIATE_MOVE_CURSOR when the row changed, else OK
+//                                          L1 / R1: previous / next tab, wrapping, row 0, out of an entry
+//                                            -> SND|TOGGLE_UPDATE (what FIFA's BasePageToggle.next/previous
+//                                            plays when GameSettings changes tab on L1/R1); OK with one tab or
+//                                            none (the shell toggles only with more than one)
+//                                          ADVANCE on a list tab's entry -> its rows, on the first asset,
+//                                            SND|PRIMARY_SELECT; elsewhere OK
+//                                          BACK in an entry -> the list, on that entry, SND|CANCEL;
+//                                            elsewhere EXIT (closed)
+//                                          UI_LEFT / UI_RIGHT and any other code -> OK
+//                                          last_key and tick always updated
 //                                          not open or failed: OFF (and closed)
-// The names are the INPUTCODE names the host sends: UI_UP, UI_DOWN, ADVANCE, BACK. A code may belong to several
-// names; any name that maps to it counts.
+// The names are the INPUTCODE names the host sends: UI_UP, UI_DOWN, UI_LEFT, UI_RIGHT, ADVANCE, BACK, L1, R1. A
+// code may belong to several names; the first rule above whose name maps to it wins.
 // The renderer (Task 3) sets renderer_ready / failed / last_frame_ms and reads the rest under the same lock as
 // AnswerMenu.
 // `shown`: RICH|open arrives at data load, before the host's initGUI, while FIFA still shows the outgoing hub;
@@ -32,22 +45,28 @@
 #include <vector>
 
 #include "bridge_core.h"
+#include "menu_model.h"
 
 namespace bridge {
 
 constexpr const char* kRichProtocol = "rich-1";
 constexpr unsigned long long kRichTickTimeoutMs = 2000;  // the host ticks every ~500 ms; silence = menu gone
 constexpr unsigned long long kRichFrameTimeoutMs = 500;  // FIFA presents every ~16 ms; silence = hook not reached
-constexpr int kRichRows = 3;
+constexpr int kRichRows = 3;  // rows of the phase-1 demo panel (rich_render.cpp)
 
 struct RichState {
     bool open = false, failed = false, renderer_ready = false;
-    int row = 0;                       // highlighted demo row 0..2
+    int row = 0;                       // the highlighted row (nav.row; the phase-1 panel highlights demo row 0..2)
     int last_key = 0;                  // shown on the panel
     unsigned long long last_tick_ms = 0;
     bool shown = false;                    // false from RICH|open until the host's first RICH|tick
     unsigned long long last_frame_ms = 0;  // last hooked Present (renderer, every frame)
     std::map<std::string, int> keys;   // INPUTCODE name -> code, from RICH|open
+    menu_model::Model model;           // the menu text of the bridge's OPEN, parsed at RICH|open (kept while open)
+    menu_model::Nav nav;
+    std::string lang;                  // LANG= of RICH|open (the host's language); empty: none sent
+    int l1 = -1, r1 = -1;              // L1= / R1= of RICH|open; -1: not sent (an older host)
+    int view_version = 0;              // changes whenever the view may have changed (open, a key that moved)
 };
 
 // The renderer is ready but its hook has not run for kRichFrameTimeoutMs: nothing would be drawn.
@@ -84,14 +103,27 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
     if (menu.style != "rich" || !rich.renderer_ready || rich.failed || RichFramesStale(rich, now_ms))
         return "RICH|off";
     rich.keys.clear();
+    rich.lang.clear();
     for (size_t i = 2; i < parts.size(); ++i) {
         const size_t eq = parts[i].find('=');
+        if (eq == std::string_view::npos || eq == 0) continue;
+        if (parts[i].substr(0, eq) == "LANG") {
+            rich.lang = std::string(parts[i].substr(eq + 1));
+            continue;
+        }
         long long code = 0;
-        if (eq == std::string_view::npos || eq == 0 || !detail::ParseInt(parts[i].substr(eq + 1), code)) continue;
+        if (!detail::ParseInt(parts[i].substr(eq + 1), code)) continue;
         rich.keys[std::string(parts[i].substr(0, eq))] = static_cast<int>(code);
     }
+    const auto l1 = rich.keys.find("L1");
+    const auto r1 = rich.keys.find("R1");
+    rich.l1 = l1 != rich.keys.end() ? l1->second : -1;
+    rich.r1 = r1 != rich.keys.end() ? r1->second : -1;
+    rich.model = menu_model::Parse(menu.text);
+    rich.nav = menu_model::Nav();
     rich.open = true;
     rich.row = 0;
+    ++rich.view_version;
     rich.last_tick_ms = now_ms;
     return "RICH|on";
 }
@@ -105,20 +137,66 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
     long long code = 0;
     if (!detail::ParseInt(args, code)) return "OK";
     rich.last_key = static_cast<int>(code);
+    const menu_model::View view = menu_model::Build(rich.model, rich.nav, rich.lang);
+    // nav as shown (Build clamps it)
+    menu_model::Nav nav = rich.nav;
+    nav.tab = view.current_tab;
+    nav.in_entry = view.in_entry;
+    nav.row = 0;
+    for (size_t i = 0; i < view.rows.size(); ++i) {
+        if (view.rows[i].selected) nav.row = static_cast<int>(i);
+    }
+    const int rows = static_cast<int>(view.rows.size());
+    const int tabs = static_cast<int>(view.tabs.size());
+    std::string answer = "OK";
     if (HasKey(rich, "UI_UP", code)) {
-        if (rich.row > 0) --rich.row;
-        return "SND|IMMEDIATE_MOVE_CURSOR";
+        if (nav.row > 0) {
+            --nav.row;
+            answer = "SND|IMMEDIATE_MOVE_CURSOR";
+        }
+    } else if (HasKey(rich, "UI_DOWN", code)) {
+        if (nav.row < rows - 1) {
+            ++nav.row;
+            answer = "SND|IMMEDIATE_MOVE_CURSOR";
+        }
+    } else if (HasKey(rich, "L1", code) || HasKey(rich, "R1", code)) {
+        if (tabs > 1) {
+            nav.tab = (nav.tab + (HasKey(rich, "R1", code) ? 1 : tabs - 1)) % tabs;
+            nav.row = 0;
+            nav.in_entry = false;
+            nav.first_visible = 0;
+            answer = "SND|TOGGLE_UPDATE";
+        }
+    } else if (HasKey(rich, "ADVANCE", code)) {
+        if (!view.in_entry && nav.row < rows && view.rows[static_cast<size_t>(nav.row)].entry >= 0) {
+            nav.in_entry = true;
+            nav.entry = view.rows[static_cast<size_t>(nav.row)].entry;
+            nav.first_visible = 0;
+            nav.row = 0;
+            const menu_model::View opened = menu_model::Build(rich.model, nav, rich.lang);
+            nav.row = opened.rows.size() > 1 ? 1 : 0;  // the stadium is fixed: on its first asset (as the AS2)
+            answer = "SND|PRIMARY_SELECT";
+        }
+    } else if (HasKey(rich, "BACK", code)) {
+        if (!view.in_entry) {
+            rich.open = false;
+            return "EXIT";
+        }
+        nav.in_entry = false;
+        nav.first_visible = 0;
+        nav.row = 0;
+        const menu_model::View list = menu_model::Build(rich.model, nav, rich.lang);
+        for (size_t i = 0; i < list.rows.size(); ++i) {
+            if (list.rows[i].entry == nav.entry) nav.row = static_cast<int>(i);
+        }
+        answer = "SND|CANCEL";
     }
-    if (HasKey(rich, "UI_DOWN", code)) {
-        if (rich.row < kRichRows - 1) ++rich.row;
-        return "SND|IMMEDIATE_MOVE_CURSOR";
+    if (answer != "OK") {
+        rich.nav = nav;
+        rich.row = nav.row;
+        ++rich.view_version;
     }
-    if (HasKey(rich, "ADVANCE", code)) return "SND|PRIMARY_SELECT";
-    if (HasKey(rich, "BACK", code)) {
-        rich.open = false;
-        return "EXIT";
-    }
-    return "OK";
+    return answer;
 }
 
 }  // namespace rich_detail

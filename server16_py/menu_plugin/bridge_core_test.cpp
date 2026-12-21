@@ -4,7 +4,10 @@
 #include <cstdint>
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -12,6 +15,7 @@
 
 #include "bridge_arm.h"
 #include "bridge_core.h"
+#include "menu_model.h"
 #include "menu_protocol.h"
 #include "rich_font.h"
 #include "rich_hook.h"
@@ -682,9 +686,9 @@ std::string AskRich(FakeFiles& f, bridge::MenuState& s, bridge::RichState& rich,
 
 const char* const kRichOpen = "RICH|open|rich-1|UI_UP=38|UI_DOWN=40|ADVANCE=13|BACK=27";
 
-// opens a menu.txt that carries STYLE=rich
+// opens a menu.txt that carries STYLE=rich: one tab of three rows (R0..R2)
 void OpenRichMenu(FakeFiles& f, bridge::MenuState& s) {
-    f.files[kMenuTxt] = std::string("A=1\nSTYLE=rich") + '\x1e' + "C=3";
+    f.files[kMenuTxt] = std::string("A=1\nSTYLE=rich\nTABS=T\nROWS_T=R0|R1|R2") + '\x1e' + "C=3";
     Ask(f, s, "OPEN");
 }
 
@@ -933,18 +937,18 @@ static void TestRichKeys() {
     CHECK(r.row == 1 && r.last_key == 40 && r.last_tick_ms == 10);
     CHECK(AskRich(f, s, r, "KEY|40") == "SND|IMMEDIATE_MOVE_CURSOR");
     CHECK(r.row == 2);
-    CHECK(AskRich(f, s, r, "KEY|40") == "SND|IMMEDIATE_MOVE_CURSOR");  // clamped
+    CHECK(AskRich(f, s, r, "KEY|40") == "OK");  // clamped: no move, no sound
     CHECK(r.row == 2);
     CHECK(AskRich(f, s, r, "KEY|38") == "SND|IMMEDIATE_MOVE_CURSOR");
     CHECK(r.row == 1);
-    CHECK(AskRich(f, s, r, "KEY|13") == "SND|PRIMARY_SELECT");
+    CHECK(AskRich(f, s, r, "KEY|13") == "OK");  // A on a plain row: nothing (read only)
     CHECK(r.row == 1 && r.open);
     // a code shared by several names counts for any of them
     AskRich(f, s, r, "RICH|open|rich-1|UI_DOWN=7|ADVANCE=7");
     CHECK(AskRich(f, s, r, "KEY|7") == "SND|IMMEDIATE_MOVE_CURSOR");
     // up at the top stays at 0
     AskRich(f, s, r, kRichOpen);
-    CHECK(AskRich(f, s, r, "KEY|38") == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(AskRich(f, s, r, "KEY|38") == "OK");
     CHECK(r.row == 0);
 }
 
@@ -1216,6 +1220,226 @@ static void TestRenderUnknownLanguage() {
     CHECK(rich_tokens::Render("a{{{home~team:A}}}b", "eng") == "a{home}b");
 }
 
+// --- the Rich menu model (menu_model.h) and its read-only navigation (rich_core.h) --------------------------
+
+namespace {
+
+// golden/ next to this source (cl is given its full path, so __FILE__ is absolute); else from the working dir
+std::filesystem::path GoldenDir() {
+    const std::filesystem::path here = std::filesystem::path(__FILE__).parent_path() / "golden";
+    if (std::filesystem::is_directory(here)) return here;
+    return std::filesystem::path("server16_py") / "menu_plugin" / "golden";
+}
+
+std::string ReadBytes(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+// "#NAME=value" first lines of a golden view
+std::string Header(const std::string& view, const std::string& name) {
+    const std::string head = "#" + name + "=";
+    std::istringstream lines(view);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.compare(0, head.size(), head) == 0) return line.substr(head.size());
+    }
+    return std::string();
+}
+
+// a list tab (scope, two stadiums in scope 0, one in scope 1, a police row per stadium) and a plain tab
+const char* const kNavMenu =
+    "SOURCE=S\nSTAMP=T\nSTYLE=rich\nTABS=STADIUM|SCOREBOARD\n"
+    "ROWS_STADIUM=STADIUMSCOPE|STADIUM|STADIUMPOLICE\nPARENT_STADIUM=STADIUMSCOPE\nLIST_STADIUM=STADIUM\n"
+    "STADIUMSCOPE=Home|Tour\nSTADIUMSCOPE_SEL=0\nSTADIUM_LIST@0=Camp Nou|Wembley\nSTADIUM_LIST@1=San Siro\n"
+    "STADIUMPOLICE=1|2|3\nPARENT_STADIUMPOLICE=STADIUM\nSTADIUMPOLICE_SEL@0.Wembley=2\n"
+    "SCOREBOARD=Default|LaLiga\nSCOREBOARD_SEL=1";
+
+const char* const kNavOpen =
+    "RICH|open|rich-1|UI_UP=38|UI_DOWN=40|UI_LEFT=37|UI_RIGHT=39|ADVANCE=13|BACK=27|L1=100|R1=101|LANG=eng";
+
+menu_model::View ViewOf(const bridge::RichState& r) { return menu_model::Build(r.model, r.nav, r.lang); }
+
+}  // namespace
+
+static void TestModelGolden() {
+    const std::filesystem::path dir = GoldenDir();
+    int cases = 0;
+    std::error_code ec;
+    for (const auto& item : std::filesystem::directory_iterator(dir, ec)) {
+        const std::string file = item.path().filename().string();
+        const std::string suffix = ".menu.txt";
+        if (file.size() <= suffix.size() || file.compare(file.size() - suffix.size(), suffix.size(), suffix) != 0)
+            continue;
+        const std::string name = file.substr(0, file.size() - suffix.size());
+        const std::string want = ReadBytes(dir / (name + ".view.txt"));
+        CHECK(!want.empty());
+        const std::string lang = Header(want, "LANG");
+        const int tab = std::atoi(Header(want, "TAB").c_str());
+        const std::string got = menu_model::Dump(menu_model::Parse(ReadBytes(item.path())), lang, tab);
+        ++cases;
+        if (got != want) {
+            std::istringstream a(got), b(want);
+            std::string la, lb;
+            int line = 1;
+            while (true) {
+                const bool more_a = static_cast<bool>(std::getline(a, la));
+                const bool more_b = static_cast<bool>(std::getline(b, lb));
+                if (!more_a && !more_b) break;
+                if (!more_a) la = "<end>";
+                if (!more_b) lb = "<end>";
+                if (la != lb) {
+                    std::printf("golden %s line %d:\n  got:  %s\n  want: %s\n", name.c_str(), line, la.c_str(),
+                                lb.c_str());
+                    break;
+                }
+                ++line;
+            }
+        }
+        CHECK(got == want);
+    }
+    if (cases == 0) std::printf("golden: no *.menu.txt in %s (%s)\n", dir.string().c_str(), ec.message().c_str());
+    CHECK(cases >= 7);  // never pass on zero fixtures
+}
+
+static void TestModelBuildView() {
+    const menu_model::Model model = menu_model::Parse(kNavMenu);
+    menu_model::Nav nav;
+    menu_model::View v = menu_model::Build(model, nav, "eng");
+    CHECK(v.tabs.size() == 2 && v.current_tab == 0 && !v.in_entry && v.notice.empty());
+    // list view: scope, + Agregar, match, the two entries of scope 0
+    CHECK(v.rows.size() == 5);
+    CHECK(v.rows.size() == 5 && v.rows[0].name == "STADIUMSCOPE" && v.rows[0].value == "Home" && v.rows[0].selected);
+    CHECK(v.rows.size() == 5 && v.rows[1].name == "STADIUMADD" && v.rows[1].entry == -1);
+    CHECK(v.rows.size() == 5 && v.rows[3].label == "Camp Nou" && v.rows[3].entry == 0 && !v.rows[3].selected);
+    CHECK(v.rows.size() == 5 && v.rows[4].label == "Wembley" && v.rows[4].entry == 1);
+    CHECK(v.rows.size() == 5 && v.rows[4].desc == "Pulsa A para cambiarlo.\nSTADIUMPOLICE: 3. \nDatos de la app (S, T)");
+    nav.in_entry = true;
+    nav.entry = 1;
+    nav.row = 1;
+    const menu_model::View e = menu_model::Build(model, nav, "eng");
+    CHECK(e.in_entry && e.entry == 1);
+    CHECK(e.rows.size() == 4);  // the stadium, its police, Quitar, Guardar
+    CHECK(e.rows.size() == 4 && e.rows[0].value == "Wembley" && e.rows[1].value == "3" && e.rows[1].selected);
+    CHECK(e.version != v.version);
+    nav.entry = 7;  // not in the list: the list view
+    CHECK(!menu_model::Build(model, nav, "eng").in_entry);
+    nav = menu_model::Nav();
+    nav.tab = 9;  // clamped
+    const menu_model::View s = menu_model::Build(model, nav, "eng");
+    CHECK(s.current_tab == 1 && s.rows.size() == 1 && s.rows[0].value == "LaLiga");
+    CHECK(menu_model::Build(model, nav, "eng").version == s.version);  // same view, same version
+    // no tab: the notice, no rows
+    const menu_model::View none = menu_model::Build(menu_model::Parse("TABS="), menu_model::Nav(), "spa");
+    CHECK(none.tabs.empty() && none.rows.empty());
+    CHECK(none.notice == "Sin datos de la app: valores de ejemplo. Abre el CG Server 16 y vuelve a entrar.");
+}
+
+static void TestRichNavKeys() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    f.files[kMenuTxt] = kNavMenu;
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    int version = r.view_version;
+    CHECK(AskRich(f, s, r, "KEY|38") == "OK");  // up at the top: no move, no sound
+    CHECK(r.nav.row == 0 && r.view_version == version);
+    CHECK(AskRich(f, s, r, "KEY|40") == "SND|IMMEDIATE_MOVE_CURSOR");
+    CHECK(r.nav.row == 1 && r.row == 1 && r.view_version != version);
+    CHECK(AskRich(f, s, r, "KEY|13") == "OK");  // A on "+ Agregar": the picker is phase 3
+    CHECK(!r.nav.in_entry);
+    AskRich(f, s, r, "KEY|40");
+    AskRich(f, s, r, "KEY|40");
+    AskRich(f, s, r, "KEY|40");
+    CHECK(r.nav.row == 4);
+    version = r.view_version;
+    CHECK(AskRich(f, s, r, "KEY|40") == "OK");  // clamped at the last row
+    CHECK(r.nav.row == 4 && r.view_version == version);
+    CHECK(AskRich(f, s, r, "KEY|37") == "OK");  // left / right: nothing in phase 2
+    CHECK(AskRich(f, s, r, "KEY|39") == "OK");
+    CHECK(r.view_version == version);
+    // A on entry 1 (Wembley): its rows, on the first asset
+    CHECK(AskRich(f, s, r, "KEY|13") == "SND|PRIMARY_SELECT");
+    CHECK(r.nav.in_entry && r.nav.entry == 1 && r.nav.row == 1 && r.view_version != version);
+    CHECK(ViewOf(r).rows.size() == 4 && ViewOf(r).rows[0].value == "Wembley");
+    CHECK(AskRich(f, s, r, "KEY|13") == "OK");  // A inside the entry: nothing
+    CHECK(AskRich(f, s, r, "KEY|39") == "OK");
+    // B inside the entry: back to the list, on that entry
+    CHECK(AskRich(f, s, r, "KEY|27") == "SND|CANCEL");
+    CHECK(r.open && !r.nav.in_entry && r.nav.row == 4);
+    // R1 / L1: next / previous tab, wrapping, row 0, out of an entry
+    AskRich(f, s, r, "KEY|13");
+    CHECK(r.nav.in_entry);
+    CHECK(AskRich(f, s, r, "KEY|101") == "SND|TOGGLE_UPDATE");
+    CHECK(r.nav.tab == 1 && r.nav.row == 0 && !r.nav.in_entry);
+    CHECK(ViewOf(r).current_tab == 1 && ViewOf(r).rows[0].value == "LaLiga");
+    CHECK(AskRich(f, s, r, "KEY|101") == "SND|TOGGLE_UPDATE");
+    CHECK(r.nav.tab == 0);
+    CHECK(AskRich(f, s, r, "KEY|100") == "SND|TOGGLE_UPDATE");
+    CHECK(r.nav.tab == 1);
+    CHECK(AskRich(f, s, r, "KEY|100") == "SND|TOGGLE_UPDATE");
+    CHECK(r.nav.tab == 0);
+    // B outside an entry: leave
+    CHECK(AskRich(f, s, r, "KEY|27") == "EXIT");
+    CHECK(!r.open);
+    // one tab: L1 / R1 do nothing (the shell toggles only with more than one tab)
+    f.files[kMenuTxt] = "STYLE=rich\nTABS=T\nT=a|b";
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    CHECK(AskRich(f, s, r, "KEY|101") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|40") == "OK");  // one row
+    // no tab at all: keys move nothing, B leaves
+    f.files[kMenuTxt] = "STYLE=rich\nTABS=";
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    CHECK(AskRich(f, s, r, "KEY|40") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|13") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|101") == "OK");
+    CHECK(AskRich(f, s, r, "KEY|27") == "EXIT");
+}
+
+// Review focus 5: the app rewrites menu.txt while the menu is open: the open menu keeps its model; the next open
+// reads the new one.
+static void TestRichModelKeptWhileOpen() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    f.files[kMenuTxt] = "STYLE=rich\nTABS=T\nT=old|x";
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    CHECK(ViewOf(r).rows.size() == 1 && ViewOf(r).rows[0].value == "old");
+    f.files[kMenuTxt] = "STYLE=rich\nTABS=T\nT=new|y";
+    Ask(f, s, "OPEN");  // the bridge now serves the new text
+    CHECK(AskRich(f, s, r, "KEY|40") == "OK");
+    CHECK(ViewOf(r).rows.size() == 1 && ViewOf(r).rows[0].value == "old");
+    CHECK(AskRich(f, s, r, "RICH|close") == "OK");
+    CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
+    CHECK(ViewOf(r).rows.size() == 1 && ViewOf(r).rows[0].value == "new");
+}
+
+static void TestRichOpenReadsLangAndTabKeys() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    f.files[kMenuTxt] = std::string(kNavMenu) + "\nTAB_STADIUM={{tab_stadium}}";
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, "RICH|open|rich-1|UI_UP=38|L1=4|R1=5|LANG=spa") == "RICH|on");
+    CHECK(r.l1 == 4 && r.r1 == 5 && r.lang == "spa");
+    CHECK(r.keys["L1"] == 4 && r.keys["R1"] == 5 && r.keys.count("LANG") == 0);
+    CHECK(ViewOf(r).tabs.size() == 2 && ViewOf(r).tabs[0] == "Estadio");
+    CHECK(AskRich(f, s, r, "KEY|5") == "SND|TOGGLE_UPDATE");
+    // an older host: no tab keys, no language (the data's LANG, else English tokens)
+    CHECK(AskRich(f, s, r, kRichOpen) == "RICH|on");
+    CHECK(r.l1 == -1 && r.r1 == -1 && r.lang.empty() && r.nav.tab == 0);
+    CHECK(ViewOf(r).tabs.size() == 2 && ViewOf(r).tabs[0] == "Stadium");
+    CHECK(AskRich(f, s, r, "KEY|5") == "OK");
+}
+
 int main() {
     TestRenderVectors();
     TestTextsFind();
@@ -1258,6 +1482,11 @@ int main() {
     TestRichOtherProtocol();
     TestRichShownOnlyAfterFirstTick();
     TestRichNoFramesAnswersOff();
+    TestModelGolden();
+    TestModelBuildView();
+    TestRichNavKeys();
+    TestRichModelKeptWhileOpen();
+    TestRichOpenReadsLangAndTabKeys();
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();
     TestThemeFromPixelUnknownFormat();
