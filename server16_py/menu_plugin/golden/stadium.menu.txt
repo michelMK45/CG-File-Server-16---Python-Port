@@ -5,7 +5,7 @@ STADIUMSCOPE={{home~team:FC Barcelona}}|{{tour~id:12}}
 STADIUMPOLICE=1|2|3|4|5|6|7|8|9|10
 STADIUMPITCH=0|1|2
 STADIUMNET={{none}}|Red|Blue
-STADIUMSCOPE_SEL=0
+STADIUMSCOPE_SEL=1
 LANG=spa
 STYLE=rich
 INFO={{info~source:CG Server 16~stamp:2026-11-10 22:00:00}}
@@ -58,10 +58,16 @@ LIST_STADIUM=STADIUM
 STADIUM_LIST@0=Camp Nou|Wembley
 IMG_STADIUMLIST@0=cgfs16/img/std/camp_nou.dds|cgfs16/img/std/wembley.dds
 STADIUMMATCH_SEL@0=2
-STADIUM_LIST@1=
+STADIUM_LIST@1=San Siro|Anfield|Maracanã
+IMG_STADIUMLIST@1=cgfs16/img/std/san_siro.dds||cgfs16/img/std/maracana.dds
+STADIUMMATCH_SEL@1=2
 STADIUMPITCH_SEL@0.Camp Nou=1
 STADIUMNET_SEL@0.Camp Nou=2
 STADIUMPOLICE_SEL@0.Wembley=6
+STADIUMPOLICE_SEL@1.San Siro=8
+STADIUMPITCH_SEL@1.San Siro=2
+STADIUMNET_SEL@1.San Siro=1
+STADIUMPOLICE_SEL@1.Anfield=1
 TABS=STADIUMG	*	Todos	3
 G	ARG	Argentina	1
 G	ESP	España	2

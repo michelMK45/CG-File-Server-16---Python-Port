@@ -2,22 +2,24 @@
 #TAB=4
 TABS=球場|記分板|電視台標誌|影片|球衣
 TAB=4
-ROW|0|STADIUMSCOPE|指派給|主隊 (FC Barcelona)|球場指派給誰，與疊加介面 (F12) 相同：主隊、輪次或賽事。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMSCOPE|指派給|賽事 (12)|球場指派給誰，與疊加介面 (F12) 相同：主隊、輪次或賽事。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|
 ROW|0|STADIUMADD|+ 新增球場||按 A 選擇球場及其資源並加入清單。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|
-ROW|0|STADIUMMATCH|比賽球場|Wembley|此指派的所有比賽使用清單中的哪一個 (會保存直到你更改)。選擇器/隨機：照常，依應用程式設定使用疊加介面的選擇器或隨機一個。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/wembley.dds
-ROW|0|STADIUMENTRY0|Camp Nou||已指派。按 A 變更其資源。\n警察: 4. 草皮圖案: 1. 球網顏色: Blue. \n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/camp_nou.dds
-ROW|0|STADIUMENTRY1|Wembley||已指派。按 A 變更其資源。\n警察: 7. 草皮圖案: 0. 球網顏色: 無 (球場本身的). \n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/wembley.dds
+ROW|0|STADIUMMATCH|比賽球場|Anfield|此指派的所有比賽使用清單中的哪一個 (會保存直到你更改)。選擇器/隨機：照常，依應用程式設定使用疊加介面的選擇器或隨機一個。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY0|San Siro||已指派。按 A 變更其資源。\n警察: 9. 草皮圖案: 2. 球網顏色: Red. \n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+ROW|0|STADIUMENTRY1|Anfield||已指派。按 A 變更其資源。\n警察: 2. 草皮圖案: 0. 球網顏色: 無 (球場本身的). \n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY2|Maracanã||已指派。按 A 變更其資源。\n警察: 4. 草皮圖案: 0. 球網顏色: 無 (球場本身的). \n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/maracana.dds
 ROW|1|SCOREBOARDSCOPE|指派給|賽事 (12)|指派給誰，與疊加介面 (F12) 相同：主隊、打吡、預設 / 友誼賽、輪次或賽事。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/placeholder.dds
 ROW|1|SCOREBOARD|記分板|UCL 2016|該指派的記分板。預設：移除指派。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/placeholder.dds
 ROW|2|TVLOGO|電視台標誌 · 預設 / 友誼賽|DAZN|該指派的電視台標誌。預設：移除指派。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|
 ROW|3|MOVIES|影片 · 主隊 (FC Barcelona)|Pack A|該指派的開場與結尾影片 (MoviesGBD)；預覽為無聲播放。預設：移除指派。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/movie/Pack A.dds
 ROW|4|KITS|主隊 · FC Barcelona|Classic 1999|在應用中保存的球衣組合（Kits > Team）。更改在比賽載入時生效。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/kit/241_1.dds
 ROW|4|KITSAWAY|客隊 · Real Madrid|原始球衣|此球隊還沒有組合：請在應用中建立（Kits > Team）。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/kit/placeholder.dds
-ENTRY|0|0|Camp Nou
-ENTRY|0|1|Wembley
-EROW|0|STADIUM|球場|Camp Nou|儲存時加入清單的球場。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/camp_nou.dds
-EROW|0|STADIUMPOLICE|警察|4|球場的警察等級 (1-10)。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/camp_nou.dds
-EROW|0|STADIUMPITCH|草皮圖案|1|草皮修剪圖案 (FSW/PitchMowPattern)。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/pitch/1.dds
-EROW|0|STADIUMNET|球網顏色|Blue|球門網的顏色 (FSW/Nets)。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/camp_nou.dds
+ENTRY|0|0|San Siro
+ENTRY|0|1|Anfield
+ENTRY|0|2|Maracanã
+EROW|0|STADIUM|球場|San Siro|儲存時加入清單的球場。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+EROW|0|STADIUMPOLICE|警察|9|球場的警察等級 (1-10)。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+EROW|0|STADIUMPITCH|草皮圖案|2|草皮修剪圖案 (FSW/PitchMowPattern)。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/pitch/2.dds
+EROW|0|STADIUMNET|球網顏色|Red|球門網的顏色 (FSW/Nets)。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
 EROW|0|STADIUMDEL|移除||按 A 將其從此指派的清單中移除 (其資源保留)。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|
 EROW|0|STADIUMSAVE|儲存||按 A 儲存至清單。返回：不儲存並返回。\n應用程式資料 (CG Server 16, 2026-11-10 22:00:00)|
