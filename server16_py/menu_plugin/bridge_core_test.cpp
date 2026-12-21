@@ -1568,6 +1568,65 @@ static void TestRichViewWindowInList() {
     CHECK(!r.nav.in_entry && r.nav.row == 30 && WindowSound(r.view, 30));
 }
 
+namespace {
+
+bool SameRow(const menu_model::ViewRow& a, const menu_model::ViewRow& b) {
+    return a.name == b.name && a.label == b.label && a.value == b.value && a.desc == b.desc && a.image == b.image &&
+           a.selected == b.selected && a.entry == b.entry;
+}
+
+bool SameView(const menu_model::View& a, const menu_model::View& b) {
+    if (a.tabs != b.tabs || a.current_tab != b.current_tab || a.in_entry != b.in_entry || a.entry != b.entry ||
+        a.first_visible != b.first_visible || a.total_rows != b.total_rows || a.selected_row != b.selected_row ||
+        a.notice != b.notice || a.version != b.version || a.rows.size() != b.rows.size())
+        return false;
+    for (size_t i = 0; i < a.rows.size(); ++i) {
+        if (!SameRow(a.rows[i], b.rows[i])) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+// Make runs once per open and every view is built from that Prepared: opening an entry (which changes rows) must not
+// leak into the views built after it from the same Prepared.
+static void TestPreparedReuseEqualsFreshBuild() {
+    struct Step {
+        int tab, row, first, entry;  // entry < 0: not opened
+    };
+    const Step steps[] = {
+        {0, 0, 0, -1}, {1, 0, 0, -1},  {0, 3, 0, -1}, {0, 1, 0, 0},  {0, 2, 0, 5},   {0, 0, 0, 0},
+        {0, 40, 10, -1}, {1, 0, 0, -1}, {0, 1, 0, 63}, {0, 0, 0, 2}, {0, 4, 0, -1},  {0, 0, 0, -1},
+    };
+    for (const char* name : {"big", "stadium"}) {
+        const std::filesystem::path dir = GoldenDir();
+        const std::string want = ReadBytes(dir / (std::string(name) + ".view.txt"));
+        const std::string lang = Header(want, "LANG");
+        const menu_model::Model model = menu_model::Parse(ReadBytes(dir / (std::string(name) + ".menu.txt")));
+        const menu_model::Prepared prepared = menu_model::Prepare(model, lang);
+        int opened = 0;
+        for (int round = 0; round < 2; ++round) {
+            for (const Step& st : steps) {
+                menu_model::Nav nav;
+                nav.tab = st.tab;
+                nav.row = st.row;
+                nav.first_visible = st.first;
+                nav.in_entry = st.entry >= 0;
+                nav.entry = st.entry >= 0 ? st.entry : 0;
+                for (const bool windowed : {true, false}) {
+                    const menu_model::View reused = menu_model::BuildFrom(prepared, nav, windowed);
+                    const menu_model::View fresh = menu_model::BuildFrom(menu_model::Prepare(model, lang), nav, windowed);
+                    if (!SameView(reused, fresh)) std::printf("prepared reuse %s differs (tab %d entry %d)\n", name, st.tab, st.entry);
+                    CHECK(SameView(reused, fresh));
+                    if (windowed) CHECK(SameView(reused, menu_model::Build(model, nav, lang)));
+                    if (reused.in_entry) ++opened;
+                }
+            }
+        }
+        CHECK(opened >= 4);  // entries really were opened (stadium has 3 entries, big has 64)
+    }
+}
+
 static void TestRichViewNoData() {
     FakeFiles f;
     bridge::MenuState s;
@@ -1648,6 +1707,7 @@ int main() {
     TestRichOpenReadsLangAndTabKeys();
     TestRichViewWindowAroundSelection();
     TestRichViewWindowInList();
+    TestPreparedReuseEqualsFreshBuild();
     TestRichViewNoData();
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();

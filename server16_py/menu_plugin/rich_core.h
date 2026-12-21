@@ -68,7 +68,9 @@ struct RichState {
     menu_model::Model model;           // the menu text of the bridge's OPEN, parsed at RICH|open (kept while open)
     menu_model::Prepared prepared;     // the model in the open's language, made once per open (read only while open)
     menu_model::Nav nav;
-    menu_model::View view;             // the snapshot the renderer copies: built here (Open / Key), never at Present
+    menu_model::View view;             // the snapshot the renderer copies: built here (Open / Key), never at Present.
+                                       // Valid only while `open`: after close / EXIT / OFF / a refused open it is stale,
+                                       // so the renderer gates on RichShouldDraw before using it
     std::string lang;                  // LANG= of RICH|open (the host's language); empty: none sent
     int l1 = -1, r1 = -1;              // L1= / R1= of RICH|open; -1: not sent (an older host)
     int view_version = 0;              // changes whenever `view` was rebuilt (open, a key that changed something)

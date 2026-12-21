@@ -56,8 +56,9 @@ struct ViewRow {
     std::string value;  // labels()[current]; empty for rows without a value ("+ Agregar", entries)
     std::string desc;   // row.description(): its text, '\n', the data's INFO
     std::string image;  // clip.imageOf (relative to data/ui; empty: the logo / none)
-    bool selected = false;
-    int entry = -1;     // a list tab's entry row in its list: the entry's position (ADVANCE opens it)
+    bool selected = false;  // marks rows[selected_row - first_visible] of the View (window-relative)
+    int entry = -1;     // a list tab's entry row in its list: the entry's position in the list (ADVANCE opens it);
+                        // not relative to the window; -1 for any other row
 };
 
 // rows the panel shows at once; a longer list is windowed around the selection
@@ -71,7 +72,7 @@ struct View {
     std::vector<ViewRow> rows;      // the window: at most kVisibleRows of the total_rows, from first_visible
     int first_visible = 0;          // position (in all the rows) of rows[0]
     int total_rows = 0;             // all the rows of the tab (or entry)
-    int selected_row = 0;           // position of the selected row in all the rows
+    int selected_row = 0;           // position of the selected row in ALL the rows (absolute, not window-relative)
     std::string notice;             // the data has no tabs: what to say instead (no rows then)
     std::uint64_t version = 0;      // a hash of everything above: changes whenever anything shown changes
 };
