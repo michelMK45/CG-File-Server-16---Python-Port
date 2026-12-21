@@ -13,14 +13,18 @@
 //   - Every frame: RichShouldDraw on a snapshot of RichState taken with TryEnterCriticalSection (the Present
 //     thread never waits for CGFS16Call; a busy lock reuses the previous snapshot). False: nothing else happens
 //     (no RmlUi Update/Render, no state swap).
+//   - The view: SyncShared copies RichState::view (built on FIFA's Apt thread by rich_core, never here) only
+//     while RichShouldDraw holds and only when view_version changed since the last copy.
 //   - Drawing frames: the first one after the panel appears (the host's first RICH|tick, rich_core `shown`)
-//     samples two backbuffer texels for the theme, and again once kThemeResampleMs later; the
-//     document is updated only when row / key / size / theme changed; Update + Render run inside the plugin's own
+//     samples two backbuffer texels for the theme, and again once kThemeResampleMs later; the document
+//     (rich_rml::BuildDocument: tab strip, rows, image box, description) is rebuilt only when the copied view's
+//     version, the theme or the backbuffer size changed; Update + Render run inside the plugin's own
 //     ID3DDeviceContextState (ui_pipeline_state.h), so FIFA's whole D3D11 state is parked and comes back as it
 //     was. Everything runs inside __try/__except with HRESULT checks: an exception, a failed HRESULT, a device
 //     change or a runtime without ID3DDeviceContextState marks the renderer failed (logged once) and FIFA's
 //     native menu takes over through the bridge (RICH|off / KEY -> OFF).
-// Logging: one-time lines only ("[Rich] hook ...", "[Rich] font ...", "[Rich] theme ...", failures).
+// Logging: one-time lines only ("[Rich] hook ...", "[Rich] font ...", "[Rich] theme ...", "[Rich] document built
+// in ..." for the first rebuild, failures).
 
 #include "rich_render.h"
 
@@ -28,7 +32,6 @@
 #include <dxgi.h>
 
 #include <algorithm>
-#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -38,6 +41,7 @@
 #include "../d3d_overlay/ui_pipeline_state.h"
 #include "rich_font.h"
 #include "rich_hook.h"
+#include "rich_rml.h"
 #include "rich_rml_dx11.h"
 #include "rich_theme.h"
 
@@ -47,31 +51,10 @@ namespace {
 using PresentFn = HRESULT(WINAPI*)(IDXGISwapChain*, UINT, UINT);
 constexpr int kPresentSlot = 8;
 
-// Panel rect as fractions of the backbuffer: a first guess, to be adjusted from a live screenshot.
-constexpr float kPanelLeft = 0.06f, kPanelTop = 0.17f, kPanelRight = 0.94f, kPanelBottom = 0.86f;
 // Theme texels as fractions of the backbuffer: FIFA's header strip and the middle of its panel.
 constexpr float kHeaderX = 0.50f, kHeaderY = 0.06f, kPanelX = 0.50f, kPanelY = 0.50f;
-constexpr float kFontPxPerHeight = 0.030f;  // body font size = backbuffer height x this
 // FIFA may still be fading the R3 screen in at the first drawn frame: the theme is sampled once more after this.
 constexpr unsigned long long kThemeResampleMs = 500;
-
-constexpr const char kDocument[] = R"(<rml>
-<head>
-<style>
-body { display: block; position: absolute; font-family: rich; font-weight: normal; }
-div { display: block; }
-#header { padding: 0.5em 1em; font-size: 1.35em; }
-#rows { padding: 0.8em 1em; }
-.row { padding: 0.4em 0.8em; margin-bottom: 0.25em; }
-#footer { position: absolute; left: 0; right: 0; bottom: 0; padding: 0.5em 1em; font-size: 0.8em; }
-</style>
-</head>
-<body id="panel">
-<div id="header">CG Server 16</div>
-<div id="rows"><div class="row" id="row0">Marcador</div><div class="row" id="row1">Logo TV</div><div class="row" id="row2">Estadio</div></div>
-<div id="footer">key 0</div>
-</body>
-</rml>)";
 
 // ---- shared with the host ---------------------------------------------------------------------------------
 
@@ -95,19 +78,18 @@ bool g_publish_ready = false, g_publish_failed = false;  // waiting for the menu
 
 struct Snapshot {
     bool draw = false;
-    int row = 0;
-    int last_key = 0;
 };
 Snapshot g_snap;
+// RichState::view as last copied by SyncShared (only while drawing, only when view_version changed).
+menu_model::View g_view;
+int g_view_version = 0;
+bool g_have_view = false;
 
 ID3D11Device* g_dev = nullptr;  // FIFA's native device, one reference kept for the session
 Rml::RenderInterface* g_ri = nullptr;
 Rml::SystemInterface* g_si = nullptr;
 Rml::Context* g_ctx = nullptr;
 Rml::ElementDocument* g_doc = nullptr;
-Rml::Element* g_header = nullptr;
-Rml::Element* g_rows[bridge::kRichRows] = {};
-Rml::Element* g_footer = nullptr;
 std::vector<unsigned char> g_font;           // RmlUi keeps pointing into it: never freed
 std::vector<unsigned char> g_font_fallback;  // segoeui.ttf when RmlUi rejects the game font; never freed
 cgfs16::UiPipelineState g_ui;
@@ -116,8 +98,10 @@ bool g_was_drawing = false;
 bool g_theme_resampled = false;               // second sample, kThemeResampleMs after the first drawn frame
 unsigned long long g_first_draw_ms = 0;
 rich_theme::Theme g_theme = rich_theme::Default();
-int g_shown_row = -1;
-int g_shown_key = INT_MIN;
+bool g_theme_dirty = false;    // sampled since the document was built
+bool g_doc_has_view = false;   // false: the document is init's empty one
+int g_doc_version = 0;         // g_view_version the document was built from
+bool g_logged_build = false;   // "[Rich] document built in" logged
 int g_vp_w = 0, g_vp_h = 0;
 
 // ---- helpers ------------------------------------------------------------------------------------------------
@@ -132,16 +116,6 @@ struct ComRef {
         if (p) p->Release();
     }
 };
-
-std::string Hex(rich_theme::Rgb c) {
-    char buf[8];
-    std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", c.r, c.g, c.b);
-    return buf;
-}
-
-rich_theme::Rgb TextOn(rich_theme::Rgb background) {
-    return rich_theme::detail::Luminance(background) > 0.6 ? rich_theme::Rgb{0, 0, 0} : rich_theme::Rgb{255, 255, 255};
-}
 
 bool ReadFile(const std::wstring& path, std::vector<unsigned char>* out) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -169,8 +143,15 @@ void SyncShared() {
     if (g_publish_failed) g_state->failed = true;
     g_publish_ready = g_publish_failed = false;
     g_snap.draw = g_init == Init::Ready && bridge::RichShouldDraw(*g_state, now);
-    g_snap.row = g_state->row;
-    g_snap.last_key = g_state->last_key;
+    // the view is valid only while drawing; copied when it changed (a copy that cannot allocate keeps the old one)
+    if (g_snap.draw && (!g_have_view || g_state->view_version != g_view_version)) {
+        try {
+            g_view = g_state->view;
+            g_view_version = g_state->view_version;
+            g_have_view = true;
+        } catch (...) {
+        }
+    }
     LeaveCriticalSection(g_lock);
 }
 
@@ -200,41 +181,25 @@ HRESULT NativeDeviceContext(IDXGISwapChain* sc, ID3D11Device** dev, ID3D11Device
 
 // ---- document -----------------------------------------------------------------------------------------------
 
-void ApplyTheme() {
-    g_doc->SetProperty("background-color", Hex(g_theme.panel));
-    g_doc->SetProperty("color", Hex(g_theme.text));
-    g_header->SetProperty("background-color", Hex(g_theme.header));
-    g_header->SetProperty("color", Hex(TextOn(g_theme.header)));
-    g_footer->SetProperty("color", Hex(g_theme.text));
-    g_shown_row = -1;  // row colours follow the theme
-}
-
-void ApplyRow(int row) {
-    for (int i = 0; i < bridge::kRichRows; ++i) {
-        const bool on = i == row;
-        g_rows[i]->SetProperty("background-color", on ? Hex(g_theme.highlight) : std::string("transparent"));
-        g_rows[i]->SetProperty("color", Hex(on ? TextOn(g_theme.highlight) : g_theme.text));
-    }
-    g_shown_row = row;
-}
-
-void ApplyLayout(int w, int h) {
-    const int left = static_cast<int>(w * kPanelLeft), top = static_cast<int>(h * kPanelTop);
-    const int right = static_cast<int>(w * kPanelRight), bottom = static_cast<int>(h * kPanelBottom);
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%dpx", left);
-    g_doc->SetProperty("left", buf);
-    std::snprintf(buf, sizeof(buf), "%dpx", top);
-    g_doc->SetProperty("top", buf);
-    std::snprintf(buf, sizeof(buf), "%dpx", right - left);
-    g_doc->SetProperty("width", buf);
-    std::snprintf(buf, sizeof(buf), "%dpx", bottom - top);
-    g_doc->SetProperty("height", buf);
-    std::snprintf(buf, sizeof(buf), "%.1fpx", h * kFontPxPerHeight);
-    g_doc->SetProperty("font-size", buf);
+// The context follows the backbuffer; the panel rect is logged (the document itself is built for w x h).
+void ApplySize(int w, int h) {
+    g_ctx->SetDimensions(Rml::Vector2i(w, h));
     g_vp_w = w;
     g_vp_h = h;
-    Log("[Rich] panel rect %d,%d-%d,%d on backbuffer %dx%d", left, top, right, bottom, w, h);
+    const rich_rml::Rect r = rich_rml::PanelRect(w, h);
+    Log("[Rich] panel rect %d,%d-%d,%d on backbuffer %dx%d", r.left, r.top, r.right, r.bottom, w, h);
+}
+
+// Replaces the document with rich_rml::BuildDocument of `view` (the old one is closed: RmlUi removes it at the next
+// Update). False: RmlUi returned no document (the caller fails the renderer).
+bool LoadDocument(const menu_model::View& view, int w, int h) {
+    const std::string text = rich_rml::BuildDocument(view, g_theme, w, h);
+    Rml::ElementDocument* doc = g_ctx->LoadDocumentFromMemory(text, "[rich panel]");
+    if (!doc) return false;
+    if (g_doc) g_doc->Close();
+    g_doc = doc;
+    g_doc->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+    return true;
 }
 
 // ---- init (first hooked frame) ------------------------------------------------------------------------------
@@ -313,26 +278,14 @@ const char* InitRml(IDXGISwapChain* sc, HRESULT* hr) {
         *hr = E_FAIL;
         return "Rml::CreateContext";
     }
-    g_doc = g_ctx->LoadDocumentFromMemory(kDocument, "[rich panel]");
-    if (!g_doc) {
+    // an empty view (tab strip only): proves RmlUi takes our documents before anything is drawn; the first drawn
+    // frame replaces it with the copied view's
+    ApplySize(w, h);
+    if (!LoadDocument(menu_model::View(), w, h)) {
         *hr = E_FAIL;
         return "LoadDocumentFromMemory";
     }
-    g_header = g_doc->GetElementById("header");
-    g_footer = g_doc->GetElementById("footer");
-    for (int i = 0; i < bridge::kRichRows; ++i) {
-        char id[8];
-        std::snprintf(id, sizeof(id), "row%d", i);
-        g_rows[i] = g_doc->GetElementById(id);
-        if (!g_rows[i]) g_header = nullptr;
-    }
-    if (!g_header || !g_footer) {
-        *hr = E_FAIL;
-        return "document elements";
-    }
-    ApplyTheme();
-    ApplyLayout(w, h);
-    g_doc->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+    g_doc_has_view = false;
     Log("[Rich] renderer ready: RmlUi on FIFA's device %p, backbuffer %dx%d fmt=%d", static_cast<void*>(dev), w, h,
         static_cast<int>(scd.BufferDesc.Format));
     return nullptr;
@@ -379,9 +332,9 @@ HRESULT SampleTheme(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D
         ctx->Unmap(staging.p, 0);
     }
     g_theme = rich_theme::FromPixels(fmt, px, px + 4);
-    Log("[Rich] theme fmt=%d header=%s panel=%s sampled=%d", static_cast<int>(fmt), Hex(g_theme.header).c_str(),
-        Hex(g_theme.panel).c_str(), g_theme.sampled ? 1 : 0);
-    ApplyTheme();
+    Log("[Rich] theme fmt=%d header=%s panel=%s sampled=%d", static_cast<int>(fmt),
+        rich_rml::Hex(g_theme.header).c_str(), rich_rml::Hex(g_theme.panel).c_str(), g_theme.sampled ? 1 : 0);
+    g_theme_dirty = true;  // the document's colours follow the theme
     return S_OK;
 }
 
@@ -393,7 +346,7 @@ struct FrameGuard {  // runs on return and on SEH unwinding (/EHa)
     }
 };
 
-const char* DrawFrame(IDXGISwapChain* sc, const Snapshot& snap, HRESULT* hr) {
+const char* DrawFrame(IDXGISwapChain* sc, HRESULT* hr) {
     ComRef<ID3D11Device> dev;
     ComRef<ID3D11DeviceContext> ctx;
     *hr = NativeDeviceContext(sc, &dev.p, &ctx.p);
@@ -424,16 +377,26 @@ const char* DrawFrame(IDXGISwapChain* sc, const Snapshot& snap, HRESULT* hr) {
     FrameGuard guard;
     BeginFrame(g_ri, dev.p, ctx.p, static_cast<float>(w), static_cast<float>(h));
     guard.began = true;
-    if (w != g_vp_w || h != g_vp_h) {
-        g_ctx->SetDimensions(Rml::Vector2i(w, h));
-        ApplyLayout(w, h);
-    }
-    if (snap.row != g_shown_row) ApplyRow(snap.row);
-    if (snap.last_key != g_shown_key) {
-        char text[32];
-        std::snprintf(text, sizeof(text), "key %d", snap.last_key);
-        g_footer->SetInnerRML(text);
-        g_shown_key = snap.last_key;
+    const bool resized = w != g_vp_w || h != g_vp_h;
+    if (resized) ApplySize(w, h);
+    if (g_have_view && (resized || g_theme_dirty || !g_doc_has_view || g_doc_version != g_view_version)) {
+        LARGE_INTEGER t0{}, t1{}, freq{};
+        QueryPerformanceCounter(&t0);
+        if (!LoadDocument(g_view, w, h)) {
+            *hr = E_FAIL;
+            return "LoadDocumentFromMemory (view)";
+        }
+        QueryPerformanceCounter(&t1);
+        g_doc_has_view = true;
+        g_doc_version = g_view_version;
+        g_theme_dirty = false;
+        if (!g_logged_build) {
+            g_logged_build = true;
+            QueryPerformanceFrequency(&freq);
+            Log("[Rich] document built in %.1f ms (%d rows, version %d)",
+                freq.QuadPart ? (t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart) : 0.0,
+                static_cast<int>(g_view.rows.size()), g_view_version);
+        }
     }
     g_ctx->Update();
 
@@ -465,9 +428,9 @@ DWORD SehInit(IDXGISwapChain* sc, const char** where, HRESULT* hr) {
     return 0;
 }
 
-DWORD SehDraw(IDXGISwapChain* sc, const Snapshot* snap, const char** where, HRESULT* hr) {
+DWORD SehDraw(IDXGISwapChain* sc, const char** where, HRESULT* hr) {
     __try {
-        *where = DrawFrame(sc, *snap, hr);
+        *where = DrawFrame(sc, hr);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *where = "draw";
         return GetExceptionCode();
@@ -500,7 +463,7 @@ void Frame(IDXGISwapChain* sc) {
         } else {
             const char* where = nullptr;
             HRESULT hr = S_OK;
-            const DWORD code = SehDraw(sc, &g_snap, &where, &hr);
+            const DWORD code = SehDraw(sc, &where, &hr);
             if (code || where) {
                 Fail(where ? where : "draw", code, hr);
                 SyncShared();  // publish failed now if the lock is free

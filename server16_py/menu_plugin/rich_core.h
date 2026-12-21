@@ -55,12 +55,11 @@ namespace bridge {
 constexpr const char* kRichProtocol = "rich-1";
 constexpr unsigned long long kRichTickTimeoutMs = 2000;  // the host ticks every ~500 ms; silence = menu gone
 constexpr unsigned long long kRichFrameTimeoutMs = 500;  // FIFA presents every ~16 ms; silence = hook not reached
-constexpr int kRichRows = 3;  // rows of the phase-1 demo panel (rich_render.cpp)
 
 struct RichState {
     bool open = false, failed = false, renderer_ready = false;
-    int row = 0;                       // the highlighted row (nav.row; the phase-1 panel highlights demo row 0..2)
-    int last_key = 0;                  // shown on the panel
+    int row = 0;                       // the highlighted row (nav.row; the panel draws `view`, not this)
+    int last_key = 0;                  // the last KEY code (not drawn)
     unsigned long long last_tick_ms = 0;
     bool shown = false;                    // false from RICH|open until the host's first RICH|tick
     unsigned long long last_frame_ms = 0;  // last hooked Present (renderer, every frame)

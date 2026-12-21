@@ -19,6 +19,7 @@
 #include "menu_protocol.h"
 #include "rich_font.h"
 #include "rich_hook.h"
+#include "rich_rml.h"
 #include "rich_texts.h"
 #include "rich_theme.h"
 #include "rich_tokens.h"
@@ -1658,6 +1659,115 @@ static void TestRichViewNoData() {
     CHECK(AskRich(f, s, r, "KEY|27") == "EXIT");
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// The Rich panel's document (rich_rml.h), from real views of the golden menus.
+// ---------------------------------------------------------------------------------------------------------
+
+namespace {
+
+int Count(const std::string& text, const std::string& what) {
+    int n = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) ++n;
+    return n;
+}
+
+menu_model::View GoldenView(const char* name, int tab, int row, int first = 0) {
+    const std::filesystem::path dir = GoldenDir();
+    const std::string want = ReadBytes(dir / (std::string(name) + ".view.txt"));
+    const menu_model::Model model = menu_model::Parse(ReadBytes(dir / (std::string(name) + ".menu.txt")));
+    menu_model::Nav nav;
+    nav.tab = tab;
+    nav.row = row;
+    nav.first_visible = first;
+    return menu_model::Build(model, nav, Header(want, "LANG"));
+}
+
+}  // namespace
+
+static void TestRmlEscape() {
+    CHECK(rich_rml::EscapeRml("<&>\"'") == "&lt;&amp;&gt;&quot;&#39;");
+    CHECK(rich_rml::EscapeRml("a{{b}}") == "a&#123;&#123;b&#125;&#125;");  // never a data binding
+    CHECK(rich_rml::EscapeRml("Maracanã 球場") == "Maracanã 球場");        // UTF-8 kept as is
+    CHECK(rich_rml::EscapeRml("a\nb\tc") == "a b c");                     // control characters: a space
+    CHECK(rich_rml::EscapeRml(std::string("x\xff" "y\xe7\x90", 5)) == "x?y?");  // broken UTF-8: '?'
+    CHECK(rich_rml::EscapeRml("") == "");
+    CHECK(rich_rml::EscapeRmlLines("a<b\nc&d\n") == "a&lt;b<br/>c&amp;d<br/>");
+}
+
+static void TestBuildDocumentShowsTabsRowsDesc() {
+    const rich_theme::Theme theme = rich_theme::Default();
+    // stadium: one tab, six rows; row 3 (San Siro) has an image, row 0 has none
+    const menu_model::View v0 = GoldenView("stadium", 0, 0);
+    CHECK(v0.rows.size() == 6 && v0.rows[0].image.empty() && !v0.rows[3].image.empty());
+    const std::string d0 = rich_rml::BuildDocument(v0, theme, 1920, 1080);
+    CHECK(d0.compare(0, 5, "<rml>") == 0 && d0.find("</rml>") != std::string::npos);
+    CHECK(Count(d0, "class=\"tab") == 1 && Count(d0, "class=\"tab current\"") == 1);
+    CHECK(d0.find(">Estadio</div>") != std::string::npos);
+    CHECK(Count(d0, "class=\"row") == 6 && Count(d0, "class=\"row selected\"") == 1);
+    CHECK(d0.find("<div class=\"row selected\"><div class=\"label\">Asignar a</div><div class=\"value\">Torneo (12)</div>") !=
+          std::string::npos);
+    CHECK(d0.find("<div class=\"label\">Maracanã</div><div class=\"value\"></div>") != std::string::npos);
+    CHECK(d0.find("id=\"desc\">A quién se asignan los estadios, como en el overlay (F12): equipo local, ronda o "
+                  "torneo.<br/>Datos de la app") != std::string::npos);
+    CHECK(d0.find("id=\"imagebox\"") != std::string::npos);
+    CHECK(d0.find("id=\"image\"") == std::string::npos);  // the selected row has no image
+    CHECK(d0.find("id=\"notice\"") == std::string::npos);
+    CHECK(d0.find(rich_rml::Hex(theme.header)) != std::string::npos);
+    CHECK(d0.find(rich_rml::Hex(theme.highlight)) != std::string::npos);
+
+    const menu_model::View v3 = GoldenView("stadium", 0, 3);
+    const std::string d3 = rich_rml::BuildDocument(v3, theme, 1920, 1080);
+    CHECK(Count(d3, "class=\"row selected\"") == 1);
+    CHECK(d3.find("<div class=\"row selected\"><div class=\"label\">San Siro</div>") != std::string::npos);
+    CHECK(Count(d3, "id=\"image\"") == 1 && d3.find("data-src=\"cgfs16/img/std/san_siro.dds\"") != std::string::npos);
+    CHECK(d3.find("Policía: 9.") != std::string::npos);
+    CHECK(d3 != d0);
+
+    // big: 66 rows, the window of 12 drawn; two tabs, the second one current
+    const menu_model::View big = GoldenView("big", 0, 40, 30);
+    CHECK(big.total_rows > menu_model::kVisibleRows && static_cast<int>(big.rows.size()) == menu_model::kVisibleRows);
+    const std::string db = rich_rml::BuildDocument(big, theme, 1280, 720);
+    CHECK(Count(db, "class=\"row") == menu_model::kVisibleRows && Count(db, "class=\"row selected\"") == 1);
+    CHECK(Count(db, "class=\"tab") == 2 && db.find("class=\"tab current\">Stadium</div>") != std::string::npos);
+    const menu_model::View big1 = GoldenView("big", 1, 0);
+    const std::string db1 = rich_rml::BuildDocument(big1, theme, 1280, 720);
+    CHECK(db1.find("class=\"tab current\">Scoreboard</div>") != std::string::npos &&
+          db1.find("class=\"tab\">Stadium</div>") != std::string::npos);
+
+    // Chinese labels pass through untouched; a label with markup is escaped
+    const menu_model::View chi = GoldenView("chi", 0, 0);
+    const std::string dc = rich_rml::BuildDocument(chi, theme, 1920, 1080);
+    CHECK(dc.find(">球場</div>") != std::string::npos && dc.find(">指派給</div>") != std::string::npos);
+    menu_model::View odd = v0;
+    odd.rows[1].label = "<b>&co";
+    odd.tabs[0] = "a\"b";
+    const std::string dodd = rich_rml::BuildDocument(odd, theme, 1920, 1080);
+    CHECK(dodd.find("&lt;b&gt;&amp;co") != std::string::npos && dodd.find("<b>") == std::string::npos);
+    CHECK(dodd.find("a&quot;b") != std::string::npos);
+    // same view, same document (the renderer rebuilds on a version change only)
+    CHECK(rich_rml::BuildDocument(v0, theme, 1920, 1080) == d0);
+    // the panel rect follows the backbuffer
+    const rich_rml::Rect r = rich_rml::PanelRect(1920, 1080);
+    CHECK(r.left > 0 && r.top > 0 && r.right < 1920 && r.bottom < 1080 && r.left < r.right && r.top < r.bottom);
+    char left[32];
+    std::snprintf(left, sizeof(left), "left: %dpx", r.left);
+    CHECK(d0.find(left) != std::string::npos);
+    CHECK(rich_rml::BuildDocument(v0, theme, 1, 1).find("<rml>") == 0);  // degenerate size: still a document
+}
+
+static void TestBuildDocumentNotice() {
+    const rich_theme::Theme theme = rich_theme::Default();
+    const menu_model::View v = GoldenView("nodata", 0, 0);
+    CHECK(!v.notice.empty() && v.rows.empty() && v.tabs.empty());
+    const std::string d = rich_rml::BuildDocument(v, theme, 1920, 1080);
+    CHECK(d.find("id=\"notice\">" + rich_rml::EscapeRml(v.notice) + "</div>") != std::string::npos);
+    CHECK(Count(d, "class=\"row") == 0 && Count(d, "class=\"tab") == 0);
+    CHECK(d.find("id=\"image\"") == std::string::npos && d.find("id=\"desc\"") == std::string::npos);
+    // an empty view (the renderer's document before the first open) is a valid document too
+    const std::string e = rich_rml::BuildDocument(menu_model::View(), theme, 1920, 1080);
+    CHECK(e.compare(0, 5, "<rml>") == 0 && Count(e, "class=\"row") == 0);
+}
+
 int main() {
     TestRenderVectors();
     TestTextsFind();
@@ -1709,6 +1819,9 @@ int main() {
     TestRichViewWindowInList();
     TestPreparedReuseEqualsFreshBuild();
     TestRichViewNoData();
+    TestRmlEscape();
+    TestBuildDocumentShowsTabsRowsDesc();
+    TestBuildDocumentNotice();
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();
     TestThemeFromPixelUnknownFormat();
