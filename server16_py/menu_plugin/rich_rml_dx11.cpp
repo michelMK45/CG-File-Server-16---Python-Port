@@ -26,14 +26,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
+#include <new>
+#include <set>
 #include <string>
 #include <vector>
+
+#include "rich_dds.h"
 
 namespace rich {
 
 // ---------------------------------------------------------------------------
-// LoadWICTexture (copied from cgfs16_overlay.cpp). Needs COM on the calling thread; the Rich document has no
-// <img>, so RmlUi never calls LoadTexture today and the plugin does not initialise COM on FIFA's render thread.
+// LoadWICTexture (copied from cgfs16_overlay.cpp). Needs COM on the calling thread; not used by the Rich panel:
+// its row images are the app's DDS, read by RmlRenderInterface::LoadTexture with rich_dds.h (no COM on FIFA's
+// render thread).
 // ---------------------------------------------------------------------------
 bool LoadWICTexture(ID3D11Device *dev, const wchar_t *path,
     ID3D11Texture2D **outTex, ID3D11ShaderResourceView **outSRV,
@@ -458,27 +464,42 @@ public:
         delete g;
     }
 
+    // Rich panel (not the overlay's WIC loader): `source` is a row image, the <img src> of rich_rml::BuildDocument
+    // unchanged (RmlSystemInterface::JoinPath), relative to FIFA's data\ui (SetImageRoot). The file is one of the
+    // app's uncompressed DDS (rich_dds.h), read with Win32 calls and capped at kMaxImageFileBytes. RmlUi calls this
+    // during Update/Render on FIFA's Present thread and keeps the handle per source until rich_render releases the
+    // images (the panel closing, or too many cached). A missing or bad file must not reach the SEH guard (that
+    // would disable Rich): it gets a 1x1 transparent texture, not 0 - with 0 RenderGeometry would draw the image
+    // box with m_whiteSRV (a white rectangle), and RmlUi would mark the source failed for the whole session, while
+    // a real handle is released with the others at close so the next open reads the file again. One log line per
+    // failing path (capped).
     Rml::TextureHandle LoadTexture(Rml::Vector2i &texture_dimensions, const Rml::String &source) override {
         texture_dimensions = Rml::Vector2i(0, 0);
-        Log("[Rich] rml LoadTexture called for '%s' (m_dev=%p)", source.c_str(), (void*)m_dev);
-        if (!m_dev || source.empty()) return 0;
-
-        int wlen = MultiByteToWideChar(CP_UTF8, 0, source.c_str(), -1, nullptr, 0);
-        if (wlen <= 0) return 0;
-        std::wstring wpath((size_t)wlen, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, source.c_str(), -1, wpath.data(), wlen);
-
-        auto *t = new TextureData();
-        int w = 0, h = 0;
-        if (!LoadWICTexture(m_dev, wpath.c_str(), &t->tex, &t->srv, &w, &h, /*premultiplyAlpha=*/true) || !t->srv) {
-            Log("[Rich] rml LoadTexture failed for '%s'", source.c_str());
-            delete t;
-            return 0;
+        if (!m_dev) return 0;
+        const char *why = nullptr;
+        TextureData *t = nullptr;
+        try {
+            t = LoadImageTexture(source, &texture_dimensions, &why);
+        } catch (const std::exception &) {  // allocation; SEH (a real fault) still goes to the renderer's guard
+            t = nullptr;
+            why = "out of memory";
         }
-        Log("[Rich] rml LoadTexture ok for '%s' (%dx%d)", source.c_str(), w, h);
-        texture_dimensions = Rml::Vector2i(w, h);
-        return reinterpret_cast<Rml::TextureHandle>(t);
+        if (t) {
+            if (!m_loggedFirstImage) {
+                m_loggedFirstImage = true;
+                Log("[Rich] first row image loaded: '%s' %dx%d", source.c_str(), texture_dimensions.x,
+                    texture_dimensions.y);
+            }
+            ++m_imageTextures;
+            return reinterpret_cast<Rml::TextureHandle>(t);
+        }
+        LogImageFailure(source, why ? why : "unknown");
+        texture_dimensions = Rml::Vector2i(0, 0);
+        return TransparentTexture(&texture_dimensions);
     }
+
+    void SetImageRoot(const std::wstring &root) { m_imageRoot = root; }
+    int ImageTextureCount() const { return m_imageTextures; }
 
     Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i source_dimensions) override {
         if (!m_dev) return 0;
@@ -514,6 +535,7 @@ public:
     void ReleaseTexture(Rml::TextureHandle texture) override {
         if (!texture) return;
         auto *t = reinterpret_cast<TextureData*>(texture);
+        if (t->image && m_imageTextures > 0) --m_imageTextures;
         if (t->srv) t->srv->Release();
         if (t->tex) t->tex->Release();
         delete t;
@@ -702,7 +724,146 @@ private:
     struct TextureData {
         ID3D11Texture2D *tex = nullptr;
         ID3D11ShaderResourceView *srv = nullptr;
+        bool image = false;  // a row image read by LoadTexture (counted in m_imageTextures)
     };
+
+    // ── Row images (LoadTexture) ────────────────────────────────────────
+    static constexpr long long kMaxImageFileBytes = 8ll << 20;  // the app's 320x180 DDS is ~230 KB
+    static constexpr int kMaxImageFailureLogs = 16;
+
+    // Whole file into *out; false + *why on any failure. Shared read (the app may be replacing the file).
+    static bool ReadImageFile(const std::wstring &path, std::vector<unsigned char> *out, const char **why) {
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            *why = "file not found or not readable";
+            return false;
+        }
+        LARGE_INTEGER size{};
+        bool ok = GetFileSizeEx(h, &size) != 0;
+        if (!ok) *why = "file size unknown";
+        if (ok && (size.QuadPart <= 0 || size.QuadPart > kMaxImageFileBytes)) {
+            ok = false;
+            *why = "file empty or larger than 8 MB";
+        }
+        if (ok) {
+            try {
+                out->assign(static_cast<size_t>(size.QuadPart), 0);
+            } catch (const std::exception &) {  // the handle is closed below either way
+                ok = false;
+                *why = "out of memory";
+            }
+        }
+        if (ok) {
+            DWORD got = 0;
+            ok = ::ReadFile(h, out->data(), static_cast<DWORD>(out->size()), &got, nullptr) && got == out->size();
+            if (!ok) *why = "file read failed";
+        }
+        CloseHandle(h);
+        return ok;
+    }
+
+    TextureData *LoadImageTexture(const Rml::String &source, Rml::Vector2i *dims, const char **why) {
+        if (m_imageRoot.empty()) {
+            *why = "no image folder";
+            return nullptr;
+        }
+        std::string rel;
+        if (!rich_dds::ImageRelativePath(source, &rel)) {
+            *why = "not a plain path under data\\ui";
+            return nullptr;
+        }
+        const int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, rel.c_str(), -1, nullptr, 0);
+        if (wlen <= 1) {
+            *why = "path is not UTF-8";
+            return nullptr;
+        }
+        std::wstring wrel(static_cast<size_t>(wlen), L'\0');
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, rel.c_str(), -1, wrel.data(), wlen);
+        wrel.resize(static_cast<size_t>(wlen) - 1);
+
+        std::vector<unsigned char> bytes;
+        if (!ReadImageFile(m_imageRoot + wrel, &bytes, why)) return nullptr;
+        rich_dds::Image img;
+        if (!rich_dds::Parse(bytes.data(), bytes.size(), &img)) {
+            *why = "not the app's uncompressed A8R8G8B8 DDS";
+            return nullptr;
+        }
+        rich_dds::Premultiply(&img.rgba);
+
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = static_cast<UINT>(img.width);
+        td.Height = static_cast<UINT>(img.height);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd = {};
+        sd.pSysMem = img.rgba.data();
+        sd.SysMemPitch = static_cast<UINT>(img.width) * 4;
+        auto *t = new TextureData();
+        t->image = true;
+        if (FAILED(m_dev->CreateTexture2D(&td, &sd, &t->tex)) || !t->tex) {
+            delete t;
+            *why = "CreateTexture2D failed";
+            return nullptr;
+        }
+        if (FAILED(m_dev->CreateShaderResourceView(t->tex, nullptr, &t->srv)) || !t->srv) {
+            t->tex->Release();
+            delete t;
+            *why = "CreateShaderResourceView failed";
+            return nullptr;
+        }
+        *dims = Rml::Vector2i(img.width, img.height);
+        return t;
+    }
+
+    // 1x1, all zero (premultiplied transparent): what a failed row image draws. 0 only if even this fails.
+    Rml::TextureHandle TransparentTexture(Rml::Vector2i *dims) {
+        const unsigned char px[4] = {0, 0, 0, 0};
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = td.Height = 1;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd = {px, 4, 0};
+        auto *t = new (std::nothrow) TextureData();
+        if (!t) return 0;
+        t->image = true;
+        if (FAILED(m_dev->CreateTexture2D(&td, &sd, &t->tex)) || !t->tex ||
+            FAILED(m_dev->CreateShaderResourceView(t->tex, nullptr, &t->srv)) || !t->srv) {
+            if (t->tex) t->tex->Release();
+            delete t;
+            return 0;
+        }
+        ++m_imageTextures;
+        *dims = Rml::Vector2i(1, 1);
+        return reinterpret_cast<Rml::TextureHandle>(t);
+    }
+
+    // Once per path for the session, at most kMaxImageFailureLogs lines.
+    void LogImageFailure(const Rml::String &source, const char *why) {
+        if (m_imageFailureLogs >= kMaxImageFailureLogs) return;
+        try {
+            if (!m_failedImages.insert(source).second) return;
+        } catch (const std::exception &) {
+            return;
+        }
+        ++m_imageFailureLogs;
+        Log("[Rich] row image '%s' not shown: %s%s", source.c_str(), why,
+            m_imageFailureLogs == kMaxImageFailureLogs ? " (further image failures not logged)" : "");
+    }
+
+    std::wstring m_imageRoot;  // <FIFA>\data\ui\ (SetImageRoot)
+    int m_imageTextures = 0;   // live row-image handles (loaded or transparent)
+    bool m_loggedFirstImage = false;
+    std::set<std::string> m_failedImages;
+    int m_imageFailureLogs = 0;
 
     // ── Layer-pool / clip-mask helpers ──────────────────────────────────
     ID3D11ShaderResourceView *LayerSRV(Rml::LayerHandle h) const {
@@ -1068,6 +1229,13 @@ public:
         return double(now.QuadPart - m_start.QuadPart) / double(m_freq.QuadPart);
     }
 
+    // Rich panel: the documents come from memory ("[rich panel]") and their only URLs are the row images, already
+    // relative to data\ui: passed through unchanged (no joining with the document's name, no '..' resolution);
+    // LoadTexture checks them with rich_dds::ImageRelativePath.
+    void JoinPath(Rml::String &translated_path, const Rml::String & /*document_path*/, const Rml::String &path) override {
+        translated_path = path;
+    }
+
     // Capped: RmlUi can repeat a warning every frame, and the plugin never logs per frame.
     bool LogMessage(Rml::Log::Type /*type*/, const Rml::String &message) override {
         if (m_logged < kMaxLogged) {
@@ -1106,5 +1274,11 @@ void SetBaseRenderTarget(Rml::RenderInterface *ri, ID3D11RenderTargetView *rtv) 
 }
 
 void EndFrame(Rml::RenderInterface *ri) { static_cast<RmlRenderInterface *>(ri)->EndFrame(); }
+
+void SetImageRoot(Rml::RenderInterface *ri, const std::wstring &data_ui_dir) {
+    static_cast<RmlRenderInterface *>(ri)->SetImageRoot(data_ui_dir);
+}
+
+int ImageTextureCount(Rml::RenderInterface *ri) { return static_cast<RmlRenderInterface *>(ri)->ImageTextureCount(); }
 
 }  // namespace rich

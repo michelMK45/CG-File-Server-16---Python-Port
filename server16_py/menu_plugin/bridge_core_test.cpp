@@ -17,6 +17,7 @@
 #include "bridge_core.h"
 #include "menu_model.h"
 #include "menu_protocol.h"
+#include "rich_dds.h"
 #include "rich_font.h"
 #include "rich_hook.h"
 #include "rich_rml.h"
@@ -1093,6 +1094,189 @@ static void TestRichNoFramesAnswersOff() {
 
 static bool SameRgb(rich_theme::Rgb a, rich_theme::Rgb b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
 
+// ---- rich_dds.h: the DDS files server16_py/ingame_images.py writes (dds_a8r8g8b8) ----------------------------
+
+void Put32(std::vector<unsigned char>& b, std::size_t at, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) b[at + i] = static_cast<unsigned char>(v >> (8 * i));
+}
+
+// Byte for byte what dds_a8r8g8b8 writes for a w x h picture whose pixel i is BGRA (i, 2i, 3i, 255 - i).
+std::vector<unsigned char> AppDds(std::uint32_t w, std::uint32_t h) {
+    std::vector<unsigned char> b(128 + static_cast<std::size_t>(w) * h * 4, 0);
+    b[0] = 'D', b[1] = 'D', b[2] = 'S', b[3] = ' ';
+    Put32(b, 4, 124);                                // dwSize
+    Put32(b, 8, 0x1 | 0x2 | 0x4 | 0x8 | 0x1000);    // CAPS | HEIGHT | WIDTH | PITCH | PIXELFORMAT
+    Put32(b, 12, h);
+    Put32(b, 16, w);
+    Put32(b, 20, w * 4);                             // pitch
+    // depth 0, mipmap count 0, 11 reserved dwords (24..75)
+    Put32(b, 76, 32);                                // DDS_PIXELFORMAT.dwSize
+    Put32(b, 80, 0x1 | 0x40);                        // ALPHAPIXELS | RGB
+    Put32(b, 84, 0);                                 // no FourCC
+    Put32(b, 88, 32);
+    Put32(b, 92, 0x00FF0000);
+    Put32(b, 96, 0x0000FF00);
+    Put32(b, 100, 0x000000FF);
+    Put32(b, 104, 0xFF000000);
+    Put32(b, 108, 0x1000);                           // DDSCAPS_TEXTURE
+    for (std::size_t i = 0; i < static_cast<std::size_t>(w) * h; ++i) {
+        b[128 + i * 4 + 0] = static_cast<unsigned char>(i);
+        b[128 + i * 4 + 1] = static_cast<unsigned char>(2 * i);
+        b[128 + i * 4 + 2] = static_cast<unsigned char>(3 * i);
+        b[128 + i * 4 + 3] = static_cast<unsigned char>(255 - i);
+    }
+    return b;
+}
+
+bool ParseDds(const std::vector<unsigned char>& b, rich_dds::Image* img) {
+    return rich_dds::Parse(b.data(), b.size(), img);
+}
+
+static void TestDdsParse() {
+    // what the app writes: 3x2, BGRA in the file -> RGBA out, rows top-down as stored
+    const std::vector<unsigned char> good = AppDds(3, 2);
+    CHECK(good.size() == 128 + 3 * 2 * 4);
+    rich_dds::Image img;
+    CHECK(ParseDds(good, &img));
+    CHECK(img.width == 3 && img.height == 2 && img.rgba.size() == 3 * 2 * 4);
+    bool pixels_ok = img.rgba.size() == 24;
+    for (std::size_t i = 0; pixels_ok && i < 6; ++i)
+        pixels_ok = img.rgba[i * 4 + 0] == static_cast<unsigned char>(3 * i) &&
+                    img.rgba[i * 4 + 1] == static_cast<unsigned char>(2 * i) &&
+                    img.rgba[i * 4 + 2] == static_cast<unsigned char>(i) &&
+                    img.rgba[i * 4 + 3] == static_cast<unsigned char>(255 - i);
+    CHECK(pixels_ok);
+    // the menu's size (320x180, ~230 KB)
+    rich_dds::Image big;
+    CHECK(ParseDds(AppDds(320, 180), &big) && big.width == 320 && big.height == 180 &&
+          big.rgba.size() == 320u * 180u * 4u);
+
+    // anything else is rejected, and the output is left empty
+    auto rejects = [](std::vector<unsigned char> b) {
+        rich_dds::Image out;
+        out.width = 7;
+        out.rgba.assign(4, 1);
+        return !ParseDds(b, &out) && out.width == 0 && out.height == 0 && out.rgba.empty();
+    };
+    CHECK(rejects({}));
+    CHECK(rejects(std::vector<unsigned char>(good.begin(), good.begin() + 100)));  // header cut
+    CHECK(rejects(std::vector<unsigned char>(good.begin(), good.end() - 1)));      // pixels cut
+    {
+        std::vector<unsigned char> b = good;
+        b.push_back(0);  // more than the app writes (mipmaps of another writer, junk)
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;
+        b[0] = 'X';  // magic
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;
+        Put32(b, 4, 120);  // header size
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // DXT5 (compressed)
+        Put32(b, 80, 0x4);
+        b[84] = 'D', b[85] = 'X', b[86] = 'T', b[87] = '5';
+        Put32(b, 88, 0);
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // DX10 extended header
+        Put32(b, 80, 0x4);
+        b[84] = 'D', b[85] = 'X', b[86] = '1', b[87] = '0';
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // a FourCC next to the RGB flags
+        b[84] = 'D', b[85] = 'X', b[86] = '1', b[87] = '0';
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // 24 bpp
+        Put32(b, 88, 24);
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // RGBA order (A8B8G8R8): not what the app writes
+        Put32(b, 92, 0x000000FF);
+        Put32(b, 100, 0x00FF0000);
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // no alpha
+        Put32(b, 80, 0x40);
+        Put32(b, 104, 0);
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // mipmaps
+        Put32(b, 28, 2);
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // a cube map
+        Put32(b, 112, 0x200 | 0xFC00);
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // a volume
+        Put32(b, 8, 0x100F | 0x800000);
+        Put32(b, 24, 2);
+        CHECK(rejects(b));
+    }
+    {
+        std::vector<unsigned char> b = good;  // a pitch that is not width * 4
+        Put32(b, 20, 16);
+        CHECK(rejects(b));
+    }
+    CHECK(rejects([&] {  // zero width
+        std::vector<unsigned char> b(128, 0);
+        std::copy(good.begin(), good.begin() + 128, b.begin());
+        Put32(b, 16, 0);
+        Put32(b, 20, 0);
+        return b;
+    }()));
+    {
+        // oversized dimensions: rejected from the header alone (no allocation of w*h*4, no overflow)
+        std::vector<unsigned char> b(good.begin(), good.begin() + 128);
+        Put32(b, 12, 0xFFFFFFFF);
+        Put32(b, 16, 0xFFFFFFFF);
+        Put32(b, 20, 0xFFFFFFFC);
+        CHECK(rejects(b));
+        Put32(b, 12, rich_dds::kMaxDimension + 1);
+        Put32(b, 16, 1);
+        Put32(b, 20, 4);
+        CHECK(rejects(b));
+    }
+    CHECK(!rich_dds::Parse(nullptr, 128, &img) && img.rgba.empty());
+}
+
+static void TestDdsPremultiply() {
+    std::vector<unsigned char> px = {200, 100, 50, 255, 200, 100, 50, 0, 255, 255, 255, 128};
+    rich_dds::Premultiply(&px);
+    CHECK((px == std::vector<unsigned char>{200, 100, 50, 255, 0, 0, 0, 0, 128, 128, 128, 128}));
+}
+
+static void TestImageRelativePath() {
+    std::string out;
+    CHECK(rich_dds::ImageRelativePath("cgfs16/img/scoreboard/470e2bafcc43acb6.dds", &out) &&
+          out == "cgfs16\\img\\scoreboard\\470e2bafcc43acb6.dds");
+    CHECK(rich_dds::ImageRelativePath("cgfs16\\img\\std\\placeholder.dds", &out) &&
+          out == "cgfs16\\img\\std\\placeholder.dds");
+    // only a plain path under data\ui: nothing absolute, no drive, no '..', no empty part
+    for (const char* bad : {"", "/cgfs16/a.dds", "\\cgfs16\\a.dds", "C:\\x.dds", "c:x.dds", "..\\x.dds",
+                            "cgfs16/../../x.dds", "cgfs16/..", "cgfs16//a.dds", "cgfs16/a.dds/", "\\\\server\\x.dds",
+                            "cgfs16/a\x01.dds", "cgfs16/a?.dds", "cgfs16/a*.dds"}) {
+        out = "keep";
+        CHECK(!rich_dds::ImageRelativePath(bad, &out) && out.empty());
+    }
+    CHECK(rich_dds::ImageRelativePath("cgfs16/a..b.dds", &out) && out == "cgfs16\\a..b.dds");  // '..' only as a part
+    CHECK(!rich_dds::ImageRelativePath(std::string(600, 'a'), &out));                      // longer than MAX_PATH
+}
+
 static void TestThemeFromPixelsBgra() {
     const unsigned char header[4] = {0x6F, 0x3B, 0x1B, 0xFF};  // B, G, R, A
     const unsigned char panel[4] = {0x2B, 0x1A, 0x0E, 0xFF};
@@ -1719,7 +1903,15 @@ static void TestBuildDocumentShowsTabsRowsDesc() {
     const std::string d3 = rich_rml::BuildDocument(v3, theme, 1920, 1080);
     CHECK(Count(d3, "class=\"row selected\"") == 1);
     CHECK(d3.find("<div class=\"row selected\"><div class=\"label\">San Siro</div>") != std::string::npos);
-    CHECK(Count(d3, "id=\"image\"") == 1 && d3.find("data-src=\"cgfs16/img/std/san_siro.dds\"") != std::string::npos);
+    CHECK(Count(d3, "id=\"image\"") == 1 && d3.find("<img id=\"image\" src=\"cgfs16/img/std/san_siro.dds\"/>") != std::string::npos);
+    CHECK(d3.find("data-src") == std::string::npos);
+    CHECK(Count(d3, "<img") == 1 && Count(d0, "<img") == 0);  // only the selected row's image, only when it has one
+    // the image path goes through EscapeRml like every other text of the view
+    menu_model::View quoted = v3;
+    for (menu_model::ViewRow& row : quoted.rows)
+        if (row.selected) row.image = "a\"b<c>{d}.dds";
+    const std::string dq = rich_rml::BuildDocument(quoted, theme, 1920, 1080);
+    CHECK(dq.find("src=\"a&quot;b&lt;c&gt;&#123;d&#125;.dds\"") != std::string::npos);
     CHECK(d3.find("Policía: 9.") != std::string::npos);
     CHECK(d3 != d0);
 
@@ -1822,6 +2014,9 @@ int main() {
     TestRmlEscape();
     TestBuildDocumentShowsTabsRowsDesc();
     TestBuildDocumentNotice();
+    TestDdsParse();
+    TestDdsPremultiply();
+    TestImageRelativePath();
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();
     TestThemeFromPixelUnknownFormat();

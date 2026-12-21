@@ -11,6 +11,8 @@
 
 #include <d3d11.h>
 
+#include <string>
+
 namespace rich {
 
 // Defined by the host (SERVER16_Menu.cpp): appends one line to SERVER16_Menu.log. One-time messages only.
@@ -27,5 +29,12 @@ Rml::SystemInterface* CreateSystemInterface();
 void BeginFrame(Rml::RenderInterface* ri, ID3D11Device* dev, ID3D11DeviceContext* ctx, float vpW, float vpH);
 void SetBaseRenderTarget(Rml::RenderInterface* ri, ID3D11RenderTargetView* rtv);  // non-owning until EndFrame
 void EndFrame(Rml::RenderInterface* ri);
+
+// Row images (<img src> of the Rich document, relative to FIFA's data\ui): LoadTexture reads
+// `data_ui_dir` + src (ends with a backslash) as the app's DDS (rich_dds.h). A missing or bad file is a 1x1
+// transparent texture and one log line. ImageTextureCount: row-image handles RmlUi holds now (rich_render releases
+// them through Rml::ReleaseTexture when the panel closes or too many are cached).
+void SetImageRoot(Rml::RenderInterface* ri, const std::wstring& data_ui_dir);
+int ImageTextureCount(Rml::RenderInterface* ri);
 
 }  // namespace rich

@@ -23,8 +23,13 @@
 //     was. Everything runs inside __try/__except with HRESULT checks: an exception, a failed HRESULT, a device
 //     change or a runtime without ID3DDeviceContextState marks the renderer failed (logged once) and FIFA's
 //     native menu takes over through the bridge (RICH|off / KEY -> OFF).
+//   - Row images: the document's <img src> (relative to <game>\data\ui, SetImageRoot) is read by the render
+//     interface's LoadTexture during Update/Render (rich_rml_dx11.cpp, rich_dds.h); RmlUi keeps one texture per
+//     path, all released at the first non-drawing frame after drawing (the panel closed) and when a rebuild finds
+//     more than kMaxCachedImages. A missing or bad file draws nothing and never fails the renderer.
 // Logging: one-time lines only ("[Rich] hook ...", "[Rich] font ...", "[Rich] theme ...", "[Rich] document built
-// in ..." for the first rebuild, failures).
+// in ..." for the first rebuild, failures), plus per open "[Rich] slowest rebuild this open: ..." (LoadDocument
+// through the Update + Render that follow it, so image reads count) and one line per failing image path (capped).
 
 #include "rich_render.h"
 
@@ -35,6 +40,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../d3d_overlay/present_chain.h"
@@ -103,6 +109,11 @@ bool g_doc_has_view = false;   // false: the document is init's empty one
 int g_doc_version = 0;         // g_view_version the document was built from
 bool g_logged_build = false;   // "[Rich] document built in" logged
 int g_vp_w = 0, g_vp_h = 0;
+double g_slowest_rebuild_ms = -1.0;  // this open: LoadDocument + the Update/Render after it; < 0: no rebuild yet
+
+// Row images held by RmlUi (one texture per path, kept for the open): released when the panel closes, and all of
+// them when a rebuild finds more than this many (the selected row's one is read again at the next Render).
+constexpr int kMaxCachedImages = 32;
 
 // ---- helpers ------------------------------------------------------------------------------------------------
 
@@ -146,7 +157,8 @@ void SyncShared() {
     // the view is valid only while drawing; copied when it changed (a copy that cannot allocate keeps the old one)
     if (g_snap.draw && (!g_have_view || g_state->view_version != g_view_version)) {
         try {
-            g_view = g_state->view;
+            menu_model::View copy = g_state->view;  // a copy that throws leaves g_view whole
+            std::swap(g_view, copy);
             g_view_version = g_state->view_version;
             g_have_view = true;
         } catch (...) {
@@ -202,6 +214,28 @@ bool LoadDocument(const menu_model::View& view, int w, int h) {
     return true;
 }
 
+// Every row image RmlUi holds goes back to the render interface (RmlUi keeps the sources and reads a file again
+// when a document shows it). Failed paths hold a transparent texture (rich_rml_dx11.cpp), so they are retried too.
+void ReleaseImages() {
+    if (ImageTextureCount(g_ri) == 0) return;
+    for (const Rml::String& source : Rml::GetTextureSourceList()) Rml::ReleaseTexture(source, g_ri);
+}
+
+// The panel stopped drawing (RICH|close, a timeout, the host's page change): this open's images go, and its
+// slowest rebuild is logged.
+void CloseOpen() {
+    ReleaseImages();
+    if (g_slowest_rebuild_ms >= 0.0) Log("[Rich] slowest rebuild this open: %.1f ms", g_slowest_rebuild_ms);
+    g_slowest_rebuild_ms = -1.0;
+}
+
+double MsSince(const LARGE_INTEGER& t0) {
+    LARGE_INTEGER t1{}, freq{};
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&freq);
+    return freq.QuadPart ? (t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart) : 0.0;
+}
+
 // ---- init (first hooked frame) ------------------------------------------------------------------------------
 
 const char* InitRml(IDXGISwapChain* sc, HRESULT* hr) {
@@ -232,6 +266,8 @@ const char* InitRml(IDXGISwapChain* sc, HRESULT* hr) {
         *hr = E_FAIL;
         return "RmlUi render interface (shaders / pipeline objects)";
     }
+    // row images: the menu's paths are relative to data\ui (IMGPRE), under the same game folder as the menu data
+    SetImageRoot(g_ri, g_game_dir + L"\\data\\ui\\");
     g_si = CreateSystemInterface();
     Rml::SetSystemInterface(g_si);
     Rml::SetRenderInterface(g_ri);
@@ -379,26 +415,26 @@ const char* DrawFrame(IDXGISwapChain* sc, HRESULT* hr) {
     guard.began = true;
     const bool resized = w != g_vp_w || h != g_vp_h;
     if (resized) ApplySize(w, h);
+    bool rebuilt = false;
+    LARGE_INTEGER rebuild_t0{};
     if (g_have_view && (resized || g_theme_dirty || !g_doc_has_view || g_doc_version != g_view_version)) {
-        LARGE_INTEGER t0{}, t1{}, freq{};
-        QueryPerformanceCounter(&t0);
+        QueryPerformanceCounter(&rebuild_t0);
+        if (ImageTextureCount(g_ri) > kMaxCachedImages) ReleaseImages();
         if (!LoadDocument(g_view, w, h)) {
             *hr = E_FAIL;
             return "LoadDocumentFromMemory (view)";
         }
-        QueryPerformanceCounter(&t1);
+        rebuilt = true;
         g_doc_has_view = true;
         g_doc_version = g_view_version;
         g_theme_dirty = false;
         if (!g_logged_build) {
             g_logged_build = true;
-            QueryPerformanceFrequency(&freq);
-            Log("[Rich] document built in %.1f ms (%d rows, version %d)",
-                freq.QuadPart ? (t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart) : 0.0,
+            Log("[Rich] document built in %.1f ms (%d rows, version %d)", MsSince(rebuild_t0),
                 static_cast<int>(g_view.rows.size()), g_view_version);
         }
     }
-    g_ctx->Update();
+    g_ctx->Update();  // the new document's layout: its row image is read here (LoadTexture)
 
     ComRef<ID3D11RenderTargetView> rtv;
     *hr = dev.p->CreateRenderTargetView(bb.p, nullptr, &rtv.p);
@@ -413,6 +449,7 @@ const char* DrawFrame(IDXGISwapChain* sc, HRESULT* hr) {
     const D3D11_RECT full = {0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
     ctx.p->RSSetScissorRects(1, &full);
     g_ctx->Render();
+    if (rebuilt) g_slowest_rebuild_ms = (std::max)(g_slowest_rebuild_ms, MsSince(rebuild_t0));
     *hr = S_OK;
     return nullptr;  // FrameGuard: EndFrame, then FIFA's state back
 }
@@ -423,6 +460,15 @@ DWORD SehInit(IDXGISwapChain* sc, const char** where, HRESULT* hr) {
         *where = InitRml(sc, hr);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *where = "init";
+        return GetExceptionCode();
+    }
+    return 0;
+}
+
+DWORD SehClose() {
+    __try {
+        CloseOpen();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
         return GetExceptionCode();
     }
     return 0;
@@ -459,7 +505,13 @@ void Frame(IDXGISwapChain* sc) {
     SyncShared();
     if (g_init == Init::Ready) {
         if (!g_snap.draw) {
-            g_was_drawing = false;
+            if (g_was_drawing) {  // the panel just closed
+                g_was_drawing = false;
+                if (const DWORD code = SehClose()) {
+                    Fail("close", code, S_OK);
+                    SyncShared();
+                }
+            }
         } else {
             const char* where = nullptr;
             HRESULT hr = S_OK;

@@ -8,9 +8,9 @@
 //             colour), "> R1" hint; the hints only when there is more than one tab (L1/R1 do nothing otherwise)
 //   #rows     left two thirds: the window of the view (at most kVisibleRows rows), label left, value right-aligned,
 //             the selected row in the highlight colour
-//   #imagebox right third, 16:9; holds <div id="image" data-src="<the selected row's image>"> only when that row has
-//             an image. A placeholder: no <img>, so RmlUi never asks the render interface for a texture (Task 6
-//             loads the DDS and fills it)
+//   #imagebox right third, 16:9; holds <img id="image" src="<the selected row's image>"/> only when that row has
+//             an image: a path relative to FIFA's data\ui that the render interface's LoadTexture reads as DDS
+//             (rich_dds.h); a missing or bad file draws nothing
 //   #desc     under the rows: the selected row's description, its '\n' as line breaks
 //   #notice   instead of rows / image / description when the view has a notice (the data has no tab)
 // Every text from the view goes through EscapeRml: markup characters, '{' / '}' (RmlUi would read "{{" as a data
@@ -193,7 +193,8 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += ".value { float: right; width: 38%; text-align: right; overflow: hidden; }\n";
     d += "#imagebox { position: absolute; left: " + Px(img_left) + "; top: " + Px(rows_top) + "; width: " +
          Px(img_w) + "; height: " + Px(img_h) + "; border: 2px " + header + "; }\n";
-    d += "#image { width: 100%; height: 100%; }\n";
+    // the box's own size (not 100%): the picture is stretched to the 16:9 box whatever the file's size
+    d += "#image { display: block; width: " + Px(img_w) + "; height: " + Px(img_h) + "; }\n";
     d += "#desc { position: absolute; left: " + Px(pad) + "; top: " + Px(desc_top) + "; width: " +
          Px((std::max)(pw - 2 * pad, 1)) + "; height: " + Px(desc_h) + "; font-size: " + PxF(desc_font) +
          "; overflow: hidden; }\n";
@@ -228,7 +229,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
         d += "</div>\n";
         d += "<div id=\"imagebox\">";
         if (selected && !selected->image.empty())
-            d += "<div id=\"image\" data-src=\"" + EscapeRml(selected->image) + "\"></div>";
+            d += "<img id=\"image\" src=\"" + EscapeRml(selected->image) + "\"/>";
         d += "</div>\n";
         d += "<div id=\"desc\">" + (selected ? EscapeRmlLines(selected->desc) : std::string()) + "</div>\n";
     }
