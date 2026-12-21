@@ -15,7 +15,9 @@
 #include "menu_protocol.h"
 #include "rich_font.h"
 #include "rich_hook.h"
+#include "rich_texts.h"
 #include "rich_theme.h"
+#include "rich_tokens.h"
 
 namespace {
 
@@ -1177,7 +1179,48 @@ static void TestFifaTableDecision() {
     CHECK(Decide(nullptr, fifa, 1) == FifaTable::NotChained);
 }
 
+// rich_texts.h / rich_tokens.h: every vector is what ingame_menu_texts.render returned when the header was generated.
+static void TestRenderVectors() {
+    for (std::size_t i = 0; i < rich_texts::kRenderVectorCount; ++i) {
+        const rich_texts::RenderVector& v = rich_texts::kRenderVectors[i];
+        const std::string got = rich_tokens::Render(v.value, v.lang);
+        if (got != v.expected) {
+            std::printf("vector %zu (%s): \"%s\" -> \"%s\", expected \"%s\"\n", i, v.lang, v.value, got.c_str(),
+                        v.expected);
+        }
+        CHECK(got == v.expected);
+    }
+}
+
+static void TestTextsFind() {
+    const char* eng = rich_texts::Find("eng", "home");
+    CHECK(eng != nullptr && std::string(eng) == "Home team ({team})");
+    CHECK(rich_texts::Find("eng", "no_such_key") == nullptr);
+    CHECK(rich_texts::Find("xxx", "home") == nullptr);
+    CHECK(rich_texts::Find("spa", "home") != nullptr);
+}
+
+static void TestRenderFallsBackToEnglish() {
+    // A key a language lacks renders in English; with no field the {field} placeholder stays.
+    CHECK(rich_tokens::Render("{{home~team:X}}", "eng") == "Home team (X)");
+    CHECK(rich_tokens::Render("{{derby~home:A}}", "eng") == "Derby (A - {away})");
+    CHECK(rich_tokens::Render("{{home~team:X}}", "xxx") == "Home team (X)");
+    CHECK(rich_tokens::Render("{{home~team:X}}", "") == "Home team (X)");
+    CHECK(rich_tokens::Render("{{not_a_key}}", "spa") == "not_a_key");
+}
+
+static void TestRenderUnknownLanguage() {
+    CHECK(rich_tokens::Render("{{default}}", "xxx") == rich_tokens::Render("{{default}}", "eng"));
+    CHECK(rich_tokens::Render("no tokens here", "xxx") == "no tokens here");
+    CHECK(rich_tokens::Render("{{unterminated", "eng") == "unterminated");
+    CHECK(rich_tokens::Render("a{{{home~team:A}}}b", "eng") == "a{home}b");
+}
+
 int main() {
+    TestRenderVectors();
+    TestTextsFind();
+    TestRenderFallsBackToEnglish();
+    TestRenderUnknownLanguage();
     TestParseIntAndLimit();
     TestNotReady();
     TestMismatches();

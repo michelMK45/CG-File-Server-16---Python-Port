@@ -34,7 +34,7 @@ set "OUTDIR=%~dp0..\..\build\menu_plugin"
 if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 
 if "%RUN_TESTS%"=="1" (
-  cl /nologo /O2 /W4 /EHa /std:c++17 /MT ^
+  cl /nologo /O2 /W4 /EHa /std:c++17 /utf-8 /MT ^
     "%SRCDIR%bridge_core_test.cpp" ^
     /Fo:"%OUTDIR%\\" /Fd:"%OUTDIR%\bridge_core_test.pdb" ^
     /link /OUT:"%OUTDIR%\bridge_core_test.exe"
@@ -53,7 +53,7 @@ REM Rich panel renderer: RmlUi + FreeType are the overlay's static /MT libs (scr
 REM builds them). The D3D DLLs are delay-loaded, so a missing one only disables the renderer (SEH in rich::Install),
 REM never the bridge.
 set "THIRDPARTY=%SRCDIR%..\d3d_overlay\thirdparty"
-cl /nologo /O2 /W4 /EHa /std:c++17 /MT /LD ^
+cl /nologo /O2 /W4 /EHa /std:c++17 /utf-8 /MT /LD ^
   "%SRCDIR%SERVER16_Menu.cpp" "%SRCDIR%rich_render.cpp" "%SRCDIR%rich_rml_dx11.cpp" ^
   /I "%THIRDPARTY%\RmlUi\Include" /I "%SRCDIR%..\d3d_overlay" ^
   /Fo:"%OUTDIR%\\" /Fd:"%OUTDIR%\SERVER16_Menu.pdb" ^
