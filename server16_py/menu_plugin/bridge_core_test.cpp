@@ -968,6 +968,30 @@ static void TestRichUnknownKeyAndBack() {
     CHECK(AskRich(f, s, r, "KEY|38") == "OFF");  // closed now
 }
 
+// Phase 2 final review, finding 4: a code mapped to no key name (release codes 1538/1540, 501) answers OK at once,
+// before the list is built, and never moves the view.
+static void TestRichUnmappedKeyAnswersOkEarly() {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    r.renderer_ready = true;
+    OpenRichMenu(f, s);
+    AskRich(f, s, r, kRichOpen);
+    for (long long code : {38LL, 40LL, 13LL, 27LL})  // the names kRichOpen sends
+        CHECK(bridge::rich_detail::IsMappedKey(r, code));
+    for (long long code : {1538LL, 1540LL, 501LL, 33LL, 0LL, -1LL})  // 33: L1 code, not sent by kRichOpen
+        CHECK(!bridge::rich_detail::IsMappedKey(r, code));
+    r.keys["UI_LEFT"] = 37;  // sent by the real host, but Key has nothing to do for it
+    CHECK(!bridge::rich_detail::IsMappedKey(r, 37));
+    const int version = r.view_version;
+    const int row = r.row;
+    for (const char* key : {"KEY|1538", "KEY|1540", "KEY|501", "KEY|37"}) {
+        CHECK(AskRich(f, s, r, key) == "OK");
+        CHECK(r.view_version == version && r.row == row && r.open);
+    }
+    CHECK(r.last_key == 37);
+}
+
 static void TestRichTickClose() {
     FakeFiles f;
     bridge::MenuState s;
@@ -1359,7 +1383,7 @@ static void TestFontChoice() {
 static void TestFallbackFontChoice() {
     using rich_font::ChooseFallback;
     using rich_font::FallbackResult;
-    CHECK(rich_font::kFallbackCount == 3);
+    static_assert(rich_font::kFallbackCount == 3, "msyh.ttc, msyh.ttf, simsun.ttc");
     struct Fake {
         bool readable[3], loads[3];
         std::vector<int> loaded;
@@ -2030,6 +2054,7 @@ int main() {
     TestRichNotReady();
     TestRichKeys();
     TestRichUnknownKeyAndBack();
+    TestRichUnmappedKeyAnswersOkEarly();
     TestRichTickClose();
     TestRichTickTimeout();
     TestRichFailWhileOpen();

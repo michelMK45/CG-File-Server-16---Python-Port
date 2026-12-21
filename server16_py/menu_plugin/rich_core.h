@@ -93,6 +93,15 @@ inline bool HasKey(const RichState& rich, const char* name, long long code) {
     return it != rich.keys.end() && it->second == code;
 }
 
+// a code Key acts on: one of the names it handles, as the host sent them at RICH|open (release codes 1538/1540,
+// 501, UI_LEFT / UI_RIGHT ... are not: Key answers them OK without building the list)
+inline bool IsMappedKey(const RichState& rich, long long code) {
+    for (const char* name : {"UI_UP", "UI_DOWN", "L1", "R1", "ADVANCE", "BACK"}) {
+        if (HasKey(rich, name, code)) return true;
+    }
+    return false;
+}
+
 inline std::string Open(std::string_view args, const MenuState& menu, RichState& rich, unsigned long long now_ms) {
     rich.open = false;
     rich.shown = false;
@@ -145,6 +154,7 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
     long long code = 0;
     if (!detail::ParseInt(args, code)) return "OK";
     rich.last_key = static_cast<int>(code);
+    if (!IsMappedKey(rich, code)) return "OK";  // nothing to do: never build the list for it
     // the whole list (not the window): the keys navigate every row; nav as shown (Build clamps it)
     const menu_model::View view = menu_model::BuildFrom(rich.prepared, rich.nav, false);
     menu_model::Nav nav = rich.nav;
