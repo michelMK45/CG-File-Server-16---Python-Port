@@ -1,0 +1,139 @@
+#LANG=eng
+#TAB=0
+TABS=Stadium|Scoreboard
+TAB=0
+ROW|0|STADIUMADD|+ Add stadium||Press A to choose a stadium and its assets and add it to the list.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMMATCH|Match stadium|Stadium 63|Which one of the list is used in every match of this assignment (kept until you change it). Picker/Random: as usual, the overlay's picker or a random one, depending on the app's setting.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY0|Stadium 00||Assigned. Press A to change its assets.\nPolice: 10. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY1|Stadium 01||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000001.dds
+ROW|0|STADIUMENTRY2|Stadium 02||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000002.dds
+ROW|0|STADIUMENTRY3|Stadium 03||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY4|Stadium 04||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000004.dds
+ROW|0|STADIUMENTRY5|Stadium 05||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000005.dds
+ROW|0|STADIUMENTRY6|Stadium 06||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY7|Stadium 07||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000007.dds
+ROW|0|STADIUMENTRY8|Stadium 08||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000008.dds
+ROW|0|STADIUMENTRY9|Stadium 09||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY10|Stadium 10||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000000a.dds
+ROW|0|STADIUMENTRY11|Stadium 11||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000000b.dds
+ROW|0|STADIUMENTRY12|Stadium 12||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY13|Stadium 13||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000000d.dds
+ROW|0|STADIUMENTRY14|Stadium 14||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000000e.dds
+ROW|0|STADIUMENTRY15|Stadium 15||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY16|Stadium 16||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000010.dds
+ROW|0|STADIUMENTRY17|Stadium 17||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000011.dds
+ROW|0|STADIUMENTRY18|Stadium 18||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY19|Stadium 19||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000013.dds
+ROW|0|STADIUMENTRY20|Stadium 20||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000014.dds
+ROW|0|STADIUMENTRY21|Stadium 21||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY22|Stadium 22||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000016.dds
+ROW|0|STADIUMENTRY23|Stadium 23||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000017.dds
+ROW|0|STADIUMENTRY24|Stadium 24||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY25|Stadium 25||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000019.dds
+ROW|0|STADIUMENTRY26|Stadium 26||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000001a.dds
+ROW|0|STADIUMENTRY27|Stadium 27||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY28|Stadium 28||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000001c.dds
+ROW|0|STADIUMENTRY29|Stadium 29||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000001d.dds
+ROW|0|STADIUMENTRY30|Stadium 30||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY31|Stadium 31||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000001f.dds
+ROW|0|STADIUMENTRY32|Stadium 32||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000020.dds
+ROW|0|STADIUMENTRY33|Stadium 33||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY34|Stadium 34||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000022.dds
+ROW|0|STADIUMENTRY35|Stadium 35||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000023.dds
+ROW|0|STADIUMENTRY36|Stadium 36||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY37|Stadium 37||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000025.dds
+ROW|0|STADIUMENTRY38|Stadium 38||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000026.dds
+ROW|0|STADIUMENTRY39|Stadium 39||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY40|Stadium 40||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000028.dds
+ROW|0|STADIUMENTRY41|Stadium 41||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000029.dds
+ROW|0|STADIUMENTRY42|Stadium 42||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY43|Stadium 43||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000002b.dds
+ROW|0|STADIUMENTRY44|Stadium 44||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000002c.dds
+ROW|0|STADIUMENTRY45|Stadium 45||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY46|Stadium 46||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000002e.dds
+ROW|0|STADIUMENTRY47|Stadium 47||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000002f.dds
+ROW|0|STADIUMENTRY48|Stadium 48||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY49|Stadium 49||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000031.dds
+ROW|0|STADIUMENTRY50|Stadium 50||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000032.dds
+ROW|0|STADIUMENTRY51|Stadium 51||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY52|Stadium 52||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000034.dds
+ROW|0|STADIUMENTRY53|Stadium 53||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000035.dds
+ROW|0|STADIUMENTRY54|Stadium 54||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY55|Stadium 55||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000037.dds
+ROW|0|STADIUMENTRY56|Stadium 56||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000038.dds
+ROW|0|STADIUMENTRY57|Stadium 57||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY58|Stadium 58||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000003a.dds
+ROW|0|STADIUMENTRY59|Stadium 59||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000003b.dds
+ROW|0|STADIUMENTRY60|Stadium 60||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY61|Stadium 61||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000003d.dds
+ROW|0|STADIUMENTRY62|Stadium 62||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/000000000000003e.dds
+ROW|0|STADIUMENTRY63|Stadium 63||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|1|SCOREBOARD|Scoreboard · Default / Friendly|Pack <&>"|The scoreboard of that assignment. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/p299.dds
+ENTRY|0|0|Stadium 00
+ENTRY|0|1|Stadium 01
+ENTRY|0|2|Stadium 02
+ENTRY|0|3|Stadium 03
+ENTRY|0|4|Stadium 04
+ENTRY|0|5|Stadium 05
+ENTRY|0|6|Stadium 06
+ENTRY|0|7|Stadium 07
+ENTRY|0|8|Stadium 08
+ENTRY|0|9|Stadium 09
+ENTRY|0|10|Stadium 10
+ENTRY|0|11|Stadium 11
+ENTRY|0|12|Stadium 12
+ENTRY|0|13|Stadium 13
+ENTRY|0|14|Stadium 14
+ENTRY|0|15|Stadium 15
+ENTRY|0|16|Stadium 16
+ENTRY|0|17|Stadium 17
+ENTRY|0|18|Stadium 18
+ENTRY|0|19|Stadium 19
+ENTRY|0|20|Stadium 20
+ENTRY|0|21|Stadium 21
+ENTRY|0|22|Stadium 22
+ENTRY|0|23|Stadium 23
+ENTRY|0|24|Stadium 24
+ENTRY|0|25|Stadium 25
+ENTRY|0|26|Stadium 26
+ENTRY|0|27|Stadium 27
+ENTRY|0|28|Stadium 28
+ENTRY|0|29|Stadium 29
+ENTRY|0|30|Stadium 30
+ENTRY|0|31|Stadium 31
+ENTRY|0|32|Stadium 32
+ENTRY|0|33|Stadium 33
+ENTRY|0|34|Stadium 34
+ENTRY|0|35|Stadium 35
+ENTRY|0|36|Stadium 36
+ENTRY|0|37|Stadium 37
+ENTRY|0|38|Stadium 38
+ENTRY|0|39|Stadium 39
+ENTRY|0|40|Stadium 40
+ENTRY|0|41|Stadium 41
+ENTRY|0|42|Stadium 42
+ENTRY|0|43|Stadium 43
+ENTRY|0|44|Stadium 44
+ENTRY|0|45|Stadium 45
+ENTRY|0|46|Stadium 46
+ENTRY|0|47|Stadium 47
+ENTRY|0|48|Stadium 48
+ENTRY|0|49|Stadium 49
+ENTRY|0|50|Stadium 50
+ENTRY|0|51|Stadium 51
+ENTRY|0|52|Stadium 52
+ENTRY|0|53|Stadium 53
+ENTRY|0|54|Stadium 54
+ENTRY|0|55|Stadium 55
+ENTRY|0|56|Stadium 56
+ENTRY|0|57|Stadium 57
+ENTRY|0|58|Stadium 58
+ENTRY|0|59|Stadium 59
+ENTRY|0|60|Stadium 60
+ENTRY|0|61|Stadium 61
+ENTRY|0|62|Stadium 62
+ENTRY|0|63|Stadium 63
+EROW|0|STADIUM|Stadium · Home team (FC Barcelona)|Stadium 00|The stadium added to the list when you save.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+EROW|0|STADIUMPOLICE|Police|10|Police level of the stadium (1-10).\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+EROW|0|STADIUMDEL|Remove||Press A to remove it from this assignment's list (its assets stay).\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+EROW|0|STADIUMSAVE|Save||Press A to save it in the list. Back: return without saving.\nApp data (CG Server 16, 2026-11-10 22:00:00)|

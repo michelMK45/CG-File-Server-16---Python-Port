@@ -1,0 +1,52 @@
+SOURCE=CG Server 16
+STAMP=2026-11-10 22:00:00
+ACK=0
+SCOREBOARDSCOPE={{home~team:FC Barcelona}}|{{derby~home:FC Barcelona~away:Real Madrid}}|{{default_scope}}|{{tour~id:12}}
+SCOREBOARD={{default}}|LaLiga|Premier League|UCL 2016
+TVLOGO={{default}}|ESPN|DAZN
+MOVIES={{default}}|Pack A|Pack B
+MOVIESCOPE={{home~team:FC Barcelona}}|{{derby~home:FC Barcelona~away:Real Madrid}}
+SCOREBOARDSCOPE_SEL=3
+SCOREBOARD_SEL=3
+TVLOGO_SEL=2
+MOVIESCOPE_SEL=1
+MOVIES_SEL=1
+LANG=eng
+STYLE=rich
+INFO={{info~source:CG Server 16~stamp:2026-11-10 22:00:00}}
+TAB_STADIUM={{tab_stadium}}
+TAB_SCOREBOARD={{tab_scoreboard}}
+TAB_TVLOGO={{tab_tvlogo}}
+TAB_MOVIES={{tab_movies}}
+TAB_KITS={{tab_kits}}
+TITLE_SCOREBOARD={{tab_scoreboard}}
+DESC_SCOREBOARD={{scoreboard_desc}}
+IMGPRE_SCOREBOARD=cgfs16/img/scoreboard/
+IMGSUF_SCOREBOARD=.dds
+IMG_SCOREBOARD=|LaLiga|Premier League|placeholder
+ROWS_SCOREBOARD=SCOREBOARDSCOPE|SCOREBOARD
+PARENT_SCOREBOARD=SCOREBOARDSCOPE
+TITLE_SCOREBOARDSCOPE={{scope}}
+DESC_SCOREBOARDSCOPE={{scope_desc_pack}}
+SCOREBOARD_SEL@0=1
+SCOREBOARD_SEL@1=0
+SCOREBOARD_SEL@2=0
+SCOREBOARD_SEL@3=3
+TITLE_TVLOGO={{tab_tvlogo}} · {{default_scope}}
+DESC_TVLOGO={{tvlogo_desc}}
+TITLE_MOVIES={{tab_movies}}
+DESC_MOVIES={{movies_desc}}
+VID_MOVIES=|data\ui\cgfs16\mov\Pack A.vp8|
+IMG_MOVIES=|cgfs16/img/movie/Pack A.dds|cgfs16/img/movie/placeholder.dds
+ROWS_MOVIES=MOVIESCOPE|MOVIES
+PARENT_MOVIES=MOVIESCOPE
+TITLE_MOVIESCOPE={{scope}}
+DESC_MOVIESCOPE={{scope_desc_movies}}
+MOVIES_SEL@0=2
+MOVIES_SEL@1=1
+TABS=SCOREBOARD|TVLOGO|MOVIESG	*	Todos	3
+G	ARG	Argentina	1
+G	ESP	España	2
+S	ARG - Alpha	Alpha	ARG	A	alpha argentina arg	al.dds
+S	ESP - Bravo	Bravo	ESP	B	bravo espana spain esp	
+S	C	C	ESP	C	c espana spain esp	c.dds

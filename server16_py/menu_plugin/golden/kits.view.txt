@@ -1,0 +1,6 @@
+#LANG=ger
+#TAB=0
+TABS=Trikots
+TAB=0
+ROW|0|KITS|Heim · FC Barcelona|Classic 1999|In der App gespeicherte Trikot-Kombinationen (Kits > Team). Die Änderung gilt, wenn das Spiel lädt.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/kit/241_1.dds
+ROW|0|KITSAWAY|Auswärts · Real Madrid|Original-Trikots|Dieses Team hat noch keine Kombinationen: erstelle sie in der App (Kits > Team).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/kit/placeholder.dds

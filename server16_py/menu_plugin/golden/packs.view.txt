@@ -1,0 +1,9 @@
+#LANG=eng
+#TAB=0
+TABS=Scoreboard|TV logo|Movies
+TAB=0
+ROW|0|SCOREBOARDSCOPE|Assign to|Tournament (12)|Who it is assigned to, as in the overlay (F12): home team, derby, default / friendly, round or tournament.\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/placeholder.dds
+ROW|0|SCOREBOARD|Scoreboard|UCL 2016|The scoreboard of that assignment. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/placeholder.dds
+ROW|1|TVLOGO|TV logo · Default / Friendly|DAZN|The TV logo of that assignment. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|2|MOVIESCOPE|Assign to|Derby (FC Barcelona - Real Madrid)|Who the movies are assigned to, as in the overlay (F12): home team, derby, round or tournament.\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/movie/Pack A.dds
+ROW|2|MOVIES|Movies|Pack A|The intro and outro movies (MoviesGBD) of that assignment; the preview plays without sound. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/movie/Pack A.dds

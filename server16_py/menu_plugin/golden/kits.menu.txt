@@ -1,0 +1,29 @@
+SOURCE=CG Server 16
+STAMP=2026-11-10 22:00:00
+ACK=0
+KITS={{kits_original}}|Classic 1999|Custom 1
+KITSAWAY={{kits_original}}|Away 2001
+KITS_SEL=1
+KITSAWAY_SEL=0
+LANG=ger
+STYLE=rich
+TAB_STADIUM={{tab_stadium}}
+TAB_SCOREBOARD={{tab_scoreboard}}
+TAB_TVLOGO={{tab_tvlogo}}
+TAB_MOVIES={{tab_movies}}
+TAB_KITS={{tab_kits}}
+ROWS_KITS=KITS|KITSAWAY
+TITLE_KITS={{kits_home~team:FC Barcelona}}
+DESC_KITS={{kits_desc}}
+IMGPRE_KITS=cgfs16/img/kit/
+IMGSUF_KITS=.dds
+IMG_KITS=241_0|241_1|241_2
+TITLE_KITSAWAY={{kits_away~team:Real Madrid}}
+DESC_KITSAWAY={{kits_none}}
+IMG_KITSAWAY=cgfs16/img/kit/placeholder.dds|cgfs16/img/kit/243_1.dds
+TABS=KITSG	*	Todos	3
+G	ARG	Argentina	1
+G	ESP	España	2
+S	ARG - Alpha	Alpha	ARG	A	alpha argentina arg	al.dds
+S	ESP - Bravo	Bravo	ESP	B	bravo espana spain esp	
+S	C	C	ESP	C	c espana spain esp	c.dds
