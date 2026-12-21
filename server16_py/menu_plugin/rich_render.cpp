@@ -8,8 +8,9 @@
 //   and chaining that hook would make the two call each other forever. Every call forwards to the probe slot's
 //   previous value. A per-thread depth counter keeps nested calls from drawing.
 // Frames:
-//   - First hooked frame: RmlUi is initialised on FIFA's device (font, context, the in-memory document). Success
-//     publishes RichState.renderer_ready; any failure publishes RichState.failed. Never retried this session.
+//   - First hooked frame: RmlUi is initialised on FIFA's device (font + CJK fallback face, context, the in-memory
+//     document; a missing fallback face is only logged). Success publishes RichState.renderer_ready; any failure
+//     publishes RichState.failed. Never retried this session.
 //   - Every frame: RichShouldDraw on a snapshot of RichState taken with TryEnterCriticalSection (the Present
 //     thread never waits for CGFS16Call; a busy lock reuses the previous snapshot). False: nothing else happens
 //     (no RmlUi Update/Render, no state swap).
@@ -27,9 +28,10 @@
 //     interface's LoadTexture during Update/Render (rich_rml_dx11.cpp, rich_dds.h); RmlUi keeps one texture per
 //     path, all released at the first non-drawing frame after drawing (the panel closed) and when a rebuild finds
 //     more than kMaxCachedImages. A missing or bad file draws nothing and never fails the renderer.
-// Logging: one-time lines only ("[Rich] hook ...", "[Rich] font ...", "[Rich] theme ...", "[Rich] document built
-// in ..." for the first rebuild, failures), plus per open "[Rich] slowest rebuild this open: ..." (LoadDocument
-// through the Update + Render that follow it, so image reads count) and one line per failing image path (capped).
+// Logging: one-time lines only ("[Rich] hook ...", "[Rich] font ...", "[Rich] fallback font ...", "[Rich] theme ...",
+// "[Rich] document built in ..." for the first rebuild, failures), plus per open "[Rich] slowest rebuild this
+// open: ..." (LoadDocument through the Update + Render that follow it, so image reads count) and one line per
+// failing image path (capped).
 
 #include "rich_render.h"
 
@@ -98,6 +100,7 @@ Rml::Context* g_ctx = nullptr;
 Rml::ElementDocument* g_doc = nullptr;
 std::vector<unsigned char> g_font;           // RmlUi keeps pointing into it: never freed
 std::vector<unsigned char> g_font_fallback;  // segoeui.ttf when RmlUi rejects the game font; never freed
+std::vector<unsigned char> g_font_cjk;       // the CJK fallback face (msyh / simsun) RmlUi took; never freed
 cgfs16::UiPipelineState g_ui;
 
 bool g_was_drawing = false;
@@ -308,6 +311,34 @@ const char* InitRml(IDXGISwapChain* sc, HRESULT* hr) {
     if (!rich_font::Ok(font)) {
         *hr = E_FAIL;
         return "Rml::LoadFontFace";
+    }
+    // CJK fallback face (spec 6.5): RmlUi draws glyphs the main face lacks (zh texts) from it. Read once here; one
+    // shared buffer, re-read per candidate (a rejected buffer is not referenced by RmlUi). Never fails the renderer.
+    {
+        const wchar_t* cjk[rich_font::kFallbackCount] = {L"C:\\Windows\\Fonts\\msyh.ttc", L"C:\\Windows\\Fonts\\msyh.ttf",
+                                                         L"C:\\Windows\\Fonts\\simsun.ttc"};
+        const rich_font::Fallback fb = rich_font::ChooseFallback(
+            [&](int i) { return ReadFile(cjk[i], &g_font_cjk); },
+            [&](int i) {
+                (void)i;
+                return Rml::LoadFontFace(Rml::Span<const Rml::byte>(g_font_cjk.data(), g_font_cjk.size()), "rich-cjk",
+                                         Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal, true);
+            });
+        switch (fb.result) {
+        case rich_font::FallbackResult::Loaded:
+            Log("[Rich] fallback font %ls", cjk[fb.index]);
+            break;
+        case rich_font::FallbackResult::NotFound:
+            g_font_cjk.clear();
+            g_font_cjk.shrink_to_fit();
+            Log("[Rich] fallback font not found (%ls, %ls, %ls)", cjk[0], cjk[1], cjk[2]);
+            break;
+        case rich_font::FallbackResult::Rejected:
+            g_font_cjk.clear();
+            g_font_cjk.shrink_to_fit();
+            Log("[Rich] fallback font rejected by RmlUi (%ls, %ls, %ls)", cjk[0], cjk[1], cjk[2]);
+            break;
+        }
     }
     g_ctx = Rml::CreateContext("rich", Rml::Vector2i(w, h));
     if (!g_ctx) {

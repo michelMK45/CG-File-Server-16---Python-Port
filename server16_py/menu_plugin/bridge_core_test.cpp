@@ -1354,6 +1354,41 @@ static void TestFontChoice() {
           !rich_font::Ok(Result::NoneReadable) && !rich_font::Ok(Result::GameRejectedSystemUnreadable));
 }
 
+// Phase 2 final review, finding 2 (spec 6.5): the CJK fallback face is the first readable candidate RmlUi accepts
+// (msyh.ttc, msyh.ttf, simsun.ttc); none readable or all rejected never fails the renderer, it is only logged.
+static void TestFallbackFontChoice() {
+    using rich_font::ChooseFallback;
+    using rich_font::FallbackResult;
+    CHECK(rich_font::kFallbackCount == 3);
+    struct Fake {
+        bool readable[3], loads[3];
+        std::vector<int> loaded;
+    };
+    auto run = [](Fake& f) {
+        return ChooseFallback([&](int i) { return f.readable[i]; },
+                              [&](int i) {
+                                  f.loaded.push_back(i);
+                                  return f.loads[i];
+                              });
+    };
+    Fake first{{true, true, true}, {true, true, true}, {}};
+    rich_font::Fallback r = run(first);
+    CHECK(r.result == FallbackResult::Loaded && r.index == 0 && first.loaded == std::vector<int>({0}));
+    Fake no_ttc{{false, true, true}, {true, true, true}, {}};
+    r = run(no_ttc);
+    CHECK(r.result == FallbackResult::Loaded && r.index == 1 && no_ttc.loaded == std::vector<int>({1}));
+    Fake rejected_then_simsun{{true, false, true}, {false, true, true}, {}};
+    r = run(rejected_then_simsun);
+    CHECK(r.result == FallbackResult::Loaded && r.index == 2 &&
+          rejected_then_simsun.loaded == std::vector<int>({0, 2}));
+    Fake none{{false, false, false}, {true, true, true}, {}};
+    r = run(none);
+    CHECK(r.result == FallbackResult::NotFound && r.index == -1 && none.loaded.empty());
+    Fake all_rejected{{true, true, true}, {false, false, false}, {}};
+    r = run(all_rejected);
+    CHECK(r.result == FallbackResult::Rejected && r.index == -1 && all_rejected.loaded == std::vector<int>({0, 1, 2}));
+}
+
 // FIFA's own Present table is never chained (rich_hook.h): only "same table" or "reached by forwarding".
 static void TestFifaTableDecision() {
     using rich_hook::Decide;
@@ -2023,6 +2058,7 @@ int main() {
     TestStyleOfMenuText();
     TestFifaTableDecision();
     TestFontChoice();
+    TestFallbackFontChoice();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures;
 }
