@@ -16,8 +16,8 @@
 //     (no RmlUi Update/Render, no state swap).
 //   - The view: SyncShared copies RichState::view (built on FIFA's Apt thread by rich_core, never here) only
 //     while RichShouldDraw holds and only when view_version changed since the last copy.
-//   - Drawing frames: the first one after the panel appears (the host's first RICH|tick, rich_core `shown`)
-//     samples two backbuffer texels for the theme, and again once kThemeResampleMs later; the document
+//   - Drawing frames: once per open, rich_theme::kSampleDelayMs after the first one, two backbuffer texels are
+//     sampled for the theme (until then: the last open's colours); the document
 //     (rich_rml::BuildDocument: tab strip, rows, image box, description) is rebuilt only when the copied view's
 //     version, the theme or the backbuffer size changed; Update + Render run inside the plugin's own
 //     ID3DDeviceContextState (ui_pipeline_state.h), so FIFA's whole D3D11 state is parked and comes back as it
@@ -62,7 +62,6 @@ constexpr int kPresentSlot = 8;
 // Theme texels as fractions of the backbuffer: FIFA's header strip and the middle of its panel.
 constexpr float kHeaderX = 0.50f, kHeaderY = 0.06f, kPanelX = 0.50f, kPanelY = 0.50f;
 // FIFA may still be fading the R3 screen in at the first drawn frame: the theme is sampled once more after this.
-constexpr unsigned long long kThemeResampleMs = 500;
 
 // ---- shared with the host ---------------------------------------------------------------------------------
 
@@ -104,7 +103,7 @@ std::vector<unsigned char> g_font_cjk;       // the CJK fallback face (msyh / si
 cgfs16::UiPipelineState g_ui;
 
 bool g_was_drawing = false;
-bool g_theme_resampled = false;               // second sample, kThemeResampleMs after the first drawn frame
+bool g_theme_sampled = false;                 // this open (rich_theme::SampleNow)
 unsigned long long g_first_draw_ms = 0;
 rich_theme::Theme g_theme = rich_theme::Default();
 bool g_theme_dirty = false;    // sampled since the document was built
@@ -116,7 +115,7 @@ double g_slowest_rebuild_ms = -1.0;  // this open: LoadDocument + the Update/Ren
 
 // Row images held by RmlUi (one texture per path, kept for the open): released when the panel closes, and all of
 // them when a rebuild finds more than this many (the selected row's one is read again at the next Render).
-constexpr int kMaxCachedImages = 32;
+constexpr int kMaxCachedImages = 96;  // a flag is 4 KB, a preview 230 KB
 
 // ---- helpers ------------------------------------------------------------------------------------------------
 
@@ -429,16 +428,14 @@ const char* DrawFrame(IDXGISwapChain* sc, HRESULT* hr) {
     bb.p->GetDesc(&bbd);
     const int w = static_cast<int>(bbd.Width), h = static_cast<int>(bbd.Height);
 
-    if (!g_was_drawing) {  // first drawn frame after the panel appeared: FIFA's own colours, before we draw
+    if (!g_was_drawing) {
+        g_was_drawing = true;
+        g_theme_sampled = false;
+        g_first_draw_ms = GetTickCount64();
+    } else if (rich_theme::SampleNow(g_theme_sampled, g_first_draw_ms, GetTickCount64())) {
+        g_theme_sampled = true;  // FIFA's own colours, before we draw
         *hr = SampleTheme(dev.p, ctx.p, bb.p, bbd);
         if (FAILED(*hr)) return "theme sample";
-        g_was_drawing = true;
-        g_theme_resampled = false;
-        g_first_draw_ms = GetTickCount64();
-    } else if (!g_theme_resampled && GetTickCount64() - g_first_draw_ms >= kThemeResampleMs) {
-        g_theme_resampled = true;  // once more, after FIFA's fade-in (both lines logged)
-        *hr = SampleTheme(dev.p, ctx.p, bb.p, bbd);
-        if (FAILED(*hr)) return "theme resample";
     }
 
     FrameGuard guard;

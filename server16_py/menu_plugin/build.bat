@@ -54,7 +54,7 @@ REM builds them). The D3D DLLs are delay-loaded, so a missing one only disables 
 REM never the bridge.
 set "THIRDPARTY=%SRCDIR%..\d3d_overlay\thirdparty"
 cl /nologo /O2 /W4 /EHa /std:c++17 /utf-8 /MT /LD ^
-  "%SRCDIR%SERVER16_Menu.cpp" "%SRCDIR%rich_render.cpp" "%SRCDIR%rich_rml_dx11.cpp" ^
+  "%SRCDIR%SERVER16_Menu.cpp" "%SRCDIR%rich_render.cpp" "%SRCDIR%rich_rml_dx11.cpp" "%SRCDIR%rich_typing.cpp" ^
   /I "%THIRDPARTY%\RmlUi\Include" /I "%SRCDIR%..\d3d_overlay" ^
   /Fo:"%OUTDIR%\\" /Fd:"%OUTDIR%\SERVER16_Menu.pdb" ^
   /link /DLL /OUT:"%OUTDIR%\SERVER16_Menu.asi" /IMPLIB:"%OUTDIR%\SERVER16_Menu.lib" kernel32.lib user32.lib ^

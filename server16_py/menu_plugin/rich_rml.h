@@ -24,6 +24,7 @@
 #include <string>
 
 #include "menu_model.h"
+#include "menu_session.h"
 #include "rich_theme.h"
 
 namespace rich_rml {
@@ -159,6 +160,12 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     const int img_h = (std::max)((std::min)(img_w * 9 / 16, rows_h), 1);
     const int desc_top = rows_top + rows_h + pad;
     const int desc_h = (std::max)(ph - desc_top - pad, 1);
+    // the on-screen keyboard: under the image box
+    const int osk_top = rows_top + img_h + pad;
+    const int key_w = (std::max)(img_w / menu_session::kOskColumns, 1);
+    const int key_rows = menu_session::kOskKeys / menu_session::kOskColumns;
+    const int key_h = (std::max)((std::min)((rows_top + rows_h - osk_top) / key_rows, key_w * 5 / 4), 1);
+    const double key_font = (std::min)(key_h * 0.6, key_w * 0.6);
     const double tab_font = (std::min)(font * 0.9, tab_h * 0.5);
     const double row_font = (std::min)(font * 0.8, row_h * 0.6);
     const double desc_font = font * 0.7;
@@ -198,6 +205,12 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += "#desc { position: absolute; left: " + Px(pad) + "; top: " + Px(desc_top) + "; width: " +
          Px((std::max)(pw - 2 * pad, 1)) + "; height: " + Px(desc_h) + "; font-size: " + PxF(desc_font) +
          "; overflow: hidden; }\n";
+    d += ".flag { display: inline-block; width: " + Px(row_h * 3 / 4) + "; height: " + Px(row_h / 2) +
+         "; margin-right: 0.4em; vertical-align: middle; }\n";
+    d += ".key { position: absolute; text-align: center; background-color: " + header + "; color: " + on_header +
+         "; width: " + Px((std::max)(key_w - 2, 1)) + "; height: " + Px((std::max)(key_h - 2, 1)) + "; line-height: " +
+         Px((std::max)(key_h - 2, 1)) + "; font-size: " + PxF(key_font) + "; }\n";
+    d += ".key.focus { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
     d += "#notice { position: absolute; left: " + Px(pad) + "; top: " + Px(rows_top) + "; width: " +
          Px((std::max)(pw - 2 * pad, 1)) + "; text-align: center; }\n";
     d += "</style>\n</head>\n<body id=\"panel\">\n";
@@ -222,8 +235,12 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
         for (const menu_model::ViewRow& row : view.rows) {
             if (row.selected && !selected) selected = &row;
             d += row.selected ? "<div class=\"row selected\">" : "<div class=\"row\">";
-            d += "<div class=\"label\">" + EscapeRml(row.label) + "</div>";
-            d += "<div class=\"value\">" + EscapeRml(row.value) + "</div>";
+            d += "<div class=\"label\">";
+            if (!row.icon.empty()) d += "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>";
+            d += EscapeRml(row.label) + "</div>";
+            const bool arrows = row.selected && row.arrows;
+            d += std::string("<div class=\"value\">") + (arrows ? "\xE2\x80\xB9 " : "") + EscapeRml(row.value) +
+                 (arrows ? " \xE2\x80\xBA" : "") + (row.selected && view.typing ? "|" : "") + "</div>";
             d += "</div>";
         }
         d += "</div>\n";
@@ -232,6 +249,15 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
             d += "<img id=\"image\" src=\"" + EscapeRml(selected->image) + "\"/>";
         d += "</div>\n";
         d += "<div id=\"desc\">" + (selected ? EscapeRmlLines(selected->desc) : std::string()) + "</div>\n";
+    }
+    if (view.osk_visible) {
+        for (int k = 0; k < menu_session::kOskKeys; ++k) {
+            d += k == view.osk_focus ? "<div class=\"key focus\"" : "<div class=\"key\"";
+            d += " style=\"left: " + Px(img_left + k % menu_session::kOskColumns * key_w) + "; top: " +
+                 Px(osk_top + k / menu_session::kOskColumns * key_h) + ";\">" + EscapeRml(menu_session::OskLabel(k)) +
+                 "</div>";
+        }
+        d += "\n";
     }
     d += "</body>\n</rml>\n";
     return d;

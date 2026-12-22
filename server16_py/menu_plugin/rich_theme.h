@@ -1,6 +1,6 @@
 // rich_theme.h - colours of the Rich panel (SERVER16_Menu.asi). Pure: two backbuffer texels in, a theme out.
-// The renderer (rich_render.cpp) copies one texel of FIFA's header strip and one of its panel body on the first
-// drawn frame after each RICH|on and asks FromPixels for the colours; any format it cannot read gives Default().
+// The renderer (rich_render.cpp) copies one texel of FIFA's header strip and one of its panel body once per open
+// (SampleNow) and asks FromPixels for the colours; any format it cannot read gives Default().
 // Tested by bridge_core_test.cpp.
 
 #pragma once
@@ -18,9 +18,17 @@ struct Theme {
     bool sampled;  // true when header/panel came from the backbuffer
 };
 
-// A first guess at FIFA 16's Default theme; to be corrected from the live log ([Rich] theme ...).
+// FIFA 16's Default theme as the live log measured it (pruebas 24 and 25): what the first open draws with until its
+// sample.
 inline Theme Default() {
-    return Theme{{0x1B, 0x3B, 0x6F}, {0x0E, 0x1A, 0x2B}, {0xFF, 0xFF, 0xFF}, {0xF2, 0xC2, 0x30}, false};
+    return Theme{{0x05, 0x04, 0x02}, {0xDD, 0xDD, 0xDD}, {0x00, 0x00, 0x00}, {0xF2, 0xC2, 0x30}, false};
+}
+
+// FIFA fades the screen in when the panel appears: a sample taken at once reads near black (#040403). Each open keeps
+// the colours of the last one (the first: Default) and samples once, this long after its first drawn frame.
+constexpr unsigned long long kSampleDelayMs = 500;
+inline bool SampleNow(bool sampled_this_open, unsigned long long first_draw_ms, unsigned long long now_ms) {
+    return !sampled_this_open && now_ms >= first_draw_ms && now_ms - first_draw_ms >= kSampleDelayMs;
 }
 
 namespace detail {

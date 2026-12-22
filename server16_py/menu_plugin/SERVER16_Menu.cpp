@@ -35,6 +35,7 @@
 #include "bridge_arm.h"
 #include "bridge_core.h"
 #include "menu_protocol.h"
+#include "rich_typing.h"
 #include "rich_render.h"
 
 namespace {
@@ -342,11 +343,17 @@ void* CGFS16Call(void*, void*, void*, void*) {
     } else {
         try {  // /EHa: also catches a fault while reading `text`
             const std::string request(text);
+            std::string line;
+            bool typing = false;
             {
                 MenuLock lock;
                 answer = bridge::AnswerMenu(request, g_files, g_menu_state, g_data_dir, g_rich_state,
                                             GetTickCount64());
+                line.swap(g_rich_state.log);
+                typing = bridge::RichWantsTyping(g_rich_state, GetTickCount64());
             }
+            if (typing) rich_typing::Wake();
+            if (!line.empty()) Log("%s", line.c_str());
             LogCall(request, answer);
         } catch (...) {
             LogExceptionOnce("answering", 0);
@@ -440,6 +447,17 @@ void StartRichRenderer() {
         style == "rich" && !on ? " ([Menu] RichRenderer=0)" : "");
     if (!on) return;
     rich::Bind(&g_menu_lock, &g_rich_state);
+    // the search field's PC keyboard (its own thread; the hook exists only while the field is active)
+    const bool typing = rich_typing::Start(
+        [] {
+            MenuLock lock;
+            return bridge::RichWantsTyping(g_rich_state, GetTickCount64());
+        },
+        [](const bridge::TypedKey& key) {
+            MenuLock lock;
+            bridge::RichTyped(g_rich_state, key, GetTickCount64());
+        });
+    if (!typing) Log("[Rich] typing: no thread (err=%lu); the on-screen keyboard still works", GetLastError());
     if (HANDLE thread = CreateThread(nullptr, 0, RichInstallThread, nullptr, 0, nullptr))
         CloseHandle(thread);
     else

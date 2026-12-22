@@ -242,7 +242,18 @@ inline std::string AnswerMenu(std::string_view request, Files& files, MenuState&
     if (command == "SAVE") return menu_detail::Save(args, files, state, data_dir);
     if (command == "GROUPS" && bar == std::string_view::npos) return menu_detail::Groups(state);
     if (command == "STADIUMS") return bar == std::string_view::npos ? "ERR|STADIUMS" : menu_detail::Stadiums(args, state);
-    if (command == "RICH" || command == "KEY") return AnswerRich(request, state, rich, now_ms);
+    if (command == "RICH" || command == "KEY") {
+        const std::string answer = AnswerRich(request, state, rich, now_ms);
+        if (!rich.pending_record.empty()) {  // the Rich menu closed with changes: its record, as SAVE writes one
+            const std::string record = std::move(rich.pending_record);
+            rich.pending_record.clear();
+            const std::string saved = menu_detail::Save(record, files, state, data_dir);
+            if (saved.compare(0, 3, "OK|") == 0) rich.saved = rich.pending_saved;
+            rich.log = "[Rich] saved #" + std::to_string(rich.pending_saved.seq) + " (" + std::to_string(record.size()) +
+                       " bytes) -> " + saved;
+        }
+        return answer;
+    }
     if (command == "LOG") return "OK";
     if (command == "PING" && bar == std::string_view::npos) return std::string("PONG|") + kProtocol;
     return detail::Err(command);

@@ -15,8 +15,17 @@
 //   RICH|tick                           -> OK (tick = now, shown) while open, else OFF; also OFF (and closed)
 //                                          when the renderer saw no frame for 500 ms (the hook is no longer
 //                                          reached: another mod rewrote the slot, ...)
-//   RICH|close                          -> OK, closed
-//   KEY|<code>                          -> while open (read only: no value changes in phase 2):
+//   RICH|close                          -> OK, closed (what was changed is dropped)
+// The host sent SEQ=<its last record number> at RICH|open: the menu edits (a menu_session::Session answers the keys)
+//   KEY|<code>                          -> UI_UP / UI_DOWN: a row, L2 / R2: a page of rows, UI_LEFT / UI_RIGHT: the
+//                                          row's value, L1 / R1: tab, ADVANCE, BACK (menu_session.h); the answer is
+//                                          the sound to play: SND|IMMEDIATE_MOVE_CURSOR, SND|TOGGLE_UPDATE (a value or
+//                                          a tab), SND|PRIMARY_SELECT, SND|CANCEL; OK: nothing happened; or
+//                                          EXIT|<seq>: closed, what changed is saved (pending_record: AnswerMenu
+//                                          writes it) and <seq> is the last record number now
+//   RICH|exit                           -> the host leaves by itself: saved as BACK does, EXIT|<seq> (OFF: not open)
+// No SEQ= (an older host): read only, as follows
+//   KEY|<code>                          -> while open:
 //                                          UI_UP / UI_DOWN: previous / next of the rows shown, clamped (no wrap)
 //                                            -> SND|IMMEDIATE_MOVE_CURSOR when the row changed, else OK
 //                                          L1 / R1: previous / next tab, wrapping, row 0, out of an entry
@@ -43,17 +52,20 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "bridge_core.h"
 #include "menu_model.h"
+#include "menu_session.h"
 
 namespace bridge {
 
 constexpr const char* kRichProtocol = "rich-1";
 constexpr unsigned long long kRichTickTimeoutMs = 2000;  // the host ticks every ~500 ms; silence = menu gone
+constexpr unsigned long long kRichTypedEchoMs = 150;     // a typed key FIFA may still report as a menu key
 constexpr unsigned long long kRichFrameTimeoutMs = 500;  // FIFA presents every ~16 ms; silence = hook not reached
 
 struct RichState {
@@ -73,6 +85,18 @@ struct RichState {
     std::string lang;                  // LANG= of RICH|open (the host's language); empty: none sent
     int l1 = -1, r1 = -1;              // L1= / R1= of RICH|open; -1: not sent (an older host)
     int view_version = 0;              // changes whenever `view` was rebuilt (open, a key that changed something)
+    std::unique_ptr<menu_session::Session> session;  // the menu being edited (SEQ= sent); null: read only
+    menu_model::Saved saved;           // what the saves of this FIFA session left: kept between opens
+    menu_model::Saved pending_saved;   // `saved` once pending_record is written
+    std::string pending_record;        // a record to write (AnswerMenu does, in the same request)
+    unsigned long long last_typed_ms = 0;  // the last TypedKey
+    std::string log;                   // a line for the plugin's log (the caller takes it)
+};
+
+// one key of the PC keyboard while the search field takes text (rich_typing.h)
+struct TypedKey {
+    enum Kind { Char, Erase, Done } kind = Char;
+    std::string utf8;  // Char
 };
 
 // The renderer is ready but its hook has not run for kRichFrameTimeoutMs: nothing would be drawn.
@@ -86,7 +110,26 @@ inline bool RichShouldDraw(const RichState& rich, unsigned long long now_ms) {
            (now_ms <= rich.last_tick_ms || now_ms - rich.last_tick_ms <= kRichTickTimeoutMs);
 }
 
+// The search field takes text and the panel is on screen: the plugin reads the PC keyboard.
+inline bool RichWantsTyping(const RichState& rich, unsigned long long now_ms) {
+    return RichShouldDraw(rich, now_ms) && !RichFramesStale(rich, now_ms) && rich.session && rich.session->typing();
+}
+
 namespace rich_detail {
+
+inline void Publish(RichState& rich) {
+    rich.view = rich.session->view();
+    rich.row = rich.view.selected_row;
+    ++rich.view_version;
+}
+
+// closed without saving
+inline void Drop(RichState& rich, const char* why) {
+    if (rich.open && rich.session && rich.session->changed())
+        rich.log = std::string("[Rich] changes dropped: ") + why;
+    rich.open = false;
+    rich.session.reset();
+}
 
 inline bool HasKey(const RichState& rich, const char* name, long long code) {
     const auto it = rich.keys.find(name);
@@ -103,7 +146,7 @@ inline bool IsMappedKey(const RichState& rich, long long code) {
 }
 
 inline std::string Open(std::string_view args, const MenuState& menu, RichState& rich, unsigned long long now_ms) {
-    rich.open = false;
+    Drop(rich, "opened again");
     rich.shown = false;
     // args = "open|<protocol>|NAME=code|..."
     std::vector<std::string_view> parts;
@@ -119,6 +162,7 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
         return "RICH|off";
     rich.keys.clear();
     rich.lang.clear();
+    bool editable = false;
     for (size_t i = 2; i < parts.size(); ++i) {
         const size_t eq = parts[i].find('=');
         if (eq == std::string_view::npos || eq == 0) continue;
@@ -128,6 +172,11 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
         }
         long long code = 0;
         if (!detail::ParseInt(parts[i].substr(eq + 1), code)) continue;
+        if (parts[i].substr(0, eq) == "SEQ") {  // both menus number their records together: the app skips a repeated one
+            editable = true;
+            if (code > rich.saved.seq) rich.saved.seq = code;
+            continue;
+        }
         rich.keys[std::string(parts[i].substr(0, eq))] = static_cast<int>(code);
     }
     const auto l1 = rich.keys.find("L1");
@@ -135,25 +184,71 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
     rich.l1 = l1 != rich.keys.end() ? l1->second : -1;
     rich.r1 = r1 != rich.keys.end() ? r1->second : -1;
     rich.model = menu_model::Parse(menu.text);
-    rich.prepared = menu_model::Prepare(rich.model, rich.lang);
     rich.nav = menu_model::Nav();
-    rich.view = menu_model::BuildFrom(rich.prepared, rich.nav);
+    rich.last_typed_ms = 0;
+    if (editable) {
+        rich.session = std::make_unique<menu_session::Session>(rich.model, rich.lang, rich.saved, menu.stadiums,
+                                                               menu.groups);
+        Publish(rich);
+    } else {
+        rich.prepared = menu_model::Prepare(rich.model, rich.lang);
+        rich.view = menu_model::BuildFrom(rich.prepared, rich.nav);
+        rich.row = 0;
+        ++rich.view_version;
+    }
     rich.open = true;
-    rich.row = 0;
-    ++rich.view_version;
     rich.last_tick_ms = now_ms;
     return "RICH|on";
 }
 
+// leaves the editable menu: the record of what changed goes to pending_record
+inline std::string Exit(RichState& rich) {
+    rich.pending_saved = rich.saved;
+    rich.pending_record = rich.session->TakeRecord(rich.pending_saved);
+    rich.session.reset();
+    rich.open = false;
+    return "EXIT|" + std::to_string(rich.pending_record.empty() ? rich.saved.seq : rich.pending_saved.seq);
+}
+
+inline std::string SessionKey(long long code, RichState& rich, unsigned long long now_ms) {
+    using menu_session::Effect;
+    // a key typed in the search is not a menu key too, should FIFA have seen it
+    if (rich.last_typed_ms != 0 && now_ms - rich.last_typed_ms < kRichTypedEchoMs) return "OK";
+    menu_session::Session& s = *rich.session;
+    Effect effect = Effect::None;
+    if (HasKey(rich, "UI_UP", code)) {
+        effect = s.Move(-1);
+    } else if (HasKey(rich, "UI_DOWN", code)) {
+        effect = s.Move(1);
+    } else if (HasKey(rich, "L2", code) || HasKey(rich, "R2", code)) {
+        if (!s.typing()) effect = s.Move(HasKey(rich, "R2", code) ? menu_model::kVisibleRows : -menu_model::kVisibleRows);
+    } else if (HasKey(rich, "UI_LEFT", code) || HasKey(rich, "UI_RIGHT", code)) {
+        effect = s.Toggle(HasKey(rich, "UI_RIGHT", code) ? 1 : -1);
+    } else if (HasKey(rich, "L1", code) || HasKey(rich, "R1", code)) {
+        effect = s.Tabs(HasKey(rich, "R1", code) ? 1 : -1);
+    } else if (HasKey(rich, "ADVANCE", code)) {
+        effect = s.Advance();
+    } else if (HasKey(rich, "BACK", code)) {
+        effect = s.Back();
+    }
+    if (effect == Effect::None) return "OK";
+    if (effect == Effect::Exit) return Exit(rich);
+    Publish(rich);
+    if (effect == Effect::Moved) return "SND|IMMEDIATE_MOVE_CURSOR";
+    if (effect == Effect::Changed) return "SND|TOGGLE_UPDATE";
+    return effect == Effect::Selected ? "SND|PRIMARY_SELECT" : "SND|CANCEL";
+}
+
 inline std::string Key(std::string_view args, RichState& rich, unsigned long long now_ms) {
     if (!rich.open || rich.failed) {
-        rich.open = false;
+        Drop(rich, "the renderer failed");
         return "OFF";
     }
     rich.last_tick_ms = now_ms;
     long long code = 0;
     if (!detail::ParseInt(args, code)) return "OK";
     rich.last_key = static_cast<int>(code);
+    if (rich.session) return SessionKey(code, rich, now_ms);
     if (!IsMappedKey(rich, code)) return "OK";  // nothing to do: never build the list for it
     // the whole list (not the window): the keys navigate every row; nav as shown (Build clamps it)
     const menu_model::View view = menu_model::BuildFrom(rich.prepared, rich.nav, false);
@@ -222,6 +317,20 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
 
 }  // namespace rich_detail
 
+// One key of the PC keyboard, taken by the plugin's hook while RichWantsTyping.
+inline void RichTyped(RichState& rich, const TypedKey& key, unsigned long long now_ms) {
+    if (!rich.open || !rich.session || !rich.session->typing()) return;
+    if (key.kind == TypedKey::Char) {
+        rich.session->Type(key.utf8);
+    } else if (key.kind == TypedKey::Erase) {
+        rich.session->Erase();
+    } else {
+        rich.session->EndTyping();
+    }
+    rich.last_typed_ms = now_ms;
+    rich_detail::Publish(rich);
+}
+
 // request is "RICH" or "KEY" with its arguments after the first '|' (args; empty when there is no bar).
 inline std::string AnswerRich(std::string_view request, const MenuState& menu, RichState& rich,
                               unsigned long long now_ms) {
@@ -234,7 +343,7 @@ inline std::string AnswerRich(std::string_view request, const MenuState& menu, R
     if (sub == "open") return rich_detail::Open(args, menu, rich, now_ms);
     if (sub == "tick") {
         if (!rich.open || rich.failed || RichFramesStale(rich, now_ms)) {
-            rich.open = false;
+            rich_detail::Drop(rich, "the panel is not drawn any more");
             return "OFF";
         }
         rich.last_tick_ms = now_ms;
@@ -242,8 +351,14 @@ inline std::string AnswerRich(std::string_view request, const MenuState& menu, R
         return "OK";
     }
     if (sub == "close") {
-        rich.open = false;
+        rich_detail::Drop(rich, "closed by the host");
         return "OK";
+    }
+    if (sub == "exit") {
+        if (!rich.open) return "OFF";
+        if (rich.session) return rich_detail::Exit(rich);
+        rich.open = false;
+        return "EXIT";
     }
     return "ERR|RICH";
 }

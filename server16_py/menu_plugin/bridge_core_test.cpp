@@ -24,6 +24,7 @@
 #include "rich_texts.h"
 #include "rich_theme.h"
 #include "rich_tokens.h"
+#include "rich_typing.h"
 
 namespace {
 
@@ -1333,8 +1334,8 @@ static void TestThemeFromPixelUnknownFormat() {
     CHECK(!d.sampled);
     CHECK(SameRgb(t.header, d.header) && SameRgb(t.panel, d.panel) && SameRgb(t.text, d.text) &&
           SameRgb(t.highlight, d.highlight));
-    CHECK(SameRgb(d.header, {0x1B, 0x3B, 0x6F}) && SameRgb(d.panel, {0x0E, 0x1A, 0x2B}) &&
-          SameRgb(d.text, {0xFF, 0xFF, 0xFF}) && SameRgb(d.highlight, {0xF2, 0xC2, 0x30}));
+    CHECK(SameRgb(d.header, {0x05, 0x04, 0x02}) && SameRgb(d.panel, {0xDD, 0xDD, 0xDD}) &&
+          SameRgb(d.text, {0x00, 0x00, 0x00}) && SameRgb(d.highlight, {0xF2, 0xC2, 0x30}));
 }
 
 static void TestStyleOfMenuText() {
@@ -2022,6 +2023,231 @@ static void TestEditGolden() {
     CHECK(cases >= 14);
 }
 
+namespace {
+
+const std::string kEditOpen = std::string(kNavOpen) + "|L2=102|R2=103|SEQ=";
+
+// the menu of `text` opened for editing, the host's last record `seq`, and on screen
+struct RichMenu {
+    FakeFiles f;
+    bridge::MenuState s;
+    bridge::RichState r;
+    explicit RichMenu(const std::string& text) {
+        r.renderer_ready = true;
+        f.files[kMenuTxt] = text;
+    }
+    std::string Open(const std::string& seq, unsigned long long now = 0) {
+        Ask(f, s, "OPEN");
+        const std::string answer = AskRich(f, s, r, kEditOpen + seq, now);
+        AskRich(f, s, r, "RICH|tick", now);
+        return answer;
+    }
+    std::string Key(int code, unsigned long long now = 0) {
+        return AskRich(f, s, r, "KEY|" + std::to_string(code), now);
+    }
+    size_t Records() { return f.List(kOut).size(); }
+};
+
+}  // namespace
+
+static void TestRichToggleAndSound() {
+    RichMenu m(kNavMenu);
+    CHECK(m.Open("0") == "RICH|on" && m.r.session);
+    int version = m.r.view_version;
+    CHECK(m.Key(39) == "SND|TOGGLE_UPDATE" && m.r.view_version != version && m.r.view.rows[0].value == "Tour");
+    CHECK(m.Key(37) == "SND|TOGGLE_UPDATE" && m.r.view.rows[0].value == "Home");
+    CHECK(m.Key(40) == "SND|IMMEDIATE_MOVE_CURSOR" && m.r.row == 1);
+    version = m.r.view_version;
+    CHECK(m.Key(39) == "OK" && m.Key(1538) == "OK" && m.r.view_version == version);
+    CHECK(m.Key(13) == "SND|PRIMARY_SELECT" && m.r.view.rows[0].name == "STADIUMGROUP");
+    CHECK(m.Key(27) == "SND|CANCEL");
+    CHECK(m.Key(101) == "SND|TOGGLE_UPDATE" && m.r.view.current_tab == 1);
+}
+
+static void TestRichPageKeys() {
+    RichMenu m(ManyRowsMenu(64));
+    m.Open("0");
+    CHECK(m.Key(103) == "SND|IMMEDIATE_MOVE_CURSOR" && m.r.row == 12);
+    CHECK(m.Key(102) == "SND|IMMEDIATE_MOVE_CURSOR" && m.r.row == 0);
+    CHECK(m.Key(102) == "OK");
+}
+
+static void TestRichExitWritesTheRecord() {
+    RichMenu m(kNavMenu);
+    m.Open("0");
+    CHECK(m.Key(27) == "EXIT|0" && !m.r.open && m.Records() == 0 && m.r.log.empty());  // nothing changed
+    m.Open("0");
+    m.Key(101);
+    m.Key(39);
+    CHECK(m.Key(27) == "EXIT|1" && !m.r.open);
+    CHECK(m.f.files[kOut + L"\\00000001.txt"] == "CGFS16OUT|v1|1|LANG=0:eng|SCOREBOARD=0:Default|END");
+    CHECK(m.r.log.find("[Rich] saved #1 (") == 0 && m.r.log.find("-> OK|1") != std::string::npos && m.r.saved.seq == 1 && m.r.saved.save_seq == 1);
+    // the app has not applied it (no ACK): the player's choice is still shown; leaving through the host saves too
+    m.Open("1");
+    m.Key(101);
+    CHECK(m.r.view.rows[0].value == "Default");
+    m.Key(39);
+    CHECK(AskRich(m.f, m.s, m.r, "RICH|exit") == "EXIT|2" && m.Records() == 2);
+    CHECK(AskRich(m.f, m.s, m.r, "RICH|exit") == "OFF" && m.Records() == 2);
+}
+
+static void TestRichExitWriteFails() {
+    RichMenu m(kNavMenu);
+    m.f.fail_write = true;
+    m.Open("4");
+    m.Key(101);
+    m.Key(39);
+    CHECK(m.Key(27) == "EXIT|5" && !m.r.open);  // never trapped
+    CHECK(m.r.log.find("ERR|write") != std::string::npos && m.r.saved.save_seq == 0 && m.r.saved.rows.empty());
+    m.f.fail_write = false;
+    m.Open("5");
+    m.Key(101);
+    CHECK(m.r.view.rows[0].value == "LaLiga");  // the app's again: nothing was saved
+}
+
+static void TestRichTypingSwallowsKeys() {
+    RichMenu m(kPickMenu);
+    m.Open("0");
+    m.Key(13);  // the picker
+    m.Key(38);  // Buscar
+    CHECK(!bridge::RichWantsTyping(m.r, 0));
+    CHECK(m.Key(13) == "SND|PRIMARY_SELECT" && bridge::RichWantsTyping(m.r, 0));
+    const int version = m.r.view_version;
+    bridge::RichTyped(m.r, {bridge::TypedKey::Char, "r"}, 1000);
+    CHECK(m.r.view_version != version && m.r.view.rows[1].value == "r");
+    CHECK(m.Key(13, 1050) == "OK" && m.Key(27, 1050) == "OK" && m.r.session->typing());
+    bridge::RichTyped(m.r, {bridge::TypedKey::Erase, ""}, 1100);
+    CHECK(m.r.session->query().empty());
+    CHECK(m.Key(27, 1300) == "SND|CANCEL" && !m.r.session->typing() && m.r.open);
+    m.Key(13, 1300);
+    bridge::RichTyped(m.r, {bridge::TypedKey::Done, ""}, 2000);
+    CHECK(!m.r.session->typing());
+    bridge::RichTyped(m.r, {bridge::TypedKey::Char, "x"}, 2001);  // late: the field is closed
+    CHECK(m.r.session->query().empty());
+}
+
+static void TestRichWantsTyping() {
+    const auto typing = [](RichMenu& m) {
+        m.r.last_frame_ms = 1000;
+        m.Open("0", 1000);
+        m.Key(13, 1000);
+        m.Key(38, 1000);
+        m.Key(13, 1000);
+        return bridge::RichWantsTyping(m.r, 1000);
+    };
+    RichMenu m(kPickMenu);
+    CHECK(typing(m));
+    CHECK(!bridge::RichWantsTyping(m.r, 1000 + bridge::kRichTickTimeoutMs + 1));  // the host went away
+    m.r.last_frame_ms = 1000;
+    CHECK(!bridge::RichWantsTyping(m.r, 1000 + bridge::kRichFrameTimeoutMs + 1));  // nothing is drawn
+    AskRich(m.f, m.s, m.r, "RICH|close", 1000);
+    CHECK(!bridge::RichWantsTyping(m.r, 1000));
+    CHECK(typing(m));
+    AskRich(m.f, m.s, m.r, "RICH|exit", 1000);
+    CHECK(!bridge::RichWantsTyping(m.r, 1000));
+    CHECK(typing(m));
+    m.r.failed = true;
+    CHECK(!bridge::RichWantsTyping(m.r, 1000));
+}
+
+static void TestRichSeqShared() {
+    RichMenu m(kNavMenu);
+    m.r.saved.seq = 5;
+    m.Open("7");
+    m.Key(101);
+    m.Key(39);
+    CHECK(m.Key(27) == "EXIT|8");
+    m.Open("3");  // a host that lost count
+    m.Key(101);
+    m.Key(39);
+    CHECK(m.Key(27) == "EXIT|9");
+}
+
+static void TestRichReadOnlyWithoutSeq() {
+    RichMenu m(kNavMenu);
+    Ask(m.f, m.s, "OPEN");
+    CHECK(AskRich(m.f, m.s, m.r, kNavOpen) == "RICH|on" && !m.r.session);
+    CHECK(m.Key(39) == "OK" && m.Key(27) == "EXIT" && m.Records() == 0);
+}
+
+static void TestRichCloseDropsChanges() {
+    RichMenu m(kNavMenu);
+    m.Open("0");
+    m.Key(101);
+    m.Key(39);
+    CHECK(AskRich(m.f, m.s, m.r, "RICH|close") == "OK" && m.Records() == 0 && !m.r.session);
+    CHECK(m.r.log == "[Rich] changes dropped: closed by the host");
+}
+
+static void TestTypingTakes() {
+    using rich_typing::Takes;
+    for (unsigned vk : {0x08u, 0x0Du, 0x1Bu, 0x20u, 0x41u, 0x5Au, 0x30u, 0x39u, 0x60u, 0xBDu, 0xC0u, 0xDEu})
+        CHECK(Takes(vk, false, false, false));
+    for (unsigned vk : {0x25u, 0x26u, 0x27u, 0x28u, 0x09u, 0x70u, 0x7Bu, 0x10u, 0x11u, 0x5Bu, 0x2Cu})
+        CHECK(!Takes(vk, false, false, false));  // arrows, Tab, F1, F12, modifiers, Print Screen
+    CHECK(!Takes('C', true, false, false) && !Takes('F', false, true, false) && !Takes('D', false, false, true));
+    CHECK(Takes('2', true, true, false));  // AltGr
+    CHECK(!Takes(0x0D, false, true, false) && !Takes(0x1B, true, true, false));  // Alt+Enter is FIFA's / Windows'
+}
+
+static void TestTypingKeyUpFollowsKeyDown() {
+    rich_typing::KeyFilter k;
+    bool typed = false;
+    k.Held(0x0D);  // the Enter that opened the field, still down
+    CHECK(!k.Event(0x0D, true, false, false, false, &typed) && !typed);
+    CHECK(!k.Event(0x0D, false, false, false, false, &typed) && !typed);
+    CHECK(k.Event(0x0D, true, false, false, false, &typed) && typed);
+    CHECK(k.Event(0x0D, false, false, false, false, &typed) && !typed);
+    CHECK(!k.Event('A', false, false, false, false, &typed));  // its key-down went to FIFA: so does the key-up
+    CHECK(!k.Event(0x26, true, false, false, false, &typed) && !typed);
+}
+
+static void TestTypingLifetime() {
+    CHECK(rich_typing::HookNeeded(true, true));
+    CHECK(!rich_typing::HookNeeded(true, false) && !rich_typing::HookNeeded(false, true));
+}
+
+static void TestThemeKeptUntilSample() {
+    CHECK(!rich_theme::SampleNow(false, 1000, 1000) && !rich_theme::SampleNow(false, 1000, 1499));
+    CHECK(rich_theme::SampleNow(false, 1000, 1500) && !rich_theme::SampleNow(true, 1000, 9000));
+}
+
+static void TestBuildDocumentEditing() {
+    const auto count = [](const std::string& text, const std::string& what) {
+        int n = 0;
+        for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+        return n;
+    };
+    const rich_theme::Theme theme = rich_theme::Default();
+    Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
+    CHECK(count(rich_rml::BuildDocument(s.view(), theme, 1920, 1080), "\xE2\x80\xB9 ") == 0);  // "+ Agregar": no value
+    s.Advance();
+    s.Move(-2);
+    const std::string list = rich_rml::BuildDocument(s.view(), theme, 1920, 1080);
+    CHECK(list.find("<div class=\"value\">\xE2\x80\xB9 All (5) \xE2\x80\xBA</div>") != std::string::npos);
+    CHECK(count(list, "<img class=\"flag\" src=\"cgfs16/img/flag/") == 5);  // the stadiums, not "All"
+    CHECK(count(list, "class=\"key") == 0);
+    s.Move(1);
+    s.Advance();
+    const std::string osk = rich_rml::BuildDocument(s.view(), theme, 1920, 1080);
+    CHECK(count(osk, "<div class=\"key") == menu_session::kOskKeys && count(osk, "class=\"key focus\"") == 1);
+    s.Type("<b");
+    const std::string typed = rich_rml::BuildDocument(s.view(), theme, 1920, 1080);
+    CHECK(typed.find("<div class=\"value\">&lt;b|</div>") != std::string::npos && count(typed, "<div class=\"key") == 0);
+    // the keys stay inside the panel
+    s.Move(1);
+    const int sizes[][2] = {{1280, 720}, {2560, 1440}, {2560, 1361}, {1024, 768}};
+    for (const auto& size : sizes) {
+        const std::string d = rich_rml::BuildDocument(s.view(), theme, size[0], size[1]);
+        const rich_rml::Rect p = rich_rml::PanelRect(size[0], size[1]);
+        int left = 0, top = 0;
+        const size_t last = d.rfind("<div class=\"key");
+        left = std::atoi(d.c_str() + d.find("left: ", last) + 6);
+        top = std::atoi(d.c_str() + d.find("top: ", last) + 5);
+        CHECK(left > 0 && left < p.right - p.left && top > 0 && top < (p.bottom - p.top) * 3 / 4);
+    }
+}
+
 static void TestSessionToggleWraps() {
     Session s = OpenSession(std::string(kNavMenu), "eng", SavedAt(0));
     CHECK(s.view().rows.size() == 5 && s.view().rows[0].arrows && !s.view().rows[1].arrows && s.view().rows[2].arrows);
@@ -2413,6 +2639,20 @@ int main() {
     TestPreparedReuseEqualsFreshBuild();
     TestRichViewNoData();
     TestEditGolden();
+    TestRichToggleAndSound();
+    TestRichPageKeys();
+    TestRichExitWritesTheRecord();
+    TestRichExitWriteFails();
+    TestRichTypingSwallowsKeys();
+    TestRichWantsTyping();
+    TestRichSeqShared();
+    TestRichReadOnlyWithoutSeq();
+    TestRichCloseDropsChanges();
+    TestTypingTakes();
+    TestTypingKeyUpFollowsKeyDown();
+    TestTypingLifetime();
+    TestThemeKeptUntilSample();
+    TestBuildDocumentEditing();
     TestSessionToggleWraps();
     TestSessionNoChangeNoRecord();
     TestSessionBehindKeepsChoice();
