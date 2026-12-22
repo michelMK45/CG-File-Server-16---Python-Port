@@ -5,7 +5,7 @@ FIFA 16 has 18 locales (data/loc, locale.ini AVAILABLE_LANG_n) in 16 languages; 
 with ION_Localization.GetLanguage(): eng fre ger ita spa (es, mx) por (pt, br) dut swe nor dan pol rus cze tur
 ara chi. With USE_LANGUAGE_SELECT = 1 (locale.ini / RNA's rna.ini) the language is chosen in the game and can
 change while it runs, so the menu translates itself when it opens:
-  - the menu's data movie carries this table (table_string(), menudata.py);
+  - the menu's data movie carries this table (table_strings(), menudata.py);
   - the app writes keys instead of texts in the data: token("home", team="FC Barcelona") ->
     "{{home~team:FC Barcelona}}"; the menu replaces them in FIFA's language of the moment (English if a language
     has no text), and render() does the same in Python;
@@ -1009,7 +1009,7 @@ TEXTS: dict[str, dict[str, str]] = {
 }
 
 
-SEP_LANG, SEP_FIELD = "^", "~"     # table_string() and token(): never in a text
+SEP_LANG, SEP_FIELD = "^", "~"     # table_strings() and token(): never in a text
 
 
 def token(key: str, **fields) -> str:
@@ -1037,8 +1037,8 @@ def render(value: str, lang: str) -> str:
     return out
 
 
-def table_string() -> str:
-    """The whole table for the menu: languages joined by ^, each "lang~key~text~key~text..."."""
+def table_strings() -> list:
+    """The whole table for the menu: a string per language, "lang~key~text~key~text..."."""
     rows = []
     for lang in LANGUAGES:
         cells = [lang]
@@ -1047,7 +1047,7 @@ def table_string() -> str:
                 raise ValueError(f"{lang}.{key}: a text cannot hold ^ ~ {{{{")
             cells += [key, value]
         rows.append(SEP_FIELD.join(cells))
-    return SEP_LANG.join(rows)
+    return rows
 
 
 def text(lang: str, key: str, **fields) -> str:
