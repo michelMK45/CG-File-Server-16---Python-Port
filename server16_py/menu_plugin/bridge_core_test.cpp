@@ -1311,7 +1311,7 @@ static void TestThemeFromPixelsBgra() {
     CHECK(SameRgb(t.header, {0x1B, 0x3B, 0x6F}));
     CHECK(SameRgb(t.panel, {0x0E, 0x1A, 0x2B}));
     CHECK(SameRgb(t.text, {0xFF, 0xFF, 0xFF}));                      // dark panel -> white text
-    CHECK(SameRgb(t.highlight, rich_theme::Default().highlight));
+    CHECK(SameRgb(t.highlight, {0x1B, 0x3B, 0x6F}));                 // the title bar's colour
     const rich_theme::Theme s = rich_theme::FromPixels(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, header, panel);
     CHECK(s.sampled && SameRgb(s.header, {0x1B, 0x3B, 0x6F}));
 }
@@ -1336,7 +1336,22 @@ static void TestThemeFromPixelUnknownFormat() {
     CHECK(SameRgb(t.header, d.header) && SameRgb(t.panel, d.panel) && SameRgb(t.text, d.text) &&
           SameRgb(t.highlight, d.highlight));
     CHECK(SameRgb(d.header, {0x05, 0x04, 0x02}) && SameRgb(d.panel, {0xDD, 0xDD, 0xDD}) &&
-          SameRgb(d.text, {0x00, 0x00, 0x00}) && SameRgb(d.highlight, {0xF2, 0xC2, 0x30}));
+          SameRgb(d.text, {0x00, 0x00, 0x00}) && SameRgb(d.highlight, {0x34, 0x41, 0x5A}));
+}
+
+// The rule of EWCM's Rich UI: the title bar's colour, replaced when it would not read on the panel.
+static void TestHighlightFollowsTheTheme() {
+    const rich_theme::Rgb light = {0xDD, 0xDD, 0xDD}, dark = {0x10, 0x18, 0x28}, teal = {0x23, 0x97, 0xAC};
+    CHECK(SameRgb(rich_theme::Highlight({0x38, 0x6B, 0x7D}, teal), {0x38, 0x6B, 0x7D}));   // prueba 31's theme
+    CHECK(SameRgb(rich_theme::Highlight({0x6C, 0x3F, 0xCD}, light), {0x6C, 0x3F, 0xCD}));
+    CHECK(SameRgb(rich_theme::Highlight({0x05, 0x04, 0x02}, light), {0x34, 0x41, 0x5A}));  // black title, light panel
+    CHECK(SameRgb(rich_theme::Highlight({0xF0, 0xF0, 0xF0}, light), {0x3D, 0x5A, 0x80}));  // white title, light panel
+    CHECK(SameRgb(rich_theme::Highlight({0x05, 0x04, 0x02}, dark), {0x5B, 0x7C, 0xFA}));   // black title, dark panel
+    // a title of the panel's own colour: moved away from it, or the selected row would not show
+    for (const rich_theme::Rgb c : {teal, rich_theme::Rgb{0xC0, 0xC0, 0xC0}, rich_theme::Rgb{0x40, 0x40, 0x60}}) {
+        const rich_theme::Rgb h = rich_theme::Highlight(c, c);
+        CHECK(std::abs(h.r - c.r) >= 32 || std::abs(h.g - c.g) >= 32 || std::abs(h.b - c.b) >= 32);
+    }
 }
 
 static void TestStyleOfMenuText() {
@@ -1503,7 +1518,7 @@ const char* const kNavMenu =
     "SCOREBOARD=Default|LaLiga\nSCOREBOARD_SEL=1";
 
 const char* const kNavOpen =
-    "RICH|open|rich-1|UI_UP=38|UI_DOWN=40|UI_LEFT=37|UI_RIGHT=39|ADVANCE=13|BACK=27|L1=100|R1=101|LANG=eng";
+    "RICH|open|rich-1|UI_UP=38|UI_DOWN=40|UI_LEFT=37|UI_RIGHT=39|ADVANCE=13|BACK=27|L2=100|R2=101|LANG=eng";
 
 menu_model::View ViewOf(const bridge::RichState& r) { return menu_model::Build(r.model, r.nav, r.lang); }
 
@@ -1616,7 +1631,7 @@ static void TestRichNavKeys() {
     // B inside the entry: back to the list, on that entry
     CHECK(AskRich(f, s, r, "KEY|27") == "SND|CANCEL");
     CHECK(r.open && !r.nav.in_entry && r.nav.row == 4);
-    // R1 / L1: next / previous tab, wrapping, row 0, out of an entry
+    // R2 / L2 (RB / LB): next / previous tab, wrapping, row 0, out of an entry
     AskRich(f, s, r, "KEY|13");
     CHECK(r.nav.in_entry);
     CHECK(AskRich(f, s, r, "KEY|101") == "SND|TOGGLE_UPDATE");
@@ -1631,7 +1646,7 @@ static void TestRichNavKeys() {
     // B outside an entry: leave
     CHECK(AskRich(f, s, r, "KEY|27") == "EXIT");
     CHECK(!r.open);
-    // one tab: L1 / R1 do nothing (the shell toggles only with more than one tab)
+    // one tab: L2 / R2 do nothing (the shell toggles only with more than one tab)
     f.files[kMenuTxt] = "STYLE=rich\nTABS=T\nT=a|b";
     Ask(f, s, "OPEN");
     CHECK(AskRich(f, s, r, kNavOpen) == "RICH|on");
@@ -1674,14 +1689,14 @@ static void TestRichOpenReadsLangAndTabKeys() {
     r.renderer_ready = true;
     f.files[kMenuTxt] = std::string(kNavMenu) + "\nTAB_STADIUM={{tab_stadium}}";
     Ask(f, s, "OPEN");
-    CHECK(AskRich(f, s, r, "RICH|open|rich-1|UI_UP=38|L1=4|R1=5|LANG=spa") == "RICH|on");
-    CHECK(r.l1 == 4 && r.r1 == 5 && r.lang == "spa");
-    CHECK(r.keys["L1"] == 4 && r.keys["R1"] == 5 && r.keys.count("LANG") == 0);
+    CHECK(AskRich(f, s, r, "RICH|open|rich-1|UI_UP=38|L2=4|R2=5|LANG=spa") == "RICH|on");
+    CHECK(r.lang == "spa");
+    CHECK(r.keys["L2"] == 4 && r.keys["R2"] == 5 && r.keys.count("LANG") == 0);
     CHECK(ViewOf(r).tabs.size() == 2 && ViewOf(r).tabs[0] == "Estadio");
     CHECK(AskRich(f, s, r, "KEY|5") == "SND|TOGGLE_UPDATE");
     // an older host: no tab keys, no language (the data's LANG, else English tokens)
     CHECK(AskRich(f, s, r, kRichOpen) == "RICH|on");
-    CHECK(r.l1 == -1 && r.r1 == -1 && r.lang.empty() && r.nav.tab == 0);
+    CHECK(r.keys.count("L2") == 0 && r.lang.empty() && r.nav.tab == 0);
     CHECK(ViewOf(r).tabs.size() == 2 && ViewOf(r).tabs[0] == "Stadium");
     CHECK(AskRich(f, s, r, "KEY|5") == "OK");
 }
@@ -1886,7 +1901,7 @@ static void TestRichViewNoData() {
     f.files[kMenuTxt] = ReadBytes(GoldenDir() / "nodata.menu.txt");
     CHECK(!f.files[kMenuTxt].empty());
     Ask(f, s, "OPEN");
-    CHECK(AskRich(f, s, r, "RICH|open|rich-1|UI_UP=38|UI_DOWN=40|ADVANCE=13|BACK=27|L1=100|R1=101|LANG=spa") ==
+    CHECK(AskRich(f, s, r, "RICH|open|rich-1|UI_UP=38|UI_DOWN=40|ADVANCE=13|BACK=27|L2=100|R2=101|LANG=spa") ==
           "RICH|on");
     const std::string spa = rich_tokens::Render("{{no_data}}", "spa");
     const std::string eng = rich_tokens::Render("{{no_data}}", "eng");
@@ -2031,7 +2046,7 @@ static void TestEditGolden() {
 
 namespace {
 
-const std::string kEditOpen = std::string(kNavOpen) + "|L1=100|R1=101|L2=102|R2=103|SEQ=";  // L1 / R1: the tabs
+const std::string kEditOpen = std::string(kNavOpen) + "|L2=100|R2=101|L1=102|R1=103|SEQ=";  // FIFA's L2 / R2 = LB / RB: the tabs
 
 // the menu of `text` opened for editing, the host's last record `seq`, and on screen
 struct RichMenu {
@@ -2356,9 +2371,9 @@ static void TestRichDevice() {
     key("KEY|1040", false, false);  // a release, 501: say nothing
     key("KEY|501", false, false);
     key("RICH|tick", false, false);
-    key("KEY|103", false, true);  // R2 clicked in FIFA's legend
+    key("KEY|103", false, true);  // R1 (RT) clicked in FIFA's legend
     CHECK(!m.r.view.pad && m.r.view_version == version + 1);
-    key("KEY|103", false, false);  // R2 on the controller
+    key("KEY|103", false, false);  // R1 (RT) on the controller
     CHECK(m.r.view.pad && m.r.view_version == version + 2);
     m.Key(40);
     CHECK(m.r.view.pad);
@@ -2958,6 +2973,7 @@ int main(int argc, char** argv) {
     TestImageRelativePath();
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();
+    TestHighlightFollowsTheTheme();
     TestThemeFromPixelUnknownFormat();
     TestStyleOfMenuText();
     TestFifaTableDecision();

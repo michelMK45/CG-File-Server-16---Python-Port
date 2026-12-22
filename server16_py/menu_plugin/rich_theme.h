@@ -7,6 +7,9 @@
 
 #include <dxgiformat.h>
 
+#include <algorithm>
+#include <cstdlib>
+
 namespace rich_theme {
 
 struct Rgb {
@@ -21,7 +24,7 @@ struct Theme {
 // FIFA 16's Default theme as the live log measured it (pruebas 24 and 25): what the first open draws with until its
 // sample.
 inline Theme Default() {
-    return Theme{{0x05, 0x04, 0x02}, {0xDD, 0xDD, 0xDD}, {0x00, 0x00, 0x00}, {0xF2, 0xC2, 0x30}, false};
+    return Theme{{0x05, 0x04, 0x02}, {0xDD, 0xDD, 0xDD}, {0x00, 0x00, 0x00}, {0x34, 0x41, 0x5A}, false};
 }
 
 // FIFA fades the screen in when the panel appears: a sample taken at once reads near black (#040403). Each open keeps
@@ -50,6 +53,25 @@ inline double Luminance(Rgb c) { return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * 
 
 }  // namespace detail
 
+// The selected row / tab: the theme's title bar colour, as EWCM's Rich UI does (its dinput8.dll, same limits on a
+// 0..255 luma and same replacements): near white or near black on a light panel, near black on a dark one, a fixed
+// blue instead. Ours: a title of about the panel's colour is moved away from it, or the selection would not show.
+inline Rgb Highlight(Rgb title, Rgb panel) {
+    const auto luma = [](Rgb c) { return (77 * c.r + 150 * c.g + 29 * c.b) >> 8; };
+    const bool light = luma(panel) >= 135;
+    Rgb h = title;
+    if (light && luma(h) > 205) h = {0x3D, 0x5A, 0x80};
+    else if (light && luma(h) < 25) h = {0x34, 0x41, 0x5A};
+    else if (!light && luma(h) < 42) h = {0x5B, 0x7C, 0xFA};
+    const int apart = (std::max)({std::abs(h.r - panel.r), std::abs(h.g - panel.g), std::abs(h.b - panel.b)});
+    if (apart < 32) {
+        const int to = luma(panel) >= 100 ? 0 : 255;
+        const auto move = [to](unsigned char v) { return static_cast<unsigned char>(v + (to - v) * 2 / 5); };
+        h = {move(h.r), move(h.g), move(h.b)};
+    }
+    return h;
+}
+
 // header_px / panel_px: the 4 bytes of one texel each, in the backbuffer's own byte order.
 inline Theme FromPixels(DXGI_FORMAT fmt, const unsigned char header_px[4], const unsigned char panel_px[4]) {
     if (!detail::IsBgra(fmt) && !detail::IsRgba(fmt)) return Default();
@@ -57,6 +79,7 @@ inline Theme FromPixels(DXGI_FORMAT fmt, const unsigned char header_px[4], const
     t.header = detail::Read(fmt, header_px);
     t.panel = detail::Read(fmt, panel_px);
     t.text = detail::Luminance(t.panel) > 0.6 ? Rgb{0x00, 0x00, 0x00} : Rgb{0xFF, 0xFF, 0xFF};
+    t.highlight = Highlight(t.header, t.panel);
     t.sampled = true;
     return t;
 }

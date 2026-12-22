@@ -19,8 +19,8 @@
 //                                          own (the host may hide that one), else RICH|no
 //   RICH|close                          -> OK, closed (what was changed is dropped)
 // The host sent SEQ=<its last record number> at RICH|open: the menu edits (a menu_session::Session answers the keys)
-//   KEY|<code>                          -> UI_UP / UI_DOWN: a row, L2 / R2: a page of rows, UI_LEFT / UI_RIGHT: the
-//                                          row's value, L1 / R1: tab, ADVANCE, BACK (menu_session.h); the answer is
+//   KEY|<code>                          -> UI_UP / UI_DOWN: a row, L1 / R1: a page of rows, UI_LEFT / UI_RIGHT: the
+//                                          row's value, L2 / R2: tab, ADVANCE, BACK (menu_session.h); the answer is
 //                                          the sound to play: SND|IMMEDIATE_MOVE_CURSOR, SND|TOGGLE_UPDATE (a value or
 //                                          a tab), SND|PRIMARY_SELECT, SND|CANCEL; OK: nothing happened; or
 //                                          EXIT|<seq>: closed, what changed is saved (pending_record: AnswerMenu
@@ -30,9 +30,9 @@
 //   KEY|<code>                          -> while open:
 //                                          UI_UP / UI_DOWN: previous / next of the rows shown, clamped (no wrap)
 //                                            -> SND|IMMEDIATE_MOVE_CURSOR when the row changed, else OK
-//                                          L1 / R1: previous / next tab, wrapping, row 0, out of an entry
+//                                          L2 / R2: previous / next tab, wrapping, row 0, out of an entry
 //                                            -> SND|TOGGLE_UPDATE (what FIFA's BasePageToggle.next/previous
-//                                            plays when GameSettings changes tab on L1/R1); OK with one tab or
+//                                            plays when GameSettings changes tab); OK with one tab or
 //                                            none (the shell toggles only with more than one)
 //                                          ADVANCE on a list tab's entry -> its rows, on the first asset,
 //                                            SND|PRIMARY_SELECT; elsewhere OK
@@ -44,7 +44,9 @@
 // The view the panel draws is built here, on the thread of the request: RICH|open and every key that changed
 // something store it in RichState::view (12 rows around the selection, the no-data notice when the data has no tab),
 // so the renderer copies a snapshot (view_version says it changed) and never builds one at Present.
-// The names are the INPUTCODE names the host sends: UI_UP, UI_DOWN, UI_LEFT, UI_RIGHT, ADVANCE, BACK, L1, R1. A
+// The names are the INPUTCODE names the host sends: UI_UP, UI_DOWN, UI_LEFT, UI_RIGHT, ADVANCE, BACK, L1, R1, L2, R2.
+// FIFA names the shoulders the other way round (HelpManager.GetIconName): its L1 / R1 are LT / RT, L2 / R2 are
+// LB / RB. A
 // code may belong to several names; the first rule above whose name maps to it wins.
 // The renderer (Task 3) sets renderer_ready / failed / last_frame_ms and reads the rest under the same lock as
 // AnswerMenu.
@@ -91,7 +93,6 @@ struct RichState {
                                        // Valid only while `open`: after close / EXIT / OFF / a refused open it is stale,
                                        // so the renderer gates on RichShouldDraw before using it
     std::string lang;                  // LANG= of RICH|open (the host's language); empty: none sent
-    int l1 = -1, r1 = -1;              // L1= / R1= of RICH|open; -1: not sent (an older host)
     int view_version = 0;              // changes whenever `view` was rebuilt (open, a key that changed something)
     std::unique_ptr<menu_session::Session> session;  // the menu being edited (SEQ= sent); null: read only
     menu_model::Saved saved;           // what the saves of this FIFA session left: kept between opens
@@ -204,10 +205,6 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
         }
         rich.keys[std::string(parts[i].substr(0, eq))] = static_cast<int>(code);
     }
-    const auto l1 = rich.keys.find("L1");
-    const auto r1 = rich.keys.find("R1");
-    rich.l1 = l1 != rich.keys.end() ? l1->second : -1;
-    rich.r1 = r1 != rich.keys.end() ? r1->second : -1;
     rich.model = menu_model::Parse(menu.text);
     rich.nav = menu_model::Nav();
     rich.last_typed_ms = 0;
@@ -240,7 +237,7 @@ inline std::string Exit(RichState& rich) {
 inline Hold HoldOf(const RichState& rich, long long code) {
     static constexpr std::pair<const char*, Hold> kHolds[] = {{"UI_UP", Hold::Up},     {"UI_DOWN", Hold::Down},
                                                               {"UI_LEFT", Hold::Left}, {"UI_RIGHT", Hold::Right},
-                                                              {"L2", Hold::PageUp},    {"R2", Hold::PageDown}};
+                                                              {"L1", Hold::PageUp},    {"R1", Hold::PageDown}};
     for (const auto& h : kHolds) {
         if (HasKey(rich, h.first, code)) return h.second;
     }
@@ -275,8 +272,8 @@ inline std::string SessionKey(long long code, RichState& rich, unsigned long lon
             rich.hold_next_ms = now_ms + kRichRepeatDelayMs;
             rich.hold_repeating = false;
         }
-    } else if (HasKey(rich, "L1", code) || HasKey(rich, "R1", code)) {
-        effect = s.Tabs(HasKey(rich, "R1", code) ? 1 : -1);
+    } else if (HasKey(rich, "L2", code) || HasKey(rich, "R2", code)) {
+        effect = s.Tabs(HasKey(rich, "R2", code) ? 1 : -1);
     } else if (HasKey(rich, "ADVANCE", code)) {
         effect = s.Advance();
     } else if (HasKey(rich, "BACK", code)) {
@@ -323,9 +320,9 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
             ++nav.row;
             answer = "SND|IMMEDIATE_MOVE_CURSOR";
         }
-    } else if (HasKey(rich, "L1", code) || HasKey(rich, "R1", code)) {
+    } else if (HasKey(rich, "L2", code) || HasKey(rich, "R2", code)) {
         if (tabs > 1) {
-            nav.tab = (nav.tab + (HasKey(rich, "R1", code) ? 1 : tabs - 1)) % tabs;
+            nav.tab = (nav.tab + (HasKey(rich, "R2", code) ? 1 : tabs - 1)) % tabs;
             nav.row = 0;
             nav.in_entry = false;
             nav.first_visible = 0;

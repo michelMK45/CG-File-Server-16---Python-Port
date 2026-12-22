@@ -4,8 +4,8 @@
 //
 // Layout (pixels, computed here from the backbuffer so nothing depends on RmlUi's percentage rules), inside the
 // panel rect (PanelRect, the phase-1 fractions):
-//   #tabs     the top strip, FIFA's header colour: the LT button, the tab labels (the current one in the highlight
-//             colour), the RT button; both only when there is more than one tab
+//   #tabs     the top strip, between the panel and the title: the LB button, the tab labels (the current one in the highlight
+//             colour), the RB button; both only when there is more than one tab
 //   #rows     left two thirds: the window of the view (at most kVisibleRows rows), label left, value right-aligned,
 //             the selected row in the highlight colour
 //   #imagebox right third, 16:9; holds <img id="image" src="<the selected row's image>"/> only when that row has
@@ -200,7 +200,10 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
 
     const int cell_w = view.columns > 0 ? (std::max)((pw - 2 * pad) / view.columns, 1) : 0;
 
-    const std::string header = Hex(theme.header), on_header = Hex(TextOn(theme.header));
+    const std::string header = Hex(theme.header);
+    // the tab strip and the on-screen keys: between the panel and the title, which may be the highlight itself
+    const rich_theme::Rgb band = Mix(theme.panel, theme.header, 0.25);
+    const std::string strip = Hex(band), on_strip = Hex(TextOn(band));
     const std::string highlight = Hex(theme.highlight), on_highlight = Hex(TextOn(theme.highlight));
 
     std::string d;
@@ -212,8 +215,8 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
          "; }\n";
     d += "div { display: block; }\n";
     d += "#tabs { position: absolute; left: 0; top: 0; width: " + Px(pw) + "; height: " + Px(tab_h) +
-         "; line-height: " + Px(tab_h) + "; font-size: " + PxF(tab_font) + "; background-color: " + header +
-         "; color: " + on_header + "; white-space: nowrap; overflow: hidden; }\n";
+         "; line-height: " + Px(tab_h) + "; font-size: " + PxF(tab_font) + "; background-color: " + strip +
+         "; color: " + on_strip + "; white-space: nowrap; overflow: hidden; }\n";
     d += "#hintl { position: absolute; left: 0; top: 0; width: " + Px(hint_w) + "; text-align: center; }\n";
     d += "#hintr { position: absolute; right: 0; top: 0; width: " + Px(hint_w) + "; text-align: center; }\n";
     d += "#tabstrip { position: absolute; left: " + Px(hint_w) + "; top: 0; width: " +
@@ -259,7 +262,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     }
     d += ".flag { display: inline-block; width: " + Px(row_h * 3 / 4) + "; height: " + Px(row_h / 2) +
          "; margin-right: 0.4em; vertical-align: middle; }\n";
-    d += ".key { position: absolute; text-align: center; background-color: " + header + "; color: " + on_header +
+    d += ".key { position: absolute; text-align: center; background-color: " + strip + "; color: " + on_strip +
          "; width: " + Px((std::max)(key_w - 2, 1)) + "; height: " + Px((std::max)(key_h - 2, 1)) + "; line-height: " +
          Px((std::max)(key_h - 2, 1)) + "; font-size: " + PxF(key_font) + "; }\n";
     d += ".key.focus { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
