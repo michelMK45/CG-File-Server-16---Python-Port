@@ -33,11 +33,11 @@ LEGACY_PLUGIN_INI = "cgfs16_ropes.ini"
 LEGACY_PLUGIN_LOG = "cgfs16_ropes.log"
 
 # plugin_state() results
-STATE_INSTALLED = "installed"
-STATE_OUTDATED = "outdated"    # differs from the copy bundled with this Server
-STATE_DISABLED = "disabled"    # only plugins/SERVER16_Ropes.asi.disabled (switched off in the Plugins tab)
-STATE_MISSING = "missing"
-STATE_NO_LOADER = "no_loader"  # no ASI loader (FIFA Plugin Loader winmm.dll or another) installed: no .asi can load
+STATE_INSTALLED = plugin_loader.STATE_INSTALLED
+STATE_OUTDATED = plugin_loader.STATE_OUTDATED
+STATE_DISABLED = plugin_loader.STATE_DISABLED
+STATE_MISSING = plugin_loader.STATE_MISSING
+STATE_NO_LOADER = plugin_loader.STATE_NO_LOADER
 
 ROPE_FIELD = 5  # index of the rope level in the comma-separated net value
 ROPE_LEVELS = (0, 1, 2, 3)
@@ -107,10 +107,7 @@ def compose_net_value(first_five: list[str], level: int, extra: list[str] | None
 # ---------------------------------------------------------------------------------------------
 def bundled_plugin(resource_dir: Path | None) -> Path | None:
     """The plugin shipped with this Server (bin/), or None when this build has none."""
-    if resource_dir is None:
-        return None
-    path = Path(resource_dir) / "bin" / PLUGIN_FILE
-    return path if path.is_file() else None
+    return plugin_loader.bundled_plugin(resource_dir, PLUGIN_FILE)
 
 
 def installed_plugin(game_dir: Path) -> tuple[Path, bool] | None:
@@ -125,20 +122,11 @@ def legacy_plugins(game_dir: Path) -> list[tuple[Path, bool]]:
 
 
 def plugin_state(game_dir: Path, bundled: Path | None) -> str:
-    """One of the STATE_* values. A missing loader comes first: without it no plugin loads."""
-    # Any ASI loader will do (FIFA Friends loads plugins through its own chained dinput8.dll).
-    if not plugin_loader.asi_loader_installed(game_dir):
-        return STATE_NO_LOADER
-    found = installed_plugin(game_dir)
-    legacy = legacy_plugins(game_dir)
-    if found is None:
-        return STATE_OUTDATED if legacy else STATE_MISSING
-    path, enabled = found
-    if not enabled:
-        return STATE_DISABLED
-    if legacy or (bundled is not None and not plugin_loader.same_file(path, bundled)):
+    """plugin_loader.plugin_state, but a copy under an old name makes it outdated."""
+    state = plugin_loader.plugin_state(game_dir, PLUGIN_FILE, bundled)
+    if state in (STATE_MISSING, STATE_INSTALLED) and legacy_plugins(game_dir):
         return STATE_OUTDATED
-    return STATE_INSTALLED
+    return state
 
 
 def install_plugin(game_dir: Path, bundled: Path) -> Path:

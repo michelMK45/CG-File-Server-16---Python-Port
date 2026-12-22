@@ -15,6 +15,7 @@ See docs/superpowers/specs/2026-11-20-plugins-tab-design.md.
 """
 from __future__ import annotations
 
+import shutil
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,49 @@ def same_file(a: Path, b: Path) -> bool:
         return a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
     except OSError:
         return False
+
+
+# Our own plugins (bin/, installed by Setup): plugin_state() results
+STATE_INSTALLED = "installed"
+STATE_OUTDATED = "outdated"    # differs from the copy bundled with this Server
+STATE_DISABLED = "disabled"    # only <name>.asi.disabled (switched off in the Plugins tab)
+STATE_MISSING = "missing"
+STATE_NO_LOADER = "no_loader"  # no ASI loader (FIFA Plugin Loader winmm.dll or another) installed: no .asi can load
+
+
+def bundled_plugin(resource_dir: Path | None, file_name: str) -> Path | None:
+    """The plugin shipped with this Server (<resource_dir>/bin/), or None when this build has none."""
+    if resource_dir is None:
+        return None
+    path = Path(resource_dir) / "bin" / file_name
+    return path if path.is_file() else None
+
+
+def plugin_state(game_dir: Path, file_name: str, bundled: Path | None) -> str:
+    """One of the STATE_* values. A missing loader comes first: without it no plugin loads."""
+    # Any ASI loader will do (FIFA Friends loads plugins through its own chained dinput8.dll).
+    if not asi_loader_installed(game_dir):
+        return STATE_NO_LOADER
+    found = find_file(plugins_dir(game_dir), file_name)
+    if found is None:
+        return STATE_MISSING
+    path, enabled = found
+    if not enabled:
+        return STATE_DISABLED
+    if bundled is not None and not same_file(path, bundled):
+        return STATE_OUTDATED
+    return STATE_INSTALLED
+
+
+def install_plugin(game_dir: Path, file_name: str, bundled: Path) -> Path:
+    """Copies the bundled plugin into <game>/plugins/. A copy switched off in the Plugins tab is
+    updated in place and stays off. Raises OSError (PermissionError while FIFA has it loaded)."""
+    folder = plugins_dir(game_dir)
+    found = find_file(folder, file_name)
+    target = found[0] if found else folder / file_name
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(bundled, target)
+    return target
 
 
 def is_loader_installed(game_dir: Path) -> bool:

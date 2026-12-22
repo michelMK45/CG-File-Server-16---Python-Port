@@ -53,6 +53,7 @@ a = Analysis(
         ('bin\\cgfs16_overlay.dll',   'bin'),
         ('bin\\cgfs16_inject.exe',    'bin'),
         ('bin\\SERVER16_Ropes.asi',     'bin'),   # FIFA Plugin Loader plugin, installed by Set Up (net_ropes.py)
+        ('bin\\SERVER16_Subs.asi',      'bin'),   # substitutions per match, installed by Set Up (l9_extender.py)
         ('bin\\SERVER16_Menu.asi',      'bin'),   # the in-game menu, installed by Set Up (ingame_menu_install.py)
         ('bin\\FifaLibrary16.dll',    'bin'),
         ('bin\\KitExtractorHost.exe', 'bin'),

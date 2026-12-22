@@ -129,7 +129,7 @@ class SetupGeneralTabTests(unittest.TestCase):
     def test_the_server_plugins_share_one_section(self) -> None:
         labels = self.labels()
         start, end = labels.index("setup.section.server_plugins"), labels.index("setup.section.safe_loading")
-        for item in ("setup.item.ingame_menu", "setup.item.ropes_plugin", "setup.hint.server_plugins"):
+        for item in ("setup.item.ingame_menu", "setup.item.ropes_plugin", "setup.item.subs_plugin", "setup.hint.server_plugins"):
             self.assertTrue(start < labels.index(item) < end, item)
 
     def test_the_refresh_button_scans_the_bh_index_again(self) -> None:
@@ -212,22 +212,62 @@ class SetupGeneralTabTests(unittest.TestCase):
         self.assertFalse(self.app._setup_install_vars["ropes_plugin"].get())
         _dot, status = self.app._setup_status_vars["ropes_plugin"]
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_no_loader")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_no_loader")
         (self.exedir / "winmm.dll").write_bytes(b"MZ" + "FIFA Plugin Loader".encode("utf-16-le"))
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_not_bundled")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_not_bundled")
         bundled = self.app.resource_dir / "bin" / "SERVER16_Ropes.asi"
         bundled.parent.mkdir(parents=True)
         bundled.write_bytes(b"MZ v2")
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_missing")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_missing")
         (self.exedir / "plugins").mkdir()
         (self.exedir / "plugins" / "SERVER16_Ropes.asi").write_bytes(b"MZ v1")
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_outdated")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_outdated")
         (self.exedir / "plugins" / "SERVER16_Ropes.asi").write_bytes(b"MZ v2")
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_installed")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_installed")
+
+
+    def test_subs_plugin_is_optional_installs_and_shows_its_state(self) -> None:
+        self.assertFalse(self.app._setup_install_vars["subs_plugin"].get())
+        logs: list[str] = []
+        self.app.log = logs.append
+        _dot, status = self.app._setup_status_vars["subs_plugin"]
+        (self.exedir / "winmm.dll").write_bytes(b"MZ" + "FIFA Plugin Loader".encode("utf-16-le"))
+        self.assertFalse(self.app._install_subs_plugin_blocking())   # not in this build
+        self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.plugin_not_bundled")
+        bundled = self.app.resource_dir / "bin" / "SERVER16_Subs.asi"
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(b"MZ v2")
+        installed = self.exedir / "plugins" / "SERVER16_Subs.asi"
+        self.assertTrue(self.app._install_subs_plugin_blocking())
+        self.assertEqual(installed.read_bytes(), b"MZ v2")
+        self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.plugin_installed")
+        # an older copy switched off in the Plugins tab is updated and stays off; its ini is not touched
+        off = installed.rename(installed.with_name("SERVER16_Subs.asi.disabled"))
+        off.write_bytes(b"MZ v1")
+        ini = installed.with_name("SERVER16_Subs.ini")
+        ini.write_text("[Substitutions]\nCount=7\n", encoding="utf-8")
+        self.assertTrue(self.app._install_subs_plugin_blocking())
+        self.assertEqual((off.read_bytes(), installed.exists()), (b"MZ v2", False))
+        self.assertIn("Count=7", ini.read_text(encoding="utf-8"))
+        self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.plugin_disabled")
+
+    def test_a_plugin_fifa_has_loaded_is_reported_by_name(self) -> None:
+        bundled = self.app.resource_dir / "bin" / "SERVER16_Subs.asi"
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(b"MZ")
+        self.app.log = lambda _line: None
+        posted: list[tuple] = []
+        self.app.after = lambda _ms, func, *args: posted.append((func, args))
+        with unittest.mock.patch("server16_py.plugin_loader.shutil.copyfile", side_effect=PermissionError):
+            self.assertFalse(self.app._install_subs_plugin_blocking())
+        self.assertEqual(posted, [(self.app._server_plugin_fifa_running, ("SERVER16_Subs.asi",))])
 
 
 class SetupLocaleTests(unittest.TestCase):
@@ -242,10 +282,11 @@ class SetupLocaleTests(unittest.TestCase):
                         "setup.status.ingame_plugin_disabled", "progress.setup.ingame_menu",
                         "message.ingame_menu.fifa_running", "message.ingame_menu.confirm_uninstall",
                         "setup.item.ropes_plugin", "setup.hint.ropes_plugin",
-                        "setup.status.ropes_installed", "setup.status.ropes_outdated",
-                        "setup.status.ropes_disabled", "setup.status.ropes_missing",
-                        "setup.status.ropes_no_loader", "setup.status.ropes_not_bundled",
-                        "message.ropes_plugin.fifa_running",
+                        "setup.item.subs_plugin", "setup.hint.subs_plugin",
+                        "setup.status.plugin_installed", "setup.status.plugin_outdated",
+                        "setup.status.plugin_disabled", "setup.status.plugin_missing",
+                        "setup.status.plugin_no_loader", "setup.status.plugin_not_bundled",
+                        "message.server_plugin.fifa_running",
                         "dialog.editor.net_ropes_warning.missing", "dialog.editor.net_ropes_warning.disabled",
                         "dialog.editor.net_ropes_warning.outdated", "dialog.editor.net_ropes_warning.no_loader",
                         "dialog.editor.field.net_ropes", "dialog.editor.net_ropes_hint",
