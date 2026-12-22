@@ -70,6 +70,7 @@ from typing import TYPE_CHECKING
 from . import ingame_datafile, ingame_images, ingame_menu_texts, ingame_recordscan   # recordscan: parse/newest
 from .ingame_kits import InGameKits
 from .file_tools import discover_stadium_names
+from .stadium_countries import FIFA_FLAGS, flag_path
 
 if TYPE_CHECKING:
     from .app import Server16App
@@ -459,6 +460,13 @@ class InGameMenuRuntime:
         groups = [("*" if chip.group is None else chip.group, chip.label, chip.count) for chip in chips]
         return ingame_datafile.catalog_text(stadiums, groups)
 
+    def country_flags(self) -> list[tuple[str, str]]:
+        """[(country group, iso)] of the catalog's countries that have a flag; call after catalog()."""
+        if self._catalog_cache is None:
+            return []
+        groups = [chip.group for chip in self._catalog_cache[2]]
+        return [(group, FIFA_FLAGS[group]) for group in groups if group in FIFA_FLAGS]
+
     def listed_stadiums(self, section: str, key: str, names: list[str]) -> list[str]:
         """The stadiums assigned to this key that the menu can show (in StadiumGBD), in order, once each."""
         out: list[str] = []
@@ -695,7 +703,8 @@ class InGameMenuRuntime:
                 if source is not None:
                     assets.append((kind, value, source))
         render = self._texture_renderer()
-        from .file_tools import asset_placeholder_path, resolve_movie_preview_path, stadium_preview_fallback_path
+        from .file_tools import (asset_placeholder_path, resolve_movie_preview_path, rmlui_content_dir,
+                                 stadium_preview_fallback_path)
         placeholder_source = stadium_preview_fallback_path()
         movie_placeholder = asset_placeholder_path("movie")
         # scoreboard / TV logo packs: the preview the app and the F12 show (render/thumbnail, else decoded from the
@@ -714,6 +723,13 @@ class InGameMenuRuntime:
             video = resolve_movie_preview_path(Path(movies_root) / name) if movies_root else None
             if video is not None:
                 movie_videos.append((name, video))
+
+        resources = rmlui_content_dir()
+        flags = []
+        for group, iso in self.country_flags() if resources is not None else []:
+            source = flag_path(group, resources.parent)
+            if source is not None:
+                flags.append((iso, source))
 
         def pack_preview(kind: str, folder: Path):
             from . import movie_still, scoreboard_preview, tvlogo_preview
@@ -741,6 +757,8 @@ class InGameMenuRuntime:
                 for source, rel in pack_placeholders:
                     if source is not None and ingame_images.ensure_placeholder(exedir, source, rel):
                         made += 1
+                more, more_available = ingame_images.ensure_flag_images(exedir, flags)
+                made, available = made + more, available + more_available
                 more, more_available = ingame_images.ensure_movie_videos(exedir, movie_videos)
                 made, available = made + more, available + more_available
                 for value in textures:   # after the stadiums: these take a subprocess each
@@ -808,6 +826,11 @@ class InGameMenuRuntime:
         text = "\n".join([text] + [line.replace(STAMP_SLOT, stamp) if line.startswith("INFO=") else line
                                    for line in extra])
         catalog = self.catalog()
+        ui = Path(self.app.exedir) / "data" / "ui"
+        flags = [f"{group}:{iso}" for group, iso in self.country_flags()
+                 if (ui / ingame_images.flag_image_rel(iso)).exists()]
+        if flags:   # the Rich menu's picker draws them (made by start_images)
+            text += "\nFLAGS=" + "|".join(flags)
         key = "\n".join([line for line in text.split("\n") if not line.startswith(("STAMP=", "INFO="))] + [catalog])
         if key == self._written and not force:
             return False

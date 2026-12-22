@@ -341,6 +341,27 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         self.assertEqual(d["IMG_TVLOGO"].split("|"), ["", ingame_images.TVLOGO_PLACEHOLDER_REL,
                                                       ingame_images.TVLOGO_PLACEHOLDER_REL])
 
+    def test_country_flags_for_the_rich_picker(self) -> None:
+        """FLAGS names only the catalog's countries, once their picture is in the game folder; Other has none."""
+        self.app.HID = "241"
+        self.rt.write_data("test", force=True)
+        self.assertNotIn("FLAGS", read_data(self.app))
+        self.rt._images_started = False
+        self.rt.start_images()
+        event = self.app._worker_queue.get(timeout=30)
+        self.rt.on_images_done(*event[1:])
+        self.assertEqual(sorted(read_data(self.app)["FLAGS"].split("|")), ["ARG:ar", "ESP:es"])
+        dds = self.app.exedir / "data" / "ui" / ingame_images.flag_image_rel("es")
+        self.assertEqual(ingame_images.flag_image_rel("es"), "cgfs16/img/flag/es.dds")
+        data = dds.read_bytes()
+        height, width = (int.from_bytes(data[at:at + 4], "little") for at in (12, 16))
+        self.assertEqual(len(data), 128 + width * height * 4)
+        source = self.app.exedir / "es.png"
+        Image.new("RGB", (40, 27)).save(source)
+        os.utime(source, (1, 1))
+        self.assertEqual(ingame_images.ensure_flag_images(self.app.exedir, [("es", source)]), (0, 1))   # up to date
+        self.assertEqual(ingame_images.ensure_flag_images(self.app.exedir, [("xx", source.with_name("no.png"))]), (0, 0))
+
     def test_previews_made_like_the_apps_for_packs_without_a_thumbnail(self) -> None:
         """Most scoreboard / TV logo packs have no render/thumbnail picture: the menu gets the preview the app and
         the F12 show (scoreboard_preview / tvlogo_preview decode it from the pack's .big), and each movie a still
