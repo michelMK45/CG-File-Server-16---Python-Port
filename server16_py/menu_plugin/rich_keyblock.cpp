@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <dinput.h>
 
+#include <mutex>
+
 #include "../d3d_overlay/present_chain.h"
 #include "rich_keyblock.h"
 #include "rich_rml_dx11.h"  // rich::Log
@@ -25,16 +27,32 @@ StateFn g_state_next[2] = {};
 DataFn g_data_next[2] = {};
 rich_keyblock::DownFilter g_events;  // FIFA's input thread
 
-bool IsKeyboard(IDirectInputDevice8W* device) {
-    static std::atomic<void*> last{nullptr};
-    static std::atomic<bool> keyboard{false};
-    if (last != device) {
-        DIDEVCAPS caps = {};
-        caps.dwSize = sizeof(caps);
-        keyboard = SUCCEEDED(device->GetCapabilities(&caps)) && GET_DIDEVICE_TYPE(caps.dwDevType) == DI8DEVTYPE_KEYBOARD;
-        last = device;
-    }
-    return keyboard;
+// the last device of each kind, so that FIFA's every read does not ask again
+bool IsKind(IDirectInputDevice8W* device, DWORD kind) {
+    static std::atomic<void*> keyboard{nullptr}, mouse{nullptr}, other{nullptr};
+    if (device == keyboard) return kind == DI8DEVTYPE_KEYBOARD;
+    if (device == mouse) return kind == DI8DEVTYPE_MOUSE;
+    if (device == other) return false;
+    DIDEVCAPS caps = {};
+    caps.dwSize = sizeof(caps);
+    const DWORD is = SUCCEEDED(device->GetCapabilities(&caps)) ? GET_DIDEVICE_TYPE(caps.dwDevType) : 0;
+    (is == DI8DEVTYPE_KEYBOARD ? keyboard : is == DI8DEVTYPE_MOUSE ? mouse : other) = device;
+    return is == kind;
+}
+bool IsKeyboard(IDirectInputDevice8W* device) { return IsKind(device, DI8DEVTYPE_KEYBOARD); }
+
+// ---- the mouse ----
+std::atomic<bool> g_drawing{false}, g_over{false};
+std::atomic<bool> g_message_down[2] = {}, g_device_down[2] = {};
+std::atomic<int> g_wheel{0};
+enum WheelSource { kNoSource, kMessages, kDeviceState, kDeviceData };
+std::atomic<int> g_wheel_source{kNoSource};  // one notch may come every way: the first that brings one is the one used
+rich_keyblock::DownFilter g_mouse_events;
+HHOOK g_mouse_messages = nullptr;  // render thread only
+
+void NoteWheel(WheelSource source, int delta) {
+    int none = kNoSource;
+    if (delta != 0 && (g_wheel_source.compare_exchange_strong(none, source) || none == source)) g_wheel += delta;
 }
 
 template <int N>
@@ -46,6 +64,16 @@ HRESULT STDMETHODCALLTYPE GetState(IDirectInputDevice8W* self, DWORD size, void*
             if ((keys[k] & 0x80) == 0 || !rich_keyblock::TextScan(k)) continue;
             keys[k] = 0;
             ++g_hidden_input;
+        }
+    }
+    if (g_drawing && SUCCEEDED(hr) && out && (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) &&
+        IsKind(self, DI8DEVTYPE_MOUSE)) {
+        DIMOUSESTATE* m = static_cast<DIMOUSESTATE*>(out);
+        for (int b = 0; b < 2; ++b) g_device_down[b] = (m->rgbButtons[b] & 0x80) != 0;
+        NoteWheel(kDeviceState, m->lZ);
+        if (g_over) {
+            m->lZ = 0;
+            m->rgbButtons[0] = m->rgbButtons[1] = 0;
         }
     }
     return hr;
@@ -64,6 +92,25 @@ HRESULT STDMETHODCALLTYPE GetData(IDirectInputDevice8W* self, DWORD size, DIDEVI
                 ++g_hidden_input;
                 continue;
             }
+            if (kept != i) out[kept] = out[i];
+            ++kept;
+        }
+        *count = kept;
+    } else if (g_drawing && SUCCEEDED(hr) && out && count && *count && size == sizeof(DIDEVICEOBJECTDATA) &&
+               !(flags & DIGDD_PEEK) && IsKind(self, DI8DEVTYPE_MOUSE)) {
+        DWORD kept = 0;
+        for (DWORD i = 0; i < *count; ++i) {
+            const DWORD what = out[i].dwOfs;
+            bool drop = false;
+            if (what == DIMOFS_Z) {
+                NoteWheel(kDeviceData, static_cast<int>(out[i].dwData));
+                drop = g_over;
+            } else if (what == DIMOFS_BUTTON0 || what == DIMOFS_BUTTON1) {
+                const bool down = (out[i].dwData & 0x80) != 0;
+                g_device_down[what - DIMOFS_BUTTON0] = down;
+                drop = g_mouse_events.Drop(what, down, g_over);
+            }
+            if (drop) continue;
             if (kept != i) out[kept] = out[i];
             ++kept;
         }
@@ -109,7 +156,7 @@ void HookDirectInput() {
     void** w = TableOf<IDirectInput8W, IDirectInputDevice8W>(kIidW);
     const bool a_ok = a && HookTable<0>(a);
     const bool w_ok = w && w != a && HookTable<1>(w);
-    rich::Log("[Rich] typing: DirectInput filter ansi=%d unicode=%d", a_ok ? 1 : 0, w_ok ? 1 : 0);
+    rich::Log("[Rich] DirectInput filter ansi=%d unicode=%d", a_ok ? 1 : 0, w_ok ? 1 : 0);
 }
 
 DWORD SehHookDirectInput() {
@@ -121,7 +168,38 @@ DWORD SehHookDirectInput() {
     return 0;
 }
 
+DWORD WINAPI HookDirectInputOnce(LPVOID) {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        if (const DWORD code = SehHookDirectInput()) rich::Log("[Rich] DirectInput not filtered (exception 0x%08lX)", code);
+    });
+    return 0;
+}
+
 // ---- window messages (FIFA's window thread) ----
+LRESULT CALLBACK MouseMessageHook(int code, WPARAM removed, LPARAM lparam) {
+    static rich_keyblock::DownFilter buttons;
+    if (code == HC_ACTION && removed == PM_REMOVE) {
+        MSG* m = reinterpret_cast<MSG*>(lparam);
+        bool drop = false;
+        if (m->message == WM_MOUSEWHEEL) {
+            NoteWheel(kMessages, GET_WHEEL_DELTA_WPARAM(m->wParam));
+            drop = g_over;
+        } else if (m->message >= WM_LBUTTONDOWN && m->message <= WM_RBUTTONDBLCLK) {
+            const int button = m->message >= WM_RBUTTONDOWN ? 1 : 0;
+            const bool down = m->message != WM_LBUTTONUP && m->message != WM_RBUTTONUP;
+            g_message_down[button] = down;
+            drop = buttons.Drop(button, down, g_over);
+        }
+        if (drop) {
+            m->message = WM_NULL;
+            m->wParam = 0;
+            m->lParam = 0;
+        }
+    }
+    return CallNextHookEx(nullptr, code, removed, lparam);
+}
+
 LRESULT CALLBACK MessageHook(int code, WPARAM removed, LPARAM lparam) {
     static rich_keyblock::DownFilter keys;
     if (code == HC_ACTION && removed == PM_REMOVE) {
@@ -154,12 +232,7 @@ void rich_keyblock::Block(bool on) {
             g_messages = SetWindowsHookExW(WH_GETMESSAGE, MessageHook, nullptr, thread);
             if (!g_messages) rich::Log("[Rich] typing: window messages not filtered (err=%lu)", GetLastError());
         }
-        static bool tried = false;
-        if (!tried) {
-            tried = true;
-            if (const DWORD code = SehHookDirectInput())
-                rich::Log("[Rich] typing: DirectInput not filtered (exception 0x%08lX)", code);
-        }
+        HookDirectInputOnce(nullptr);
         return;
     }
     if (!g_blocking) return;
@@ -168,4 +241,34 @@ void rich_keyblock::Block(bool on) {
     g_messages = nullptr;
     rich::Log("[Rich] typing: hidden from FIFA: %d DirectInput, %d messages", g_hidden_input.load(),
               g_hidden_messages.load());
+}
+
+void rich_keyblock::BlockMouse(bool drawing, bool over) {
+    g_over = drawing && over;
+    if (drawing == g_drawing) return;
+    if (drawing) {
+        g_wheel = 0;
+        for (int b = 0; b < 2; ++b) g_message_down[b] = g_device_down[b] = false;
+        const DWORD thread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);  // rich_mouse saw FIFA in front
+        g_mouse_messages = SetWindowsHookExW(WH_GETMESSAGE, MouseMessageHook, nullptr, thread);
+        if (!g_mouse_messages) rich::Log("[Rich] mouse: window messages not read (err=%lu)", GetLastError());
+        static bool asked = false;  // it makes a device: not on the render thread
+        if (!asked) {
+            asked = true;
+            if (HANDLE t = CreateThread(nullptr, 0, HookDirectInputOnce, nullptr, 0, nullptr)) CloseHandle(t);
+        }
+    } else {
+        if (g_mouse_messages) UnhookWindowsHookEx(g_mouse_messages);
+        g_mouse_messages = nullptr;
+    }
+    g_drawing = drawing;
+}
+
+bool rich_keyblock::ButtonSeen(int button) { return g_drawing && (g_message_down[button] || g_device_down[button]); }
+
+int rich_keyblock::TakeWheel() {
+    int now = g_wheel;
+    while (!g_wheel.compare_exchange_weak(now, now % WHEEL_DELTA)) {
+    }
+    return now / WHEEL_DELTA;
 }

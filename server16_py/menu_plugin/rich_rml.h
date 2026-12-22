@@ -228,6 +228,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += ".label { float: left; width: 38%; overflow: hidden; }\n";
     d += ".label.alone { width: 100%; }\n";
     d += ".value { float: right; width: 60%; text-align: right; overflow: hidden; }\n";
+    d += ".prev { padding: 0 0.7em 0 1.2em; }\n.next { padding: 0 0.5em 0 0.7em; }\n";  // wide enough for the mouse
     d += "#imagebox { position: absolute; left: " + Px(img_left) + "; top: " + Px(rows_top) + "; width: " +
          Px(img_w) + "; height: " + Px(img_h) + "; border: 2px " + header + "; }\n";
     // the box's own size (not 100%): the picture is stretched to the 16:9 box whatever the file's size
@@ -302,8 +303,8 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
             if (!row.icon.empty()) d += "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>";
             d += EscapeRml(row.label) + "</div>";
             const bool arrows = row.selected && row.arrows;
-            d += std::string("<div class=\"value\">") + (arrows ? "\xE2\x80\xB9 " : "") + EscapeRml(row.value) +
-                 (arrows ? " \xE2\x80\xBA" : "") + (row.selected && view.typing ? "|" : "") + "</div>";
+            d += std::string("<div class=\"value\">") + (arrows ? "<span class=\"prev\">\xE2\x80\xB9</span>" : "") +
+                 EscapeRml(row.value) + (arrows ? "<span class=\"next\">\xE2\x80\xBA</span>" : "") + (row.selected && view.typing ? "|" : "") + "</div>";
             d += "</div>";
         }
         d += "</div>\n";
@@ -326,6 +327,25 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     }
     d += "</body>\n</rml>\n";
     return d;
+}
+
+// The mouse pointer, for when Windows' own is hidden: a document of its own, moved by its left / top.
+inline std::string BuildPointer(int h) {
+    using detail::Px;
+    const int u = (std::max)(h / 1080, 1);
+    std::string d = "<rml>\n<head>\n<style>\nbody { display: block; position: absolute; width: " + Px(14 * u) +
+                    "; height: " + Px(20 * u) + "; pointer-events: none; }\ndiv { display: block; position: absolute; height: " +
+                    Px(u) + "; }\n.o { background-color: #000000; }\n.i { background-color: #FFFFFF; }\n</style>\n</head>\n<body>";
+    const auto bar = [&](const char* cls, int x, int y, int n) {
+        d += std::string("<div class=\"") + cls + "\" style=\"left: " + Px(x * u) + "; top: " + Px(y * u) + "; width: " +
+             Px(n * u) + ";\"></div>";
+    };
+    for (int y = 0; y < 18; ++y) {  // the arrow's edge, then its tail
+        const int n = y < 13 ? y + 1 : 18 - y;
+        bar("o", 0, y, n);
+        if (y > 1 && n > 2) bar("i", 1, y, n - 2);
+    }
+    return d + "</body>\n</rml>\n";
 }
 
 }  // namespace rich_rml

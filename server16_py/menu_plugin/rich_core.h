@@ -108,6 +108,15 @@ struct TypedKey {
     std::string utf8;  // Char
 };
 
+// what the mouse did since the last frame, over the document of view_version
+struct MouseInput {
+    enum Target { None, Tab, TabPrev, TabNext, Row, Prev, Next, Key } target = None;
+    int index = 0;  // Tab, Key: which one; Row, Prev, Next: the row of the window
+    int view_version = 0;
+    bool moved = false, click = false, back = false;  // back: the right button
+    int wheel = 0;                                    // notches, up > 0
+};
+
 // The renderer is ready but its hook has not run for kRichFrameTimeoutMs: nothing would be drawn.
 inline bool RichFramesStale(const RichState& rich, unsigned long long now_ms,
                             unsigned long long timeout_ms = kRichFrameTimeoutMs) {
@@ -365,6 +374,48 @@ inline void RichRepeat(RichState& rich, bool down, unsigned long long now_ms) {
     rich.hold_repeating = true;
     rich.hold_next_ms = now_ms + kRichRepeatMs;
     if (rich_detail::Go(*rich.session, rich.hold) != menu_session::Effect::None) rich_detail::Publish(rich);
+}
+
+// The mouse over the panel: moving highlights, the left button is A (or the arrow / tab / key under it), the wheel
+// moves the highlight, the right button is B. True: leave the menu, which only FIFA's own Back does (the host saves).
+inline bool RichMouse(RichState& rich, const MouseInput& in, unsigned long long now_ms) {
+    using menu_session::Effect;
+    if (!rich.session || !RichShouldDraw(rich, now_ms)) return false;
+    menu_session::Session& s = *rich.session;
+    bool changed = false;
+    const auto did = [&changed](Effect e) { changed = changed || e != Effect::None; };
+    if (in.back) {
+        if (s.AtTop()) return true;
+        did(s.Back());
+    } else if (in.wheel != 0 && !s.typing()) {
+        const int step = rich.view.columns == 0 && rich.view.total_rows > menu_model::kVisibleRows ? 3 : 1;
+        did(s.Move(-in.wheel * step));
+    } else if (in.view_version == rich.view_version && (in.moved || in.click)) {  // else: the target is an old one
+        const bool row = in.target == MouseInput::Row || in.target == MouseInput::Prev || in.target == MouseInput::Next;
+        const int at = rich.view.first_visible + in.index;
+        if (in.target == MouseInput::Key) {
+            did(s.PointKey(in.index));
+            if (in.click) did(s.Advance());
+        } else if (in.click && s.typing()) {  // anywhere else closes the search field
+            s.EndTyping();
+            changed = true;
+            did(s.Point(row ? at : -1));
+        } else if (row) {
+            did(s.Point(at));
+            if (in.click)
+                did(in.target == MouseInput::Prev ? s.Toggle(-1) : in.target == MouseInput::Next ? s.Toggle(1) : s.Click());
+        } else if (in.click && in.target == MouseInput::Tab) {
+            did(s.TabTo(in.index));
+        } else if (in.click && in.target != MouseInput::None) {
+            did(s.Tabs(in.target == MouseInput::TabNext ? 1 : -1));
+        }
+    }
+    if (changed) {
+        rich.hold = Hold::None;
+        rich.hold_repeating = false;
+        rich_detail::Publish(rich);
+    }
+    return false;
 }
 
 // One key of the PC keyboard, read by the plugin while RichWantsTyping.

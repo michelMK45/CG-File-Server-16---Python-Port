@@ -110,6 +110,7 @@ public:
 
     const menu_model::View& view() const { return view_; }
     bool typing() const { return typing_; }
+    bool AtTop() const { return !typing_ && mode_ == Mode::List; }  // Back leaves the menu
     const std::string& query() const { return query_; }
 
     // UP / DOWN (and a page of rows): clamped
@@ -228,6 +229,34 @@ public:
         }
         Compose();
         return Effect::Cancelled;
+    }
+
+    // --- the mouse ---
+    // the highlight on a row (position in all of them); the keyboard keeps it while the search takes text
+    Effect Point(int row) {
+        if (typing_ || row == row_ || row < 0 || row >= view_.total_rows) return Effect::None;
+        row_ = row;
+        Compose();
+        return Effect::Moved;
+    }
+    Effect PointKey(int key) {  // a key of the on-screen keyboard
+        if (!typing_ || !osk_ || key == osk_focus_ || key < 0 || key >= kOskKeys) return Effect::None;
+        osk_focus_ = key;
+        Compose();
+        return Effect::Moved;
+    }
+    Effect TabTo(int tab) {
+        if (tab == tab_ || tab < 0 || tab >= static_cast<int>(m_.tabs.size())) return Effect::None;
+        LeaveSubview();
+        tab_ = tab;
+        row_ = first_ = 0;
+        Compose();
+        return Effect::Changed;
+    }
+    // a click on the highlighted row: A, or the next value where A does nothing
+    Effect Click() {
+        const Effect done = Advance();
+        return done == Effect::None ? Toggle(1) : done;
     }
 
     // --- the search field (typing() only) ---

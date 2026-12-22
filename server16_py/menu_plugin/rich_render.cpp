@@ -33,6 +33,8 @@
 // open: ..." (LoadDocument through the Update + Render that follow it, so image reads count) and one line per
 // failing image path (capped).
 
+#include "rich_keyblock.h"
+#include "rich_mouse.h"
 #include "rich_render.h"
 #include "rich_typing.h"
 
@@ -112,6 +114,9 @@ bool g_doc_has_view = false;   // false: the document is init's empty one
 int g_doc_version = 0;         // g_view_version the document was built from
 bool g_logged_build = false;   // "[Rich] document built in" logged
 int g_vp_w = 0, g_vp_h = 0;
+Rml::ElementDocument* g_pointer = nullptr;  // the mouse pointer (rich_rml::BuildPointer), above g_doc
+bridge::MouseInput g_mouse;                 // since the last SyncShared that got the lock
+int g_clicks = 0, g_notches = 0;            // this open, for the log
 double g_slowest_rebuild_ms = -1.0;  // this open: LoadDocument + the Update/Render after it; < 0: no rebuild yet
 
 // Row images held by RmlUi (one texture per path, kept for the open): released when the panel closes, and all of
@@ -166,6 +171,14 @@ void SyncShared() {
             g_state->hold = bridge::Hold::None;
         }
     }
+    bool leave = false;
+    if (g_snap.draw) {
+        try {
+            leave = bridge::RichMouse(*g_state, g_mouse, now);
+        } catch (...) {
+        }
+    }
+    g_mouse = bridge::MouseInput();
     held = g_state->hold;
     // the view is valid only while drawing; copied when it changed (a copy that cannot allocate keeps the old one)
     if (g_snap.draw && (!g_have_view || g_state->view_version != g_view_version)) {
@@ -178,6 +191,7 @@ void SyncShared() {
         }
     }
     LeaveCriticalSection(g_lock);
+    if (leave) rich_mouse::PressEscape();
 }
 
 void Fail(const char* where, DWORD code, HRESULT hr) {
@@ -189,6 +203,7 @@ void Fail(const char* where, DWORD code, HRESULT hr) {
     g_publish_ready = false;
     g_publish_failed = true;
     g_snap.draw = false;
+    rich_keyblock::BlockMouse(false, false);
 }
 
 // Device + context of the swap chain, resolved to the native pair as the overlay does (ReShade 0.16 wraps the
@@ -224,7 +239,71 @@ bool LoadDocument(const menu_model::View& view, int w, int h) {
     if (g_doc) g_doc->Close();
     g_doc = doc;
     g_doc->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+    if (g_pointer) g_pointer->PullToFront();
     return true;
+}
+
+// ---- mouse --------------------------------------------------------------------------------------------------
+
+// What the document shows at x, y: the element's class, and its place among those of the same class.
+void HitTest(int x, int y, bridge::MouseInput* in) {
+    using In = bridge::MouseInput;
+    In::Target target = In::None;
+    for (Rml::Element* e = g_ctx->GetElementAtPoint(Rml::Vector2f(static_cast<float>(x), static_cast<float>(y))); e;
+         e = e->GetParentNode()) {
+        const char* cls = nullptr;
+        if (e->IsClassSet("prev")) target = In::Prev;
+        else if (e->IsClassSet("next")) target = In::Next;
+        else if (e->GetId() == "hintl") target = In::TabPrev;
+        else if (e->GetId() == "hintr") target = In::TabNext;
+        else if (e->IsClassSet("tab")) cls = "tab";
+        else if (e->IsClassSet("key")) cls = "key";
+        else if (e->IsClassSet("cell")) cls = "cell";
+        else if (e->IsClassSet("row") && !e->IsClassSet("head")) cls = "row";
+        if (cls) {
+            if (cls[0] == 't') target = In::Tab;
+            else if (cls[0] == 'k') target = In::Key;
+            else if (target == In::None) target = In::Row;
+            in->index = 0;
+            for (Rml::Element* p = e->GetPreviousSibling(); p; p = p->GetPreviousSibling()) {
+                if (p->IsClassSet(cls) && !p->IsClassSet("head")) ++in->index;
+            }
+        }
+        if (cls || target == In::TabPrev || target == In::TabNext) break;
+    }
+    in->target = target;
+}
+
+// Once per frame, after the document's layout. What it finds waits in g_mouse for the next SyncShared.
+void ReadMouse(int w, int h) {
+    const rich_mouse::Look look = rich_mouse::Read(w, h);
+    const rich_rml::Rect panel = rich_rml::PanelRect(w, h);
+    const bool over = look.valid && look.x >= panel.left && look.x < panel.right && look.y >= panel.top && look.y < panel.bottom;
+    if (look.valid) rich_keyblock::BlockMouse(true, over);
+    const bool pointer = over && look.draw_pointer;
+    if (pointer && !g_pointer) {
+        g_pointer = g_ctx->LoadDocumentFromMemory(rich_rml::BuildPointer(h), "[pointer]");
+    }
+    if (g_pointer) {
+        if (pointer) {
+            g_pointer->SetProperty(Rml::PropertyId::Left, Rml::Property(static_cast<float>(look.x), Rml::Unit::PX));
+            g_pointer->SetProperty(Rml::PropertyId::Top, Rml::Property(static_cast<float>(look.y), Rml::Unit::PX));
+            if (!g_pointer->IsVisible()) g_pointer->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+        } else if (g_pointer->IsVisible()) {
+            g_pointer->Hide();
+        }
+    }
+    if (!over || !(look.moved || look.click || look.back || look.wheel)) return;
+    g_mouse.wheel += look.wheel;
+    g_mouse.back = g_mouse.back || look.back;
+    if (look.click) ++g_clicks;
+    g_notches += look.wheel < 0 ? -look.wheel : look.wheel;
+    if ((look.moved || look.click) && !g_mouse.click) {  // a click that waits keeps its place
+        g_mouse.moved = true;
+        g_mouse.click = look.click;
+        g_mouse.view_version = g_doc_version;
+        HitTest(look.x, look.y, &g_mouse);
+    }
 }
 
 // Every row image RmlUi holds goes back to the render interface (RmlUi keeps the sources and reads a file again
@@ -237,9 +316,13 @@ void ReleaseImages() {
 // The panel stopped drawing (RICH|close, a timeout, the host's page change): this open's images go, and its
 // slowest rebuild is logged.
 void CloseOpen() {
+    rich_keyblock::BlockMouse(false, false);
     ReleaseImages();
     if (g_slowest_rebuild_ms >= 0.0) Log("[Rich] slowest rebuild this open: %.1f ms", g_slowest_rebuild_ms);
     g_slowest_rebuild_ms = -1.0;
+    if (g_clicks || g_notches) Log("[Rich] mouse: %d clicks, %d notches", g_clicks, g_notches);
+    g_clicks = g_notches = 0;
+    if (g_pointer) g_pointer->Hide();
 }
 
 double MsSince(const LARGE_INTEGER& t0) {
@@ -443,6 +526,7 @@ const char* DrawFrame(IDXGISwapChain* sc, HRESULT* hr) {
         g_was_drawing = true;
         g_theme_sampled = false;
         g_first_draw_ms = GetTickCount64();
+        rich_mouse::Reset();
     } else if (rich_theme::SampleNow(g_theme_sampled, g_first_draw_ms, GetTickCount64())) {
         g_theme_sampled = true;  // FIFA's own colours, before we draw
         *hr = SampleTheme(dev.p, ctx.p, bb.p, bbd);
@@ -474,6 +558,8 @@ const char* DrawFrame(IDXGISwapChain* sc, HRESULT* hr) {
         }
     }
     g_ctx->Update();  // the new document's layout: its row image is read here (LoadTexture)
+    ReadMouse(w, h);
+    if (g_pointer && g_pointer->IsVisible()) g_ctx->Update();  // its new place
 
     ComRef<ID3D11RenderTargetView> rtv;
     *hr = dev.p->CreateRenderTargetView(bb.p, nullptr, &rtv.p);

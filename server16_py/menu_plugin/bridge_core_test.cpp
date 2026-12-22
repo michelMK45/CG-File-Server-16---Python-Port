@@ -2247,6 +2247,100 @@ static void TestStadiumTable() {
     CHECK(rich_rml::BuildDocument(s.view(), rich_theme::Default(), 2560, 1361).find("class=\"num\"") == std::string::npos);
 }
 
+static void TestRichMouse() {
+    using bridge::MouseInput;
+    FakeFiles f;
+    bridge::MenuState st;
+    f.files[kMenuTxt] = kPickMenu;
+    Ask(f, st, "OPEN");
+    bridge::RichState rich;
+    rich.open = rich.shown = rich.renderer_ready = true;
+    rich.last_tick_ms = rich.last_frame_ms = 1000;
+    rich.session = std::make_unique<Session>(menu_model::Parse(kPickMenu), "eng", SavedAt(0), st.stadiums, st.groups);
+    bridge::rich_detail::Publish(rich);
+    const auto mouse = [&rich](MouseInput::Target t, int i, bool click) {
+        MouseInput in;
+        in.target = t;
+        in.index = i;
+        in.view_version = rich.view_version;
+        in.moved = !click;
+        in.click = click;
+        return bridge::RichMouse(rich, in, 1000);
+    };
+    const auto rowOf = [&rich](const char* name) {
+        for (size_t i = 0; i < rich.view.rows.size(); ++i)
+            if (rich.view.rows[i].name == name) return static_cast<int>(i);
+        return -1;
+    };
+    const auto wheel = [&rich](int n) {
+        MouseInput in;
+        in.wheel = n;
+        bridge::RichMouse(rich, in, 1000);
+    };
+    MouseInput back;
+    back.back = true;
+    CHECK(bridge::RichMouse(rich, back, 1000));  // from the tab's own rows: the host leaves
+    CHECK(rich.open && rich.session);
+
+    // moving highlights, a still or late mouse does not
+    const int add = rowOf("STADIUMADD");
+    CHECK(add >= 0);
+    const int other = add == 0 ? 1 : 0;
+    mouse(MouseInput::Row, other, false);
+    CHECK(rich.view.selected_row == other);
+    MouseInput late;
+    late.target = MouseInput::Row;
+    late.index = add;
+    late.view_version = rich.view_version - 1;
+    late.moved = late.click = true;
+    bridge::RichMouse(rich, late, 1000);
+    CHECK(rich.view.selected_row == other);
+
+    // a click opens the picker; the wheel walks it; the country's arrows and its name
+    mouse(MouseInput::Row, add, true);
+    CHECK(rich.view.rows.size() > 2 && rich.view.rows[0].arrows);
+    const int all = rich.view.total_rows;
+    wheel(20);
+    CHECK(rich.view.selected_row == 0);
+    wheel(-1);
+    CHECK(rich.view.selected_row == 1);
+    mouse(MouseInput::Next, 0, true);
+    CHECK(rich.view.selected_row == 0 && rich.view.total_rows < all);
+    mouse(MouseInput::Prev, 0, true);
+    CHECK(rich.view.total_rows == all);
+    mouse(MouseInput::Row, 0, true);
+    CHECK(rich.view.columns > 0);
+    mouse(MouseInput::Row, 1, true);  // a country of the grid
+    CHECK(rich.view.columns == 0 && rich.view.total_rows < all);
+    mouse(MouseInput::Prev, 0, true);
+
+    // the search: keys by mouse, rows wait until a click closes it
+    mouse(MouseInput::Row, 1, true);
+    CHECK(rich.view.typing && rich.view.osk_visible);
+    mouse(MouseInput::Row, 0, false);
+    CHECK(rich.view.typing && rich.view.selected_row == 1);
+    mouse(MouseInput::Key, 3, false);
+    CHECK(rich.view.osk_focus == 3);
+    mouse(MouseInput::Key, 1, true);
+    CHECK(rich.session->query().size() == 1);
+    mouse(MouseInput::None, 0, true);
+    CHECK(!rich.view.typing);
+
+    CHECK(!bridge::RichMouse(rich, back, 1000));  // one step back: the list again
+    CHECK(rowOf("STADIUMADD") >= 0 && rich.open);
+
+    // nothing on a panel that is not drawn
+    const int version = rich.view_version;
+    rich.shown = false;
+    mouse(MouseInput::Row, add, true);
+    CHECK(rich.view_version == version);
+
+    // tabs
+    Session tabs = Session(menu_model::Parse(ReadBytes(GoldenDir() / "big.menu.txt")), "eng", SavedAt(0), {}, {});
+    CHECK(tabs.TabTo(1) == menu_session::Effect::Changed && tabs.view().current_tab == 1);
+    CHECK(tabs.TabTo(1) == menu_session::Effect::None && tabs.TabTo(9) == menu_session::Effect::None);
+}
+
 static void TestRichHoldRepeats() {
     RichMenu m(ManyRowsMenu(64));
     m.r.last_frame_ms = 1000;
@@ -2321,11 +2415,11 @@ static void TestBuildDocumentEditing() {
     };
     const rich_theme::Theme theme = rich_theme::Default();
     Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
-    CHECK(count(rich_rml::BuildDocument(s.view(), theme, 1920, 1080), "\xE2\x80\xB9 ") == 0);  // "+ Agregar": no value
+    CHECK(count(rich_rml::BuildDocument(s.view(), theme, 1920, 1080), "class=\"prev\"") == 0);  // "+ Agregar": no value
     s.Advance();
     s.Move(-2);
     const std::string list = rich_rml::BuildDocument(s.view(), theme, 1920, 1080);
-    CHECK(list.find("<div class=\"value\">\xE2\x80\xB9 All (5) \xE2\x80\xBA</div>") != std::string::npos);
+    CHECK(list.find("<div class=\"value\"><span class=\"prev\">\xE2\x80\xB9</span>All (5)<span class=\"next\">\xE2\x80\xBA</span></div>") != std::string::npos);
     CHECK(count(list, "<img class=\"flag\" src=\"cgfs16/img/flag/") == 5);  // the stadiums, not "All"
     CHECK(count(list, "class=\"key") == 0);
     s.Move(1);
@@ -2770,6 +2864,7 @@ int main(int argc, char** argv) {
     TestTypingPoller();
     TestKeyBlock();
     TestStadiumTable();
+    TestRichMouse();
     TestRichHoldRepeats();
     TestCountryGrid();
     TestRichStallKeepsChanges();

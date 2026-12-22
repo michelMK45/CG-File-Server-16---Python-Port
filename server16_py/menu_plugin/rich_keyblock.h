@@ -5,6 +5,9 @@
 // FIFA's window thread). Only the text keys: the arrows still reach FIFA, which reports them to the menu. Neither
 // touches GetAsyncKeyState, what rich_typing.cpp reads.
 //
+// The mouse goes the same two ways: its buttons and wheel are hidden from FIFA while the pointer is over the panel
+// (FIFA's own button bar, outside it, still gets them), and noted here for rich_mouse.cpp.
+//
 // This header: the rules, pure (tested by bridge_core_test.cpp). rich_keyblock.cpp: the hooks.
 #pragma once
 
@@ -40,5 +43,10 @@ private:
 
 // blocking on / off (the typing thread). On: hooks FIFA's window thread, and DirectInput the first time.
 void Block(bool on);
+
+// Render thread, every drawn frame. drawing: the panel is on screen; over: the pointer is on it.
+void BlockMouse(bool drawing, bool over);
+bool ButtonSeen(int button);  // 0 left, 1 right: down, by what FIFA's window or DirectInput was told
+int TakeWheel();              // notches since the last call, up > 0
 
 }  // namespace rich_keyblock
