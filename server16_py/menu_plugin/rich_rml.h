@@ -270,7 +270,8 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += "#notice { position: absolute; left: " + Px(pad) + "; top: " + Px(ph * 3 / 10) + "; width: " +
          Px((std::max)(pw - 2 * pad, 1)) + "; text-align: center; }\n";
     d += "#notice div { margin-top: " + Px(ph / 20) + "; }\n#notice img { width: " + Px(ph / 4) + "; height: " + Px(ph / 4) +
-         "; }\n";
+         "; vertical-align: middle; }\n#notice img.middle { width: " + Px(ph / 7) + "; height: " + Px(ph / 7) + "; margin: 0 " +
+         Px(ph / 16) + "; }\n";
     d += "</style>\n</head>\n<body id=\"panel\">\n";
 
     const auto hint = [&view](const char* button, const char* arrow) {  // both can be clicked
@@ -291,7 +292,9 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
 
     if (!view.notice.empty()) {
         d += "<div id=\"notice\">" + EscapeRml(view.notice);
-        if (!view.notice_icon.empty()) d += "<div><img src=\"" + EscapeRml(view.notice_icon) + "\"/></div>";
+        if (view.server_off)
+            d += "<div><img src=\"icon/server16\"/><img class=\"middle\" src=\"icon/disconnected\"/>"
+                 "<img src=\"icon/fifa16\"/></div>";
         d += "</div>\n";
     } else if (!view.rows.empty()) {
         const menu_model::ViewRow* selected = nullptr;

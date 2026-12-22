@@ -1,5 +1,5 @@
 """Generates rich_icons.h: the pictures the Rich menu shows from inside the plugin: the controller buttons of
-resources/buttons/gamepad (the F12 menu's own) and the one of the 'Server 16 is not running' notice, as RGBA pixels inside the plugin (the .asi is copied alone).
+resources/buttons/gamepad (the F12 menu's own) and those of the 'Server 16 is not running' notice, as RGBA pixels inside the plugin (the .asi is copied alone).
 
     python server16_py/menu_plugin/gen_rich_icons.py      # rewrites rich_icons.h next to this file
 
@@ -9,15 +9,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 _HERE = Path(__file__).resolve().parent
 HEADER_PATH = _HERE / "rich_icons.h"
-ICONS = {  # the document's <img src> -> file under resources
-    "button/lb": "buttons/gamepad/lb.png",
-    "button/rb": "buttons/gamepad/rb.png",
-    "icon/disconnected": "disconnected.png",
+ICONS = {  # the document's <img src> -> file of the repository
+    "button/lb": "resources/buttons/gamepad/lb.png",
+    "button/rb": "resources/buttons/gamepad/rb.png",
+    "icon/server16": "server16.ico",   # its largest picture
+    "icon/disconnected": "resources/disconnected.png",
+    "icon/fifa16": "resources/fifa16-logo.png",
 }
+ROUNDED = ("icon/fifa16",)   # a full square: gets the round corners the other two have
+
+
+def _round(image: Image.Image) -> None:
+    w, h = image.size
+    mask = Image.new("L", (w * 4, h * 4), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * 4 - 1, h * 4 - 1), radius=w * 4 // 5, fill=255)
+    image.putalpha(ImageChops.multiply(image.getchannel("A"), mask.reduce(4)))
 
 
 def generate() -> str:
@@ -27,8 +37,10 @@ def generate() -> str:
     table = []
     for source, file in ICONS.items():
         name = source.rpartition("/")[2]
-        with Image.open(_HERE.parent.parent / "resources" / file) as image:
+        with Image.open(_HERE.parent.parent / file) as image:
             rgba = image.convert("RGBA")
+        if source in ROUNDED:
+            _round(rgba)
         data = rgba.tobytes()
         out.append(f"inline constexpr unsigned char k_{name}[] = {{")
         out += ["    " + ",".join(str(b) for b in data[i:i + 32]) + "," for i in range(0, len(data), 32)]

@@ -91,7 +91,7 @@ struct View {
     int osk_focus = 0;              // its focused key (menu_session::kOskKeys)
     bool pad = true;                // the player uses a controller: button pictures, else arrows to click (rich_core.h)
     std::string notice;             // the data has no tabs: what to say instead (no rows then)
-    std::string notice_icon;        // a picture under it (a rich_icons.h source); none if empty
+    bool server_off = false;        // the notice is that Server 16 is closed: its pictures go under it
     std::uint64_t version = 0;      // a hash of everything above but pad: changes whenever anything shown changes
 
     int Position(int i) const { return i < pinned ? i : first_visible + i - pinned; }  // of rows[i], in all the rows
@@ -687,7 +687,7 @@ inline std::uint64_t HashView(const View& v) {
         Hash(h, std::string(r.selected ? "1" : "0") + (r.arrows ? "a" : "-"));
     }
     Hash(h, v.notice);
-    Hash(h, v.notice_icon);
+    Hash(h, v.server_off ? "off" : "");
     return h;
 }
 

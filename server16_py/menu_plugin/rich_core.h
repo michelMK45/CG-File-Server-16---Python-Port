@@ -168,7 +168,7 @@ inline void ShowOff(RichState& rich) {
     rich.hold_repeating = false;
     rich.view = menu_model::BuildFrom(rich.prepared, rich.nav);
     rich.view.notice = rich_tokens::Render("{{bridge_off}}", rich.prepared.lang);
-    rich.view.notice_icon = "icon/disconnected";
+    rich.view.server_off = true;
     rich.row = 0;
     ++rich.view_version;
 }

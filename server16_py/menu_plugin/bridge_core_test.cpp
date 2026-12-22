@@ -2534,14 +2534,14 @@ static void TestServerOffShowsOnlyANotice() {
     CHECK(data.find("STADIUM") == std::string::npos && m.s.stadiums.empty() && m.s.groups.empty());
     CHECK(AskRich(m.f, m.s, m.r, open, 2000) == "RICH|on");
     CHECK(!m.r.session && m.r.view.notice == spa && m.r.view.rows.empty());
-    CHECK(m.r.view.notice_icon == "icon/disconnected");
+    CHECK(m.r.view.server_off);
     CHECK(m.Key(27, 2000) == "EXIT" && m.Records() == 0);
     m.r.last_frame_ms = 3000;  // still drawing
     // back on: the menu again
     m.f.running = "Local\\S16";
     Ask(m.f, m.s, "OPEN");
     CHECK(AskRich(m.f, m.s, m.r, open, 3000) == "RICH|on" && m.r.session && m.r.view.notice.empty());
-    CHECK(m.r.view.notice_icon.empty());
+    CHECK(!m.r.view.server_off);
     // an app that does not name its lock cannot be checked: never blocked
     RichMenu old(kNavMenu);
     CHECK(old.Open("0") == "RICH|on" && old.r.session);
@@ -3018,11 +3018,15 @@ static void TestBuildDocumentNotice() {
     CHECK(Count(d, "class=\"row") == 0 && Count(d, "class=\"tab") == 0);
     CHECK(d.find("id=\"image\"") == std::string::npos && d.find("id=\"desc\"") == std::string::npos);
     CHECK(d.find("<img") == std::string::npos);
-    menu_model::View off = v;  // Server 16 closed: a picture under the text
-    off.notice_icon = "icon/disconnected";
+    menu_model::View off = v;  // Server 16 closed: its logo, the unplugged cable and FIFA's logo under the text
+    off.server_off = true;
     const std::string o = rich_rml::BuildDocument(off, theme, 1920, 1080);
-    const size_t text = o.find(rich_rml::EscapeRml(v.notice)), icon = o.find("<img src=\"icon/disconnected\"/>");
-    CHECK(text != std::string::npos && icon != std::string::npos && icon > text && icon < o.find("</body>"));
+    size_t at = o.find(rich_rml::EscapeRml(v.notice));
+    for (const char* source : {"icon/server16", "icon/disconnected", "icon/fifa16"}) {
+        const size_t icon = o.find(std::string("src=\"") + source + "\"/>");
+        CHECK(at != std::string::npos && icon != std::string::npos && icon > at);
+        at = icon;
+    }
     // an empty view (the renderer's document before the first open) is a valid document too
     const std::string e = rich_rml::BuildDocument(menu_model::View(), theme, 1920, 1080);
     CHECK(e.compare(0, 5, "<rml>") == 0 && Count(e, "class=\"row") == 0);
