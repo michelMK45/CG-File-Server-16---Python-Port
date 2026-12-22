@@ -4,8 +4,8 @@
 //
 // Layout (pixels, computed here from the backbuffer so nothing depends on RmlUi's percentage rules), inside the
 // panel rect (PanelRect, the phase-1 fractions):
-//   #tabs     the top strip, FIFA's header colour: "L1 <" hint, the tab labels (the current one in the highlight
-//             colour), "> R1" hint; the hints only when there is more than one tab (L1/R1 do nothing otherwise)
+//   #tabs     the top strip, FIFA's header colour: the LT button, the tab labels (the current one in the highlight
+//             colour), the RT button; both only when there is more than one tab
 //   #rows     left two thirds: the window of the view (at most kVisibleRows rows), label left, value right-aligned,
 //             the selected row in the highlight colour
 //   #imagebox right third, 16:9; holds <img id="image" src="<the selected row's image>"/> only when that row has
@@ -180,9 +180,12 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     // a list's entries are a table under the tab's other rows: a separator (half a line) and a heading (one line)
     bool table = false;
     bool table_flags = false;  // a stadium without one keeps its place: the names line up
+    const auto in_table = [&view](const menu_model::ViewRow& row) {  // the picker's stadiums too (after its filters)
+        return row.entry >= 0 || (view.pinned > 0 && &row - view.rows.data() >= view.pinned);
+    };
     for (const menu_model::ViewRow& row : view.rows) {
-        table = table || row.entry >= 0;
-        table_flags = table_flags || (row.entry >= 0 && !row.icon.empty());
+        table = table || in_table(row);
+        table_flags = table_flags || (in_table(row) && !row.icon.empty());
     }
     const int line_h = table ? (std::max)(rows_h * 2 / (2 * menu_model::kVisibleRows + 3), 1) : row_h;
     const double row_font = (std::min)(font * 0.8, line_h * 0.6);
@@ -209,6 +212,8 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += "#tabstrip { position: absolute; left: " + Px(hint_w) + "; top: 0; width: " +
          Px((std::max)(pw - 2 * hint_w, 1)) + "; height: " + Px(tab_h) +
          "; text-align: center; white-space: nowrap; overflow: hidden; }\n";
+    d += ".button { display: inline-block; vertical-align: middle; width: " + Px(tab_h * 2 / 3) + "; height: " +
+         Px(tab_h * 2 / 3) + "; }\n";
     d += ".tab { display: inline-block; padding: 0 0.8em; }\n";
     d += ".tab.current { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
     d += "#rows { position: absolute; left: " + Px(pad) + "; top: " + Px(rows_top) + "; width: " + Px(rows_w) +
@@ -255,7 +260,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += "</style>\n</head>\n<body id=\"panel\">\n";
 
     d += "<div id=\"tabs\">";
-    if (view.tabs.size() > 1) d += "<div id=\"hintl\">L1 \xE2\x80\xB9</div>";  // U+2039
+    if (view.tabs.size() > 1) d += "<div id=\"hintl\"><img class=\"button\" src=\"button/lt\"/></div>";
     d += "<div id=\"tabstrip\">";
     for (std::size_t i = 0; i < view.tabs.size(); ++i) {
         d += static_cast<int>(i) == view.current_tab ? "<div class=\"tab current\">" : "<div class=\"tab\">";
@@ -263,7 +268,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
         d += "</div>";
     }
     d += "</div>";
-    if (view.tabs.size() > 1) d += "<div id=\"hintr\">\xE2\x80\xBA R1</div>";  // U+203A
+    if (view.tabs.size() > 1) d += "<div id=\"hintr\"><img class=\"button\" src=\"button/rt\"/></div>";
     d += "</div>\n";
 
     if (!view.notice.empty()) {
@@ -282,15 +287,18 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
                 d += EscapeRml(row.label + " (" + row.value + ")") + "</div>";
                 continue;
             }
-            if (row.entry >= 0) {
+            if (in_table(row)) {
+                const bool numbered = row.entry >= 0;
+                const int at = view.Position(static_cast<int>(&row - view.rows.data())) - view.pinned;
                 if (!headed) {
                     if (&row != &view.rows.front()) d += "<div class=\"sep\"></div>";
-                    d += "<div class=\"row head\"><div class=\"num\">#</div><div class=\"name\">" +
+                    d += std::string("<div class=\"row head\">") + (numbered ? "<div class=\"num\">#</div>" : "") + "<div class=\"name\">" +
                          EscapeRml(view.tabs[static_cast<std::size_t>(view.current_tab)]) + "</div></div>";
                     headed = true;
                 }
-                d += row.selected ? "<div class=\"row selected\">" : row.entry % 2 == 0 ? "<div class=\"row odd\">" : "<div class=\"row\">";
-                d += "<div class=\"num\">" + std::to_string(row.entry + 1) + "</div><div class=\"name\">";
+                d += row.selected ? "<div class=\"row selected\">" : (numbered ? row.entry : at) % 2 == 0 ? "<div class=\"row odd\">" : "<div class=\"row\">";
+                if (numbered) d += "<div class=\"num\">" + std::to_string(row.entry + 1) + "</div>";
+                d += "<div class=\"name\">";
                 if (!row.icon.empty())
                     d += "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>";
                 else if (table_flags)

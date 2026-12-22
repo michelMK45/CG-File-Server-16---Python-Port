@@ -110,7 +110,7 @@ public:
 
     const menu_model::View& view() const { return view_; }
     bool typing() const { return typing_; }
-    bool AtTop() const { return !typing_ && mode_ == Mode::List; }  // Back leaves the menu
+    int PageRows() const { return menu_model::kVisibleRows - (mode_ == Mode::Picker ? kPickHead : 0); }
     const std::string& query() const { return query_; }
 
     // UP / DOWN (and a page of rows): clamped
@@ -498,13 +498,18 @@ private:
         row_ = menu_model::detail::Clamp(row_, 0, v.total_rows > 0 ? v.total_rows - 1 : 0);
         v.columns = mode_ == Mode::Countries ? kGridColumns : 0;
         const int cells = v.columns > 0 ? v.columns : 1;  // per line
-        first_ = cells * menu_model::detail::FirstVisible(first_ / cells, row_ / cells, (v.total_rows + cells - 1) / cells);
+        v.pinned = mode_ == Mode::Picker ? kPickHead : 0;  // the filters stay above the stadiums; first_ is among these
+        const int at = row_ < v.pinned ? first_ : row_ - v.pinned;
+        first_ = cells * menu_model::detail::FirstVisible(first_ / cells, at / cells,
+                                                          (v.total_rows - v.pinned + cells - 1) / cells, PageRows());
         v.selected_row = row_;
-        v.first_visible = first_;
-        for (int i = first_; i < v.total_rows && i < first_ + menu_model::kVisibleRows * cells; ++i) {
+        v.first_visible = v.pinned + first_;
+        const auto show = [&](int i) {
             v.rows.push_back(RowAt(i));
             v.rows.back().selected = i == row_;
-        }
+        };
+        for (int i = 0; i < v.pinned; ++i) show(i);
+        for (int i = v.first_visible; i < v.total_rows && i < v.first_visible + PageRows() * cells; ++i) show(i);
         v.typing = typing_;
         v.osk_visible = osk_;
         v.osk_focus = osk_focus_;
@@ -656,6 +661,7 @@ private:
     // --- the picker ---
     void Filter() {
         hits_.clear();
+        first_ = 0;
         const std::string group = groups_.empty() ? "*" : groups_[static_cast<std::size_t>(group_)].group;
         for (std::size_t i = 0; i < stadiums_.size(); ++i) {
             if ((group == "*" || stadiums_[i].group == group) && Matches(stadiums_[i].search, query_))

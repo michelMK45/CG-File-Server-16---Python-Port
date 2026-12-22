@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "rich_dds.h"
+#include "rich_icons.h"
 
 namespace rich {
 
@@ -764,6 +765,14 @@ private:
     }
 
     TextureData *LoadImageTexture(const Rml::String &source, Rml::Vector2i *dims, const char **why) {
+        for (const rich_icons::Icon &icon : rich_icons::kIcons) {  // the plugin's own
+            if (source != icon.source) continue;
+            rich_dds::Image img;
+            img.width = icon.width;
+            img.height = icon.height;
+            img.rgba.assign(icon.rgba, icon.rgba + static_cast<size_t>(icon.width) * icon.height * 4);
+            return ImageTexture(img, dims, why);
+        }
         if (m_imageRoot.empty()) {
             *why = "no image folder";
             return nullptr;
@@ -789,6 +798,10 @@ private:
             *why = "not the app's uncompressed A8R8G8B8 DDS";
             return nullptr;
         }
+        return ImageTexture(img, dims, why);
+    }
+
+    TextureData *ImageTexture(rich_dds::Image &img, Rml::Vector2i *dims, const char **why) {
         rich_dds::Premultiply(&img.rgba);
 
         D3D11_TEXTURE2D_DESC td = {};

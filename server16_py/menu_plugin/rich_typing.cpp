@@ -121,14 +121,14 @@ XInputGetStateFn LoadXInput() {
 }
 
 bool PadHolds(const XINPUT_GAMEPAD& p, bridge::Hold hold) {
-    constexpr int kStick = 16000, kTrigger = 100;
+    constexpr int kStick = 16000;
     switch (hold) {
     case bridge::Hold::Up: return (p.wButtons & XINPUT_GAMEPAD_DPAD_UP) != 0 || p.sThumbLY > kStick;
     case bridge::Hold::Down: return (p.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0 || p.sThumbLY < -kStick;
     case bridge::Hold::Left: return (p.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0 || p.sThumbLX < -kStick;
     case bridge::Hold::Right: return (p.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0 || p.sThumbLX > kStick;
-    case bridge::Hold::PageUp: return p.bLeftTrigger > kTrigger;
-    case bridge::Hold::PageDown: return p.bRightTrigger > kTrigger;
+    case bridge::Hold::PageUp: return (p.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0;
+    case bridge::Hold::PageDown: return (p.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0;
     default: return false;
     }
 }

@@ -45,3 +45,9 @@ def test_render_vectors_cover_a_key_missing_in_a_language_when_one_exists():
         key = gen._missing_key(lang)
         if key:
             assert any(v == texts.token(key) and l == lang for v, l, _ in gen.render_vectors())
+
+
+def test_icons_header_is_current():
+    from server16_py.menu_plugin import gen_rich_icons as icons
+
+    assert icons.HEADER_PATH.read_text(encoding="utf-8").replace("\r\n", "\n") == icons.generate()

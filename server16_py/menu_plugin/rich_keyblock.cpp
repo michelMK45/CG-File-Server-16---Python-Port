@@ -43,7 +43,7 @@ bool IsKeyboard(IDirectInputDevice8W* device) { return IsKind(device, DI8DEVTYPE
 
 // ---- the mouse ----
 std::atomic<bool> g_drawing{false}, g_over{false};
-std::atomic<bool> g_message_down[2] = {}, g_device_down[2] = {};
+std::atomic<bool> g_message_down{false}, g_device_down{false};  // the left button
 std::atomic<int> g_wheel{0};
 enum WheelSource { kNoSource, kMessages, kDeviceState, kDeviceData };
 std::atomic<int> g_wheel_source{kNoSource};  // one notch may come every way: the first that brings one is the one used
@@ -69,7 +69,7 @@ HRESULT STDMETHODCALLTYPE GetState(IDirectInputDevice8W* self, DWORD size, void*
     if (g_drawing && SUCCEEDED(hr) && out && (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) &&
         IsKind(self, DI8DEVTYPE_MOUSE)) {
         DIMOUSESTATE* m = static_cast<DIMOUSESTATE*>(out);
-        for (int b = 0; b < 2; ++b) g_device_down[b] = (m->rgbButtons[b] & 0x80) != 0;
+        g_device_down = (m->rgbButtons[0] & 0x80) != 0;
         NoteWheel(kDeviceState, m->lZ);
         if (g_over) {
             m->lZ = 0;
@@ -107,7 +107,7 @@ HRESULT STDMETHODCALLTYPE GetData(IDirectInputDevice8W* self, DWORD size, DIDEVI
                 drop = g_over;
             } else if (what == DIMOFS_BUTTON0 || what == DIMOFS_BUTTON1) {
                 const bool down = (out[i].dwData & 0x80) != 0;
-                g_device_down[what - DIMOFS_BUTTON0] = down;
+                if (what == DIMOFS_BUTTON0) g_device_down = down;
                 drop = g_mouse_events.Drop(what, down, g_over);
             }
             if (drop) continue;
@@ -188,7 +188,7 @@ LRESULT CALLBACK MouseMessageHook(int code, WPARAM removed, LPARAM lparam) {
         } else if (m->message >= WM_LBUTTONDOWN && m->message <= WM_RBUTTONDBLCLK) {
             const int button = m->message >= WM_RBUTTONDOWN ? 1 : 0;
             const bool down = m->message != WM_LBUTTONUP && m->message != WM_RBUTTONUP;
-            g_message_down[button] = down;
+            if (button == 0) g_message_down = down;
             drop = buttons.Drop(button, down, g_over);
         }
         if (drop) {
@@ -248,7 +248,7 @@ void rich_keyblock::BlockMouse(bool drawing, bool over) {
     if (drawing == g_drawing) return;
     if (drawing) {
         g_wheel = 0;
-        for (int b = 0; b < 2; ++b) g_message_down[b] = g_device_down[b] = false;
+        g_message_down = g_device_down = false;
         const DWORD thread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);  // rich_mouse saw FIFA in front
         g_mouse_messages = SetWindowsHookExW(WH_GETMESSAGE, MouseMessageHook, nullptr, thread);
         if (!g_mouse_messages) rich::Log("[Rich] mouse: window messages not read (err=%lu)", GetLastError());
@@ -264,7 +264,7 @@ void rich_keyblock::BlockMouse(bool drawing, bool over) {
     g_drawing = drawing;
 }
 
-bool rich_keyblock::ButtonSeen(int button) { return g_drawing && (g_message_down[button] || g_device_down[button]); }
+bool rich_keyblock::MainButtonSeen() { return g_drawing && (g_message_down || g_device_down); }
 
 int rich_keyblock::TakeWheel() {
     int now = g_wheel;

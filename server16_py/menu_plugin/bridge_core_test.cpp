@@ -1695,18 +1695,23 @@ std::string ManyRowsMenu(int n) {
     return "STYLE=rich\nTABS=T\nROWS_T=" + rows;
 }
 
+int Count(const std::string& text, const std::string& what) {
+    int n = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) ++n;
+    return n;
+}
+
 // the window invariants of a published view: exactly one selected row, inside the window, the window inside the list
 bool WindowSound(const menu_model::View& v, int row) {
     if (v.total_rows < static_cast<int>(v.rows.size()) || static_cast<int>(v.rows.size()) > menu_model::kVisibleRows)
         return false;
-    if (v.first_visible < 0 || v.first_visible + static_cast<int>(v.rows.size()) > v.total_rows) return false;
-    if (v.selected_row != row || row < v.first_visible || row >= v.first_visible + static_cast<int>(v.rows.size()))
-        return false;
+    if (v.first_visible < v.pinned || v.Position(static_cast<int>(v.rows.size()) - 1) >= v.total_rows) return false;
+    if (v.selected_row != row) return false;
     int selected = 0;
     for (size_t i = 0; i < v.rows.size(); ++i) {
         if (!v.rows[i].selected) continue;
         ++selected;
-        if (v.first_visible + static_cast<int>(i) != row) return false;
+        if (v.Position(static_cast<int>(i)) != row) return false;
     }
     return selected == 1;
 }
@@ -2026,7 +2031,7 @@ static void TestEditGolden() {
 
 namespace {
 
-const std::string kEditOpen = std::string(kNavOpen) + "|L2=102|R2=103|SEQ=";
+const std::string kEditOpen = std::string(kNavOpen) + "|L1=102|R1=103|L2=100|R2=101|SEQ=";  // L2 / R2: the tabs
 
 // the menu of `text` opened for editing, the host's last record `seq`, and on screen
 struct RichMenu {
@@ -2265,7 +2270,7 @@ static void TestRichMouse() {
         in.view_version = rich.view_version;
         in.moved = !click;
         in.click = click;
-        return bridge::RichMouse(rich, in, 1000);
+        bridge::RichMouse(rich, in, 1000);
     };
     const auto rowOf = [&rich](const char* name) {
         for (size_t i = 0; i < rich.view.rows.size(); ++i)
@@ -2277,11 +2282,6 @@ static void TestRichMouse() {
         in.wheel = n;
         bridge::RichMouse(rich, in, 1000);
     };
-    MouseInput back;
-    back.back = true;
-    CHECK(bridge::RichMouse(rich, back, 1000));  // from the tab's own rows: the host leaves
-    CHECK(rich.open && rich.session);
-
     // moving highlights, a still or late mouse does not
     const int add = rowOf("STADIUMADD");
     CHECK(add >= 0);
@@ -2326,8 +2326,9 @@ static void TestRichMouse() {
     mouse(MouseInput::None, 0, true);
     CHECK(!rich.view.typing);
 
-    CHECK(!bridge::RichMouse(rich, back, 1000));  // one step back: the list again
-    CHECK(rowOf("STADIUMADD") >= 0 && rich.open);
+    rich.session->Back();
+    bridge::rich_detail::Publish(rich);
+    CHECK(rowOf("STADIUMADD") >= 0);
 
     // nothing on a panel that is not drawn
     const int version = rich.view_version;
@@ -2649,6 +2650,19 @@ static void TestPickerWholeCatalog() {
         sound = sound && WindowSound(s.view(), s.view().selected_row) && s.view().rows.size() == 12;
     }
     CHECK(sound && Highlighted(s)->label == "S200");
+    // the filters stay on top of the window, which the mouse may leave for them without losing its place
+    const int first = s.view().first_visible;
+    CHECK(first > 2 && s.view().rows[0].name == "STADIUMGROUP" && s.view().rows[1].name == "STADIUMSEARCH");
+    CHECK(s.view().Position(1) == 1 && s.view().Position(2) == first && s.PageRows() == 10);
+    s.Point(1);
+    CHECK(s.view().first_visible == first && Highlighted(s)->name == "STADIUMSEARCH" && WindowSound(s.view(), 1));
+    const std::string d = rich_rml::BuildDocument(s.view(), rich_theme::Default(), 1920, 1080);
+    const size_t sep = d.find("<div class=\"sep\">"), head = d.find("<div class=\"row head\"><div class=\"name\">");
+    CHECK(sep != std::string::npos && head > sep && d.find("class=\"num\"") == std::string::npos);
+    CHECK(Count(d.substr(0, sep), "class=\"row") == 2 && Count(d.substr(head), "class=\"row") == 11);
+    s.Advance();  // the search: from the top again
+    s.Type("s1");
+    CHECK(s.view().first_visible == 2 && s.view().rows[2].label == "S1");
 }
 
 static void TestPickerNoCatalog() {
@@ -2671,12 +2685,6 @@ static void TestPickerNoCatalog() {
 // ---------------------------------------------------------------------------------------------------------
 
 namespace {
-
-int Count(const std::string& text, const std::string& what) {
-    int n = 0;
-    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) ++n;
-    return n;
-}
 
 menu_model::View GoldenView(const char* name, int tab, int row, int first = 0) {
     const std::filesystem::path dir = GoldenDir();

@@ -46,7 +46,7 @@ void Block(bool on);
 
 // Render thread, every drawn frame. drawing: the panel is on screen; over: the pointer is on it.
 void BlockMouse(bool drawing, bool over);
-bool ButtonSeen(int button);  // 0 left, 1 right: down, by what FIFA's window or DirectInput was told
+bool MainButtonSeen();        // down, by what FIFA's window or DirectInput was told
 int TakeWheel();              // notches since the last call, up > 0
 
 }  // namespace rich_keyblock

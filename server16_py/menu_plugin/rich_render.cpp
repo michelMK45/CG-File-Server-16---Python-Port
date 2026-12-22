@@ -171,10 +171,9 @@ void SyncShared() {
             g_state->hold = bridge::Hold::None;
         }
     }
-    bool leave = false;
     if (g_snap.draw) {
         try {
-            leave = bridge::RichMouse(*g_state, g_mouse, now);
+            bridge::RichMouse(*g_state, g_mouse, now);
         } catch (...) {
         }
     }
@@ -191,7 +190,6 @@ void SyncShared() {
         }
     }
     LeaveCriticalSection(g_lock);
-    if (leave) rich_mouse::PressEscape();
 }
 
 void Fail(const char* where, DWORD code, HRESULT hr) {
@@ -293,9 +291,8 @@ void ReadMouse(int w, int h) {
             g_pointer->Hide();
         }
     }
-    if (!over || !(look.moved || look.click || look.back || look.wheel)) return;
+    if (!over || !(look.moved || look.click || look.wheel)) return;
     g_mouse.wheel += look.wheel;
-    g_mouse.back = g_mouse.back || look.back;
     if (look.click) ++g_clicks;
     g_notches += look.wheel < 0 ? -look.wheel : look.wheel;
     if ((look.moved || look.click) && !g_mouse.click) {  // a click that waits keeps its place

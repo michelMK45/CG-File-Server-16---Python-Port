@@ -17,8 +17,8 @@
 //                                          reached: another mod rewrote the slot, ...)
 //   RICH|close                          -> OK, closed (what was changed is dropped)
 // The host sent SEQ=<its last record number> at RICH|open: the menu edits (a menu_session::Session answers the keys)
-//   KEY|<code>                          -> UI_UP / UI_DOWN: a row, L2 / R2: a page of rows, UI_LEFT / UI_RIGHT: the
-//                                          row's value, L1 / R1: tab, ADVANCE, BACK (menu_session.h); the answer is
+//   KEY|<code>                          -> UI_UP / UI_DOWN: a row, L1 / R1: a page of rows, UI_LEFT / UI_RIGHT: the
+//                                          row's value, L2 / R2: tab, ADVANCE, BACK (menu_session.h); the answer is
 //                                          the sound to play: SND|IMMEDIATE_MOVE_CURSOR, SND|TOGGLE_UPDATE (a value or
 //                                          a tab), SND|PRIMARY_SELECT, SND|CANCEL; OK: nothing happened; or
 //                                          EXIT|<seq>: closed, what changed is saved (pending_record: AnswerMenu
@@ -113,8 +113,8 @@ struct MouseInput {
     enum Target { None, Tab, TabPrev, TabNext, Row, Prev, Next, Key } target = None;
     int index = 0;  // Tab, Key: which one; Row, Prev, Next: the row of the window
     int view_version = 0;
-    bool moved = false, click = false, back = false;  // back: the right button
-    int wheel = 0;                                    // notches, up > 0
+    bool moved = false, click = false;
+    int wheel = 0;  // notches, up > 0
 };
 
 // The renderer is ready but its hook has not run for kRichFrameTimeoutMs: nothing would be drawn.
@@ -158,7 +158,7 @@ inline bool HasKey(const RichState& rich, const char* name, long long code) {
 // a code Key acts on: one of the names it handles, as the host sent them at RICH|open (release codes 1538/1540,
 // 501, UI_LEFT / UI_RIGHT ... are not: Key answers them OK without building the list)
 inline bool IsMappedKey(const RichState& rich, long long code) {
-    for (const char* name : {"UI_UP", "UI_DOWN", "L1", "R1", "ADVANCE", "BACK"}) {
+    for (const char* name : {"UI_UP", "UI_DOWN", "L1", "R1", "L2", "R2", "ADVANCE", "BACK"}) {
         if (HasKey(rich, name, code)) return true;
     }
     return false;
@@ -234,7 +234,7 @@ inline std::string Exit(RichState& rich) {
 inline Hold HoldOf(const RichState& rich, long long code) {
     static constexpr std::pair<const char*, Hold> kHolds[] = {{"UI_UP", Hold::Up},     {"UI_DOWN", Hold::Down},
                                                               {"UI_LEFT", Hold::Left}, {"UI_RIGHT", Hold::Right},
-                                                              {"L2", Hold::PageUp},    {"R2", Hold::PageDown}};
+                                                              {"L1", Hold::PageUp},    {"R1", Hold::PageDown}};
     for (const auto& h : kHolds) {
         if (HasKey(rich, h.first, code)) return h.second;
     }
@@ -247,8 +247,8 @@ inline menu_session::Effect Go(menu_session::Session& s, Hold hold) {
     case Hold::Down: return s.Move(1);
     case Hold::Left: return s.Toggle(-1);
     case Hold::Right: return s.Toggle(1);
-    case Hold::PageUp: return s.typing() ? menu_session::Effect::None : s.Move(-menu_model::kVisibleRows);
-    case Hold::PageDown: return s.typing() ? menu_session::Effect::None : s.Move(menu_model::kVisibleRows);
+    case Hold::PageUp: return s.typing() ? menu_session::Effect::None : s.Move(-s.PageRows());
+    case Hold::PageDown: return s.typing() ? menu_session::Effect::None : s.Move(s.PageRows());
     default: return menu_session::Effect::None;
     }
 }
@@ -269,8 +269,8 @@ inline std::string SessionKey(long long code, RichState& rich, unsigned long lon
             rich.hold_next_ms = now_ms + kRichRepeatDelayMs;
             rich.hold_repeating = false;
         }
-    } else if (HasKey(rich, "L1", code) || HasKey(rich, "R1", code)) {
-        effect = s.Tabs(HasKey(rich, "R1", code) ? 1 : -1);
+    } else if (HasKey(rich, "L2", code) || HasKey(rich, "R2", code)) {
+        effect = s.Tabs(HasKey(rich, "R2", code) ? 1 : -1);
     } else if (HasKey(rich, "ADVANCE", code)) {
         effect = s.Advance();
     } else if (HasKey(rich, "BACK", code)) {
@@ -377,22 +377,19 @@ inline void RichRepeat(RichState& rich, bool down, unsigned long long now_ms) {
 }
 
 // The mouse over the panel: moving highlights, the left button is A (or the arrow / tab / key under it), the wheel
-// moves the highlight, the right button is B. True: leave the menu, which only FIFA's own Back does (the host saves).
-inline bool RichMouse(RichState& rich, const MouseInput& in, unsigned long long now_ms) {
+// moves the highlight. The right button does nothing (the user's choice, prueba 29).
+inline void RichMouse(RichState& rich, const MouseInput& in, unsigned long long now_ms) {
     using menu_session::Effect;
-    if (!rich.session || !RichShouldDraw(rich, now_ms)) return false;
+    if (!rich.session || !RichShouldDraw(rich, now_ms)) return;
     menu_session::Session& s = *rich.session;
     bool changed = false;
     const auto did = [&changed](Effect e) { changed = changed || e != Effect::None; };
-    if (in.back) {
-        if (s.AtTop()) return true;
-        did(s.Back());
-    } else if (in.wheel != 0 && !s.typing()) {
+    if (in.wheel != 0 && !s.typing()) {
         const int step = rich.view.columns == 0 && rich.view.total_rows > menu_model::kVisibleRows ? 3 : 1;
         did(s.Move(-in.wheel * step));
     } else if (in.view_version == rich.view_version && (in.moved || in.click)) {  // else: the target is an old one
         const bool row = in.target == MouseInput::Row || in.target == MouseInput::Prev || in.target == MouseInput::Next;
-        const int at = rich.view.first_visible + in.index;
+        const int at = rich.view.Position(in.index);
         if (in.target == MouseInput::Key) {
             did(s.PointKey(in.index));
             if (in.click) did(s.Advance());
@@ -415,7 +412,6 @@ inline bool RichMouse(RichState& rich, const MouseInput& in, unsigned long long 
         rich.hold_repeating = false;
         rich_detail::Publish(rich);
     }
-    return false;
 }
 
 // One key of the PC keyboard, read by the plugin while RichWantsTyping.

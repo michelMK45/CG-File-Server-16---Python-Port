@@ -81,7 +81,8 @@ struct View {
     bool in_entry = false;          // the rows are an opened entry's
     int entry = -1;
     std::vector<ViewRow> rows;      // the window: at most kVisibleRows of the total_rows, from first_visible
-    int first_visible = 0;          // position (in all the rows) of rows[0]
+    int first_visible = 0;          // position (in all the rows) of rows[pinned]
+    int pinned = 0;                 // the first rows, always shown: the window is of the ones after them
     int total_rows = 0;             // all the rows of the tab (or entry)
     int columns = 0;                // > 0: the rows are cells of a grid (the countries), left to right
     int selected_row = 0;           // position of the selected row in ALL the rows (absolute, not window-relative)
@@ -90,6 +91,8 @@ struct View {
     int osk_focus = 0;              // its focused key (menu_session::kOskKeys)
     std::string notice;             // the data has no tabs: what to say instead (no rows then)
     std::uint64_t version = 0;      // a hash of everything above: changes whenever anything shown changes
+
+    int Position(int i) const { return i < pinned ? i : first_visible + i - pinned; }  // of rows[i], in all the rows
 };
 
 namespace detail {
@@ -656,11 +659,11 @@ inline void Hash(std::uint64_t& h, const std::string& s) {
 inline int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 // where a window of kVisibleRows starts: it stays while the selection is in it, else it moves just enough
-inline int FirstVisible(int first, int selected, int total) {
-    if (total <= kVisibleRows) return 0;
-    first = Clamp(first, 0, total - kVisibleRows);
+inline int FirstVisible(int first, int selected, int total, int window = kVisibleRows) {
+    if (total <= window) return 0;
+    first = Clamp(first, 0, total - window);
     if (selected < first) first = selected;
-    if (selected >= first + kVisibleRows) first = selected - kVisibleRows + 1;
+    if (selected >= first + window) first = selected - window + 1;
     return first;
 }
 
@@ -669,7 +672,8 @@ inline std::uint64_t HashView(const View& v) {
     std::uint64_t h = 14695981039346656037ull;
     for (const std::string& t : v.tabs) Hash(h, t);
     Hash(h, std::to_string(v.current_tab) + (v.in_entry ? "+" : "-") + std::to_string(v.entry));
-    Hash(h, std::to_string(v.first_visible) + "/" + std::to_string(v.total_rows) + "/" + std::to_string(v.columns));
+    Hash(h, std::to_string(v.first_visible) + "/" + std::to_string(v.total_rows) + "/" + std::to_string(v.columns) + "/" +
+                std::to_string(v.pinned));
     Hash(h, std::string(v.typing ? "t" : "-") + (v.osk_visible ? "k" : "-") + std::to_string(v.osk_focus));
     for (const ViewRow& r : v.rows) {
         Hash(h, r.name);
