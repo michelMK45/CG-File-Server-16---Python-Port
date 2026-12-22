@@ -121,6 +121,18 @@ class InGameMenuInstallTests(unittest.TestCase):
         st = ingame_menu_install.status(self.game)
         self.assertEqual((st.installed, st.bundled, st.up_to_date), ("2026-11-10 21:48", "2026-11-11 12:53", False))
 
+    def test_repair_updates_an_older_build_and_never_a_newer_one(self) -> None:
+        """The app's start check also updates: a new exe left the old screen in the game (prueba 36, 2026-12-22)."""
+        ingame_menu_install.install(self.game, self.logs.append)
+        path = Path(ingame_modinstall.manifest_path(ingame_modinstall.GameFiles(str(self.game))))
+        bundled = ingame_menu_install.bundled_build()
+        for build, updates in (("2026-11-10 21:48", True), ("2026-12-31 10:00", False)):
+            man = json.loads(path.read_text(encoding="utf-8"))
+            man["installed"] = build
+            path.write_text(json.dumps(man), encoding="utf-8")
+            self.assertEqual(ingame_menu_install.repair(self.game, self.logs.append), updates)
+            self.assertEqual(ingame_menu_install.status(self.game).installed, bundled if updates else build)
+
     def test_unknown_kickoffhub_installs_without_r3(self) -> None:
         (self.game / KICKOFF).parent.mkdir(parents=True)
         (self.game / KICKOFF).write_bytes(b"another mod's kickoffhub")

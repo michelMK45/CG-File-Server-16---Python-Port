@@ -49,6 +49,11 @@ class MenuStatus:
     def up_to_date(self) -> bool:
         return self.installed is not None and self.installed == self.bundled
 
+    @property
+    def outdated(self) -> bool:
+        """Installed, and this app has a newer build ("2026-12-22 15:58": they sort as text)."""
+        return bool(self.installed and self.bundled and self.installed < self.bundled)
+
 
 def package_dir() -> Path | None:
     info = _bundled_resource_path(PACKAGE_INFO)
@@ -123,11 +128,16 @@ def drift(exedir: str | Path) -> list[str]:
 
 
 def repair(exedir: str | Path, log: Callable[[str], None]) -> bool:
-    """Installs again when drift() finds something (see install for what it raises). False if nothing to do."""
-    found = drift(exedir)
-    if not found:
-        return False
-    log(f"In-game menu: changed since the install (a FIFA theme?): {'; '.join(found)}")
+    """Installs again when this app brings a newer build than the installed one, or drift() finds something (see
+    install for what it raises). False if nothing to do. An older app never puts its build over a newer one here."""
+    st = status(exedir)
+    if st.outdated:
+        log(f"In-game menu: updating the installed build {st.installed} to {st.bundled}")
+    else:
+        found = drift(exedir)
+        if not found:
+            return False
+        log(f"In-game menu: changed since the install (a FIFA theme?): {'; '.join(found)}")
     install(exedir, log)
     return True
 

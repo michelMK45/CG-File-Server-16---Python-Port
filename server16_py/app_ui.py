@@ -6209,7 +6209,7 @@ class UIMixin:
 
     def _repair_ingame_menu_blocking(self, why: str) -> bool:
         """Installs the in-game menu again if something replaced its files since it was installed -- a FIFA
-        theme brings its own KickOffHub and nav flows, which drops R3 (ingame_menu_install.drift). Worker
+        theme brings its own KickOffHub and nav flows, which drops R3 (ingame_menu_install.drift) -- or this app has a newer build of it. Worker
         thread; does nothing while FIFA runs (the files can only change with it closed). Never raises.
         True if it repaired."""
         from .ingame_menu_install import FifaRunning, repair
