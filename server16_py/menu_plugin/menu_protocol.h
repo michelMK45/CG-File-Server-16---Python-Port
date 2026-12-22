@@ -22,7 +22,7 @@
 //                      the stadiums of <group> and <query>, the letter filter ignored, A-Z then '#'. count 1..50;
 //                      rows stop before the answer passes kMaxAnswerBytes | ERR|STADIUMS
 //   LOG|<text>      -> OK (the plugin's LogCall writes it to SERVER16_Menu.log)
-//   RICH|... , KEY|<code>  -> rich-1, see rich_core.h (the data text may hold a "STYLE=rich" line: MenuState::style)
+//   RICH|... , KEY|<code>  -> rich-1, see rich_core.h
 //   PING            -> PONG|menu-2
 //   anything else   -> ERR|<command, or "empty">
 
@@ -62,7 +62,6 @@ struct MenuState {
     std::vector<Group> groups;      // the catalog of the last OPEN
     std::vector<Stadium> stadiums;
     bool opened = false;
-    std::string style;      // value of the STYLE= data line of the last OPEN ("rich": the plugin draws the menu)
     std::string text;       // the whole menu.txt of the last OPEN (RICH|open builds the Rich menu's model from it)
     std::string app_lock;   // value of its APP= line (empty: an app that does not name its lock)
     bool app_off = false;   // Server 16 was not running at the last OPEN: the data is a notice
@@ -130,8 +129,6 @@ inline std::string ReadLine(std::string_view data, std::string_view name) {
     return value;
 }
 
-inline std::string ReadStyle(std::string_view data) { return ReadLine(data, "STYLE="); }
-
 inline bool AppOff(Files& files, const MenuState& state) {
     return !state.app_lock.empty() && !files.AppRunning(state.app_lock);
 }
@@ -146,7 +143,6 @@ inline std::string Open(Files& files, MenuState& state, const std::wstring& data
     state.chunks.clear();
     state.groups.clear();
     state.stadiums.clear();
-    state.style.clear();
     state.text.clear();
     state.app_lock.clear();
     state.app_off = false;
@@ -158,8 +154,7 @@ inline std::string Open(Files& files, MenuState& state, const std::wstring& data
     state.app_lock = ReadLine(app_data, "APP=");
     state.app_off = AppOff(files, state);
     if (state.app_off) {
-        const std::string style = ReadStyle(app_data);
-        data = OffText(ReadLine(app_data, "LANG=")) + "\nSTYLE=" + style;
+        data = OffText(ReadLine(app_data, "LANG="));
         cat = std::string::npos;
     }
     state.text = data;
@@ -167,7 +162,6 @@ inline std::string Open(Files& files, MenuState& state, const std::wstring& data
         ReadCatalog(std::string_view(data).substr(cat + 1), state);
         data.resize(cat);
     }
-    state.style = ReadStyle(data);
     size_t start = 0;
     for (;;) {
         const size_t sep = data.find(kChunkSep, start);
@@ -251,12 +245,6 @@ inline std::string Stadiums(std::string_view args, const MenuState& state) {
 }
 
 }  // namespace menu_detail
-
-// STYLE of a whole menu.txt text: ReadStyle of the data part (before the catalog separator). The worker uses it
-// at plugin start to decide whether the Rich renderer is installed at all.
-inline std::string StyleOfMenuText(std::string_view text) {
-    return menu_detail::ReadStyle(text.substr(0, text.find(kCatalogSep)));
-}
 
 // rich/now_ms: the plugin's one RichState and the clock (GetTickCount64); the host test passes its own.
 inline std::string AnswerMenu(std::string_view request, Files& files, MenuState& state,

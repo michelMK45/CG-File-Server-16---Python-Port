@@ -65,6 +65,7 @@ struct ViewRow {
     std::string value;  // labels()[current]; empty for rows without a value ("+ Agregar", entries)
     std::string desc;   // row.description(): its text, '\n', the data's INFO
     std::string image;  // clip.imageOf (relative to data/ui; empty: the logo / none)
+    std::string video;  // clip.videoOf (VID_: "data\\ui\\...vp8", FIFA's own player shows it; empty: none)
     bool selected = false;  // marks rows[selected_row - first_visible] of the View (window-relative)
     int entry = -1;     // a list tab's entry row in its list: the entry's position in the list (ADVANCE opens it);
                         // not relative to the window; -1 for any other row
@@ -90,6 +91,7 @@ struct View {
     bool osk_visible = false;       // the on-screen keyboard is shown
     int osk_focus = 0;              // its focused key (menu_session::kOskKeys)
     bool pad = true;                // the player uses a controller: button pictures, else arrows to click (rich_core.h)
+    bool video = false;             // FIFA plays the selected row's video where the picture goes: the panel leaves a hole
     std::string notice;             // the data has no tabs: what to say instead (no rows then)
     bool server_off = false;        // the notice is that Server 16 is closed: its pictures go under it
     std::uint64_t version = 0;      // a hash of everything above but pad: changes whenever anything shown changes
@@ -203,8 +205,8 @@ inline bool ValidIndex(double i, std::size_t size) { return i >= 0 && i < static
 
 struct Row {
     std::string name, title, desc;
-    std::vector<std::string> L, img;
-    std::vector<std::vector<std::string>> groups, img_groups;
+    std::vector<std::string> L, img, vid;
+    std::vector<std::vector<std::string>> groups, img_groups, vid_groups;
     int parent = -1;
     std::vector<int> children;
     double def = 0;
@@ -338,6 +340,7 @@ struct Menu {
         const std::size_t i = ok ? static_cast<std::size_t>(g) : 0;
         r.L = ok && i < r.groups.size() ? r.groups[i] : std::vector<std::string>{"-"};
         r.img = ok && i < r.img_groups.size() ? r.img_groups[i] : std::vector<std::string>{};
+        r.vid = ok && i < r.vid_groups.size() ? r.vid_groups[i] : std::vector<std::string>{};
     }
 
     // M.refreshBelow
@@ -493,17 +496,20 @@ struct Menu {
 
     // clip.imageOf: the row's own for its value; a row without images borrows its first dependent's, else its
     // parent's
-    std::string ImageOf(int row) const {
+    std::string ImageOf(int row) const { return MediaOf(row, &Row::img); }
+    std::string VideoOf(int row) const { return MediaOf(row, &Row::vid); }  // clip.videoOf: the same rule
+
+    std::string MediaOf(int row, std::vector<std::string> Row::* list) const {
         const Row& r = rows[row];
         const std::string* path = nullptr;
-        if (!r.img.empty()) {
-            path = At(r.img, Work(r.name));
+        if (!(r.*list).empty()) {
+            path = At(r.*list, Work(r.name));
         } else if (!r.children.empty()) {
             const Row& c = rows[r.children[0]];
-            path = At(c.img, Work(c.name));
+            path = At(c.*list, Work(c.name));
         } else if (r.parent >= 0) {
             const Row& p = rows[r.parent];
-            path = At(p.img, Work(p.name));
+            path = At(p.*list, Work(p.name));
         }
         return path != nullptr ? *path : std::string();
     }
@@ -597,6 +603,7 @@ inline Menu Make(const Model& model, const std::string& lang_in, const Saved* sa
             row.L = m.Kv(name) != nullptr ? m.List(name) : (known != nullptr ? known->values : std::vector<std::string>{});
             if (row.L.empty()) row.L = {"-"};
             row.img = m.Images(name);
+            row.vid = m.List("VID_" + name);
             const std::string* def = m.Kv(name + "_DEF");
             row.def = def != nullptr ? Number(*def) : 0;
             int parent = -1;
@@ -615,6 +622,7 @@ inline Menu Make(const Model& model, const std::string& lang_in, const Saved* sa
                     if (group.empty()) group = {"-"};
                     r.groups.push_back(group);
                     r.img_groups.push_back(m.Kv("IMG_" + key) != nullptr ? m.Images(key) : r.img);
+                    r.vid_groups.push_back(m.Kv("VID_" + key) != nullptr ? m.List("VID_" + key) : r.vid);
                 }
                 m.rows[parent].children.push_back(id);
                 m.SetGroup(id, m.Work(m.rows[parent].name));
@@ -683,6 +691,7 @@ inline std::uint64_t HashView(const View& v) {
         Hash(h, r.value);
         Hash(h, r.desc);
         Hash(h, r.image);
+        Hash(h, r.video);
         Hash(h, r.icon);
         Hash(h, std::string(r.selected ? "1" : "0") + (r.arrows ? "a" : "-"));
     }
@@ -758,6 +767,7 @@ inline View BuildFrom(const Prepared& base, const Nav& nav, bool windowed = true
             row.value = m.Shown(id);
             row.desc = m.Description(id);
             row.image = m.ImageOf(id);
+            row.video = m.VideoOf(id);
             if (!v.in_entry && tab.entry >= 0) {
                 for (int p : tab.pool) {
                     if (p == id) row.entry = m.rows[id].position;

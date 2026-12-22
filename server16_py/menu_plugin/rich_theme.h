@@ -27,11 +27,22 @@ struct Theme {
     bool sampled;  // true when header/panel came from the backbuffer
 };
 
-// FIFA fades the screen in when the panel appears: a sample taken at once reads near black (#040403). Each open keeps
-// the colours of the last one (the first: Default) and samples once, this long after its first drawn frame.
+// FIFA fades the screen in when the panel appears: a sample taken at once reads near black (#040403). The first
+// open draws with Default and samples this long after its first drawn frame; the later ones keep its colours.
 constexpr unsigned long long kSampleDelayMs = 500;
-inline bool SampleNow(bool sampled_this_open, unsigned long long first_draw_ms, unsigned long long now_ms) {
-    return !sampled_this_open && now_ms >= first_draw_ms && now_ms - first_draw_ms >= kSampleDelayMs;
+inline bool SampleNow(bool sampled, unsigned long long first_draw_ms, unsigned long long now_ms) {
+    return !sampled && now_ms >= first_draw_ms && now_ms - first_draw_ms >= kSampleDelayMs;
+}
+
+// The colours are kept for the FIFA session: they are the theme's once two samples kSampleAgainMs apart agree (FIFA
+// was not fading any more), or after kSampleTries.
+constexpr unsigned long long kSampleAgainMs = 200;
+constexpr int kSampleTries = 6;
+inline bool Settled(const Theme& before, const Theme& now, int tries) {
+    const auto same = [](Rgb a, Rgb b) {
+        return std::abs(a.r - b.r) <= 4 && std::abs(a.g - b.g) <= 4 && std::abs(a.b - b.b) <= 4;
+    };
+    return tries >= kSampleTries || (tries > 1 && same(before.header, now.header) && same(before.panel, now.panel));
 }
 
 namespace detail {

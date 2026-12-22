@@ -189,13 +189,6 @@ class InGameMenuRuntime:
         return ingame_menu_texts.render(value, self.language())
 
     # --- state -------------------------------------------------------------------------------
-    def menu_style(self) -> str:
-        """"rich" only when settings.json asks for it (INGAME_MENU_STYLE), else "native". The plugin reads it from
-        menu.txt (STYLE=) when FIFA starts."""
-        settings = getattr(self.app, "settings", None)
-        data = getattr(settings, "data", None) or {}
-        return "rich" if data.get("INGAME_MENU_STYLE") == "rich" else "native"
-
     def installed(self) -> bool:
         exedir = getattr(self.app, "exedir", None)
         return bool(exedir) and (Path(exedir) / MENU_MOVIE).exists()
@@ -801,7 +794,7 @@ class InGameMenuRuntime:
     def _write_data(self, reason: str, force: bool) -> bool:
         values, selected = self.rows()
         extra: list[str] = [f"LANG={self.language()}",   # the app's guess, for the log / diagnosis only
-                            f"STYLE={self.menu_style()}",   # SERVER16_Menu.asi reads it once, when FIFA starts
+                            "STYLE=rich",   # there is one menu now; a SERVER16_Menu.asi from before that still asks for it
                             "INFO=" + self.t("info", source="CG Server 16", stamp=STAMP_SLOT),
                             "BEHIND=" + self.t("behind")]
         lock = single_instance.held_name()
@@ -863,9 +856,8 @@ class InGameMenuRuntime:
         return True
 
     def app_started(self) -> None:
-        """At app start, before FIFA can be launched: menu.txt written now, so SERVER16_Menu.asi (which reads STYLE
-        once, when FIFA starts) never sees a file left by an older session (prueba 24: STYLE=native read while the
-        setting said rich, because the first write only came with FIFA's first page)."""
+        """At app start, before FIFA can be launched: menu.txt written now, so the menu never opens with a file
+        left by an older session (the first write otherwise only comes with FIFA's first page)."""
         self.write_data("app start", force=True)
 
     def install_changed(self) -> None:

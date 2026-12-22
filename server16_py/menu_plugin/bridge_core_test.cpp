@@ -899,12 +899,14 @@ static void TestRichOffByDefault() {
     FakeFiles f;
     bridge::MenuState s;
     bridge::RichState r;
-    r.renderer_ready = true;
     f.files[kMenuTxt] = "A=1";
     Ask(f, s, "OPEN");
-    CHECK(s.style.empty());
-    CHECK(AskRich(f, s, r, kRichOpen) == "RICH|off");
+    CHECK(AskRich(f, s, r, kRichOpen) == "RICH|off");  // no renderer
     CHECK(!r.open);
+    r.renderer_ready = true;
+    f.files[kMenuTxt] = "STYLE=native\nTABS=T";  // (an older app's line: there is one menu now)
+    Ask(f, s, "OPEN");
+    CHECK(AskRich(f, s, r, kRichOpen) == "RICH|on");
 }
 
 static void TestRichOn() {
@@ -1043,24 +1045,6 @@ static void TestRichFailWhileOpen() {
     CHECK(AskRich(f, s, r, "RICH|tick") == "OFF");
 }
 
-static void TestRichStyleFromMenuTxt() {
-    FakeFiles f;
-    bridge::MenuState s;
-    f.files[kMenuTxt] = std::string("A=1\r\nSTYLE=rich\r\nB=2") + '\x1e' + "C=3" + '\x1d' + "G\tg\tL\t1\n";
-    Ask(f, s, "OPEN");
-    CHECK(s.style == "rich");
-    f.files[kMenuTxt] = std::string("A=1") + '\x1e' + "STYLE=rich";  // in a later chunk
-    Ask(f, s, "OPEN");
-    CHECK(s.style == "rich");
-    f.files[kMenuTxt] = std::string("A=1\nB=2") + '\x1d' + "STYLE=rich\n";  // after the catalog separator: ignored
-    Ask(f, s, "OPEN");
-    CHECK(s.style.empty());
-    f.files[kMenuTxt] = "A=1";
-    Ask(f, s, "OPEN");
-    CHECK(s.style.empty());
-    CHECK(Ask(f, s, "KEY|38") == "OFF");  // KEY is routed through AnswerMenu
-}
-
 static void TestRichOtherProtocol() {
     FakeFiles f;
     bridge::MenuState s;
@@ -1093,7 +1077,7 @@ static void TestRichShownOnlyAfterFirstTick() {
     CHECK(!r.shown && !bridge::RichShouldDraw(r, 400));
 }
 
-// Finding 2: the renderer publishes last_frame_ms every hooked frame; no frame for 500 ms = hook not reached.
+// Finding 2: the renderer publishes last_frame_ms every hooked frame; no frame for 2 s = hook not reached.
 static void TestRichNoFramesAnswersOff() {
     FakeFiles f;
     bridge::MenuState s;
@@ -1101,15 +1085,15 @@ static void TestRichNoFramesAnswersOff() {
     r.renderer_ready = true;
     r.last_frame_ms = 1000;
     OpenRichMenu(f, s);
-    CHECK(AskRich(f, s, r, kRichOpen, 1500) == "RICH|on");   // 500 ms: still fine
-    CHECK(AskRich(f, s, r, "RICH|tick", 1500) == "OK");
-    CHECK(AskRich(f, s, r, "RICH|tick", 1501) == "OFF");     // 501 ms without a frame
+    CHECK(AskRich(f, s, r, kRichOpen, 3000) == "RICH|on");   // 2 s: still fine (a loading hitch)
+    CHECK(AskRich(f, s, r, "RICH|tick", 3000) == "OK");
+    CHECK(AskRich(f, s, r, "RICH|tick", 3001) == "OFF");     // longer without a frame
     CHECK(!r.open);
-    CHECK(AskRich(f, s, r, "KEY|38", 1502) == "OFF");        // closed by the stale tick
-    CHECK(AskRich(f, s, r, kRichOpen, 1600) == "RICH|off");  // and it does not reopen
+    CHECK(AskRich(f, s, r, "KEY|38", 3002) == "OFF");        // closed by the stale tick
+    CHECK(AskRich(f, s, r, kRichOpen, 3100) == "RICH|off");  // and it does not reopen
     CHECK(!r.open);
-    r.last_frame_ms = 1590;                                  // frames again
-    CHECK(AskRich(f, s, r, kRichOpen, 1600) == "RICH|on");
+    r.last_frame_ms = 3090;                                  // frames again
+    CHECK(AskRich(f, s, r, kRichOpen, 3100) == "RICH|on");
     CHECK(AskRich(f, s, r, kRichOpen, 1000) == "RICH|on");   // clock before the frame (never underflows)
     bridge::RichState n;                                     // renderer not ready: frames do not matter (off anyway)
     n.last_frame_ms = 0;
@@ -1383,15 +1367,6 @@ static void TestPanelColourIsTheCommonOne() {
     const unsigned char* p = rich_theme::Common(px.data(), px.size() / 4);
     CHECK(p[0] >= 0xDC && p[0] <= 0xDF && p[1] >= 0xD2 && p[1] <= 0xD4 && p[2] >= 0xF0);
     CHECK(rich_theme::Common(px.data(), 1) == px.data());
-}
-
-static void TestStyleOfMenuText() {
-    CHECK(bridge::StyleOfMenuText(std::string("A=1\r\nSTYLE=rich\r\nB=2") + '\x1e' + "C=3" + '\x1d' + "G\tg\tL\t1\n") ==
-          "rich");
-    CHECK(bridge::StyleOfMenuText(std::string("A=1") + '\x1e' + "STYLE=rich") == "rich");          // later chunk
-    CHECK(bridge::StyleOfMenuText(std::string("A=1") + '\x1d' + "STYLE=rich\n").empty());         // catalog part
-    CHECK(bridge::StyleOfMenuText("STYLE=native\n") == "native");
-    CHECK(bridge::StyleOfMenuText("").empty());
 }
 
 // Finding 6: a game font RmlUi rejects (modded in FIP) falls back to segoeui.ttf instead of failing the renderer.
@@ -2425,10 +2400,10 @@ static void TestRichThemed() {
     CHECK(ask() == "RICH|no");
     m.Open("0");
     CHECK(ask() == "RICH|no");
-    m.r.themed = true;
+    m.r.themed = m.r.theme_known = true;  // (the renderer, once settled)
     CHECK(ask() == "RICH|yes");
     m.Open("0");
-    CHECK(ask() == "RICH|no");  // each open samples again
+    CHECK(ask() == "RICH|yes");  // its colours are kept: FIFA's panel can go at once
 }
 
 // where FIFA draws its native menu (prueba 24's screenshot, 2560x1361: 1280x720 units, centred)
@@ -2500,10 +2475,10 @@ static void TestRichStallKeepsChanges() {
     m.Key(101, 1000);
     m.Key(39, 1000);
     CHECK(tick(1000 + bridge::kRichFrameTimeoutMs + 200) == "OK" && m.r.session->changed());  // a hitch
-    CHECK(tick(1000 + bridge::kRichChangedTimeoutMs + 1) == "OFF" && !m.r.session);
+    CHECK(tick(1000 + bridge::kRichHitchMs + 1) == "OFF" && !m.r.session);
     m.r.last_frame_ms = 9000;
     m.Open("0", 9000);
-    CHECK(tick(9000 + bridge::kRichFrameTimeoutMs + 200) == "OFF");  // nothing to lose: the native rows at once
+    CHECK(tick(9000 + bridge::kRichHitchMs + 1) == "OFF");
 }
 
 // The app's lock (APP=, held while Server 16 runs) is gone: a notice instead of the menu, native or Rich.
@@ -2547,9 +2522,71 @@ static void TestServerOffShowsOnlyANotice() {
     CHECK(old.Open("0") == "RICH|on" && old.r.session);
 }
 
+// Movies: FIFA's own player shows them where the picture goes; the panel leaves it a hole once it plays.
+static void TestRichMovieVideo() {
+    const std::string A = "data\\ui\\cgfs16\\mov\\a.vp8", B = "data\\ui\\cgfs16\\mov\\b.vp8";
+    RichMenu m("TABS=MOVIES|T\nROWS_MOVIES=MOVIES\nROWS_T=T\nT=x\nMOVIES=None|Pack A|Pack B\nVID_MOVIES=|" + A + "|" + B +
+               "\nIMG_MOVIES=|a.dds|b.dds");
+    const auto ask = [&m](const std::string& playing, unsigned long long now) {
+        m.r.last_frame_ms = now;
+        return AskRich(m.f, m.s, m.r, "RICH|video|" + playing, now);
+    };
+    const auto doc = [&m] { return rich_rml::BuildDocument(m.r.view, rich_theme::Default(), 1280, 720); };
+    CHECK(ask("", 0) == "RICH|video");  // not open
+    m.Open("0");
+    CHECK(ask("", 10) == "RICH|video");  // "None"
+    CHECK(m.Key(39, 20) == "SND|TOGGLE_UPDATE");
+    CHECK(ask("", 100) == "RICH|wait");  // only once the selection stays
+    CHECK(m.Key(39, 200) == "SND|TOGGLE_UPDATE");
+    CHECK(ask("", 350) == "RICH|wait" && ask("", 600) == "RICH|wait");
+    const std::string play = "RICH|video|805|147|323|183|";
+    CHECK(ask("", 650) == play + B + "|b.dds");
+    CHECK(ask(B, 700) == play + B + "|b.dds" && !m.r.view.video);  // it plays: the still for its first moments
+    CHECK(doc().find("src=\"b.dds\"") != std::string::npos && doc().find("class=\"fill\"") == std::string::npos);
+    const int version = m.r.view_version;
+    ask(B, 1399);
+    CHECK(!m.r.view.video && m.r.view_version == version);
+    ask(B, 1400);
+    CHECK(m.r.view.video && m.r.view_version != version);
+    CHECK(doc().find("src=\"b.dds\"") == std::string::npos && doc().find("class=\"fill\"") != std::string::npos);
+    CHECK(m.Key(37, 1500) == "SND|TOGGLE_UPDATE" && !m.r.view.video);  // another one: the panel is whole at once
+    CHECK(ask(B, 1510) == "RICH|wait" && ask(B, 1900) == play + A + "|a.dds");
+    CHECK(m.Key(37, 2000) == "SND|TOGGLE_UPDATE" && ask(A, 2010) == "RICH|video" && !m.r.view.video);
+    AskRich(m.f, m.s, m.r, "RICH|close", 2020);
+    CHECK(ask("", 2030) == "RICH|video");
+}
+
+// The hole is where VideoUiRect puts the player, at any size; the fills around it leave nothing else open.
+static void TestVideoHole() {
+    const rich_rml::Rect ui = rich_rml::VideoUiRect();
+    for (const auto& size : {std::pair<int, int>{1280, 720}, {1920, 1080}, {2560, 1361}, {3440, 1440}}) {
+        const int w = size.first, h = size.second;
+        const rich_rml::Rect p = rich_rml::PanelRect(w, h);
+        const rich_rml::Frame f = rich_rml::MakeFrame(w, h);
+        const rich_rml::Rect one = rich_rml::PanelRect(1280, 720);
+        const double k = static_cast<double>(p.bottom - p.top) / (one.bottom - one.top);
+        const double left = p.left + (ui.left - one.left) * k, top = p.top + (ui.top - one.top) * k;
+        CHECK(left <= p.left + f.img_left + 2 && top <= p.top + f.rows_top + 2);
+        CHECK(left + (ui.right - ui.left) * k >= p.left + f.img_left + 2 + f.img_w - 1.5 * k);
+        CHECK(top + (ui.bottom - ui.top) * k >= p.top + f.rows_top + 2 + f.img_h - 1.5 * k);
+    }
+}
+
+static void TestPanelTitleBar() {
+    CHECK(rich_rml::TitleHeight(1280, 720) == 36);  // FIFA's own bar: 55-91
+    RichMenu m(kNavMenu);
+    m.Open("0");
+    const std::string d = rich_rml::BuildDocument(m.r.view, rich_theme::Default(), 1280, 720);
+    CHECK(d.find("<div id=\"title\">SERVER 16</div>") != std::string::npos && d.find("top: -36px") != std::string::npos);
+}
+
 static void TestThemeKeptUntilSample() {
     CHECK(!rich_theme::SampleNow(false, 1000, 1000) && !rich_theme::SampleNow(false, 1000, 1499));
     CHECK(rich_theme::SampleNow(false, 1000, 1500) && !rich_theme::SampleNow(true, 1000, 9000));
+    rich_theme::Theme a = rich_theme::Default(), b = a;
+    b.panel.r = static_cast<unsigned char>(b.panel.r > 100 ? b.panel.r - 40 : b.panel.r + 40);
+    CHECK(!rich_theme::Settled(a, a, 1) && rich_theme::Settled(a, a, 2));       // two equal samples in a row
+    CHECK(!rich_theme::Settled(a, b, 2) && rich_theme::Settled(a, b, rich_theme::kSampleTries));  // still fading: no for ever
 }
 
 static void TestBuildDocumentEditing() {
@@ -3086,7 +3123,6 @@ int main(int argc, char** argv) {
     TestRichTickClose();
     TestRichTickTimeout();
     TestRichFailWhileOpen();
-    TestRichStyleFromMenuTxt();
     TestRichOtherProtocol();
     TestRichShownOnlyAfterFirstTick();
     TestRichNoFramesAnswersOff();
@@ -3122,6 +3158,9 @@ int main(int argc, char** argv) {
     TestRichStallKeepsChanges();
     TestServerOffShowsOnlyANotice();
     TestThemeKeptUntilSample();
+    TestRichMovieVideo();
+    TestVideoHole();
+    TestPanelTitleBar();
     TestBuildDocumentEditing();
     TestSessionToggleWraps();
     TestSessionNoChangeNoRecord();
@@ -3150,7 +3189,6 @@ int main(int argc, char** argv) {
     TestPanelColourIsTheCommonOne();
     TestHighlightFollowsTheTheme();
     TestThemeFromPixelUnknownFormat();
-    TestStyleOfMenuText();
     TestFifaTableDecision();
     TestFontChoice();
     TestFallbackFontChoice();

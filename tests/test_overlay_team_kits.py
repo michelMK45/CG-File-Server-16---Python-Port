@@ -677,13 +677,11 @@ class OverlayTeamKitsTests(_TeamKitsTestBase):
         self.tick(1.0, f12=True)
         self.assertFalse(self.app._d3d_menu_visible)
 
-    def test_rich_menu_on_screen_needs_the_page_and_the_rich_style(self) -> None:
+    def test_rich_menu_on_screen_needs_the_page(self) -> None:
         app = FakeOverlayApp.__new__(FakeOverlayApp)
         self.assertFalse(app._rich_menu_on_screen())           # no ingame_menu at all
-        menu = SimpleNamespace(menu_on_screen=True, menu_style=lambda: "native")
+        menu = SimpleNamespace(menu_on_screen=True)
         app.ingame_menu = menu
-        self.assertFalse(app._rich_menu_on_screen())
-        menu.menu_style = lambda: "rich"
         self.assertTrue(app._rich_menu_on_screen())
         menu.menu_on_screen = False
         self.assertFalse(app._rich_menu_on_screen())

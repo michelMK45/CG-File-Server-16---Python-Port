@@ -454,17 +454,11 @@ DWORD WINAPI RichInstallThread(LPVOID) {
     return 0;
 }
 
-// Rich panel renderer (rich_render.cpp: Present hook + RmlUi). Only when menu.txt says STYLE=rich at plugin start:
-// with any other style, or no menu.txt, there is no device, no probe swap chain, no hook and no RmlUi (the
-// pre-Rich plugin; RICH|open answers RICH|off). A style change made by the app takes effect at the next FIFA start.
-// Install runs on its own thread: the bridge never waits for D3D11CreateDeviceAndSwapChain. [Menu] RichRenderer=0
-// skips it too.
+// Rich panel renderer (rich_render.cpp: Present hook + RmlUi). Install runs on its own thread: the bridge never waits
+// for D3D11CreateDeviceAndSwapChain. [Menu] RichRenderer=0 skips it (RICH|open then answers RICH|off: a notice).
 void StartRichRenderer() {
-    std::string data;
-    const std::string style = g_files.Read(g_data_dir + L"\\menu.txt", &data) ? bridge::StyleOfMenuText(data) : "";
-    const bool on = style == "rich" && GetPrivateProfileIntW(L"Menu", L"RichRenderer", 1, g_ini_path) != 0;
-    Log("[Rich] style=%s -> renderer %s%s", style.empty() ? "(none)" : Shown(style).c_str(), on ? "on" : "off",
-        style == "rich" && !on ? " ([Menu] RichRenderer=0)" : "");
+    const bool on = GetPrivateProfileIntW(L"Menu", L"RichRenderer", 1, g_ini_path) != 0;
+    Log("[Rich] renderer %s", on ? "on" : "off ([Menu] RichRenderer=0)");
     if (!on) return;
     rich::Bind(&g_menu_lock, &g_rich_state);
     // the search field's PC keyboard (its own thread, asleep unless the field is active)

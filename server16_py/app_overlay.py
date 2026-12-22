@@ -2776,10 +2776,10 @@ class OverlayMixin:
             self._dashboard_scroll(-wheel_steps)
 
     def _rich_menu_on_screen(self) -> bool:
-        """True while FIFA shows the CGFS16 in-game menu in its Rich style (the plugin draws its own panel
+        """True while FIFA shows the CGFS16 in-game menu (SERVER16_Menu.asi draws its own panel
         there, so the F12 overlay must not open over it)."""
         menu = getattr(self, "ingame_menu", None)
-        return bool(menu is not None and menu.menu_on_screen and menu.menu_style() == "rich")
+        return bool(menu is not None and menu.menu_on_screen)
 
     def _overlay_open_on_dashboard(self) -> bool:
         settings = getattr(self, "settings", None)

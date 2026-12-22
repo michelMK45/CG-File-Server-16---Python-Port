@@ -16,14 +16,14 @@
 //     (no RmlUi Update/Render, no state swap).
 //   - The view: SyncShared copies RichState::view (built on FIFA's Apt thread by rich_core, never here) only
 //     while RichShouldDraw holds and only when view_version changed since the last copy.
-//   - Drawing frames: once per open, rich_theme::kSampleDelayMs after the first one, a few backbuffer texels are
-//     sampled for the theme (until then: the last open's colours); the document
+//   - Drawing frames: until settled, from rich_theme::kSampleDelayMs after the first one, a few backbuffer texels are
+//     sampled for the theme (then kept for the FIFA session); the document
 //     (rich_rml::BuildDocument: tab strip, rows, image box, description) is rebuilt only when the copied view's
 //     version, the theme or the backbuffer size changed; Update + Render run inside the plugin's own
 //     ID3DDeviceContextState (ui_pipeline_state.h), so FIFA's whole D3D11 state is parked and comes back as it
 //     was. Everything runs inside __try/__except with HRESULT checks: an exception, a failed HRESULT, a device
-//     change or a runtime without ID3DDeviceContextState marks the renderer failed (logged once) and FIFA's
-//     native menu takes over through the bridge (RICH|off / KEY -> OFF).
+//     change or a runtime without ID3DDeviceContextState marks the renderer failed (logged once) and the
+//     R3 screen shows a notice (RICH|off) or closes (KEY / tick -> OFF).
 //   - Row images: the document's <img src> (relative to <game>\data\ui, SetImageRoot) is read by the render
 //     interface's LoadTexture during Update/Render (rich_rml_dx11.cpp, rich_dds.h); RmlUi keeps one texture per
 //     path, all released at the first non-drawing frame after drawing (the panel closed) and when a rebuild finds
@@ -67,7 +67,6 @@ constexpr int kPresentSlot = 8;
 constexpr double kHeaderX = 200, kHeaderY = 73;
 constexpr int kPanelCols = 16, kPanelRows = 24;
 constexpr double kPanelX = 165, kPanelY = 107, kPanelStepX = 62, kPanelStepY = 21;
-// FIFA may still be fading the R3 screen in at the first drawn frame: the theme is sampled once more after this.
 
 // ---- shared with the host ---------------------------------------------------------------------------------
 
@@ -109,7 +108,8 @@ std::vector<unsigned char> g_font_cjk;       // the CJK fallback face (msyh / si
 cgfs16::UiPipelineState g_ui;
 
 bool g_was_drawing = false;
-bool g_theme_sampled = false;                 // this open (rich_theme::SampleNow)
+bool g_theme_sampled = false;                 // settled: not sampled again in this session (rich_theme::Settled)
+int g_theme_tries = 0;                        // samples of this open
 unsigned long long g_first_draw_ms = 0;
 rich_theme::Theme g_theme = rich_theme::Default();
 bool g_theme_dirty = false;    // sampled since the document was built
@@ -184,7 +184,7 @@ void SyncShared() {
     }
     g_mouse = bridge::MouseInput();
     g_mouse_used = false;
-    if (g_snap.draw && g_was_drawing && g_theme_sampled) g_state->themed = true;
+    if (g_snap.draw && g_was_drawing && g_theme_sampled) g_state->themed = g_state->theme_known = true;
     held = g_state->hold;
     // the view is valid only while drawing; copied when it changed (a copy that cannot allocate keeps the old one)
     if (g_snap.draw && (!g_have_view || g_state->view_version != g_view_version)) {
@@ -201,9 +201,9 @@ void SyncShared() {
 
 void Fail(const char* where, DWORD code, HRESULT hr) {
     if (code)
-        Log("[Rich] renderer failed (%s): exception 0x%08lX; native menu from now on", where, code);
+        Log("[Rich] renderer failed (%s): exception 0x%08lX; the menu shows a notice from now on", where, code);
     else
-        Log("[Rich] renderer failed (%s): hr=0x%08lX; native menu from now on", where, static_cast<unsigned long>(hr));
+        Log("[Rich] renderer failed (%s): hr=0x%08lX; the menu shows a notice from now on", where, static_cast<unsigned long>(hr));
     g_init = Init::Failed;
     g_publish_ready = false;
     g_publish_failed = true;
@@ -284,7 +284,8 @@ void ReadMouse(int w, int h) {
     const rich_mouse::Look look = rich_mouse::Read(w, h);
     if (look.moved || look.click || look.wheel) g_mouse_used = true;
     const rich_rml::Rect panel = rich_rml::PanelRect(w, h);
-    const bool over = look.valid && look.x >= panel.left && look.x < panel.right && look.y >= panel.top && look.y < panel.bottom;
+    const bool over = look.valid && look.x >= panel.left && look.x < panel.right &&
+                      look.y >= panel.top - rich_rml::TitleHeight(w, h) && look.y < panel.bottom;
     if (look.valid) rich_keyblock::BlockMouse(true, over);
     const bool pointer = over && look.draw_pointer;
     if (pointer && !g_pointer) {
@@ -534,13 +535,15 @@ const char* DrawFrame(IDXGISwapChain* sc, HRESULT* hr) {
 
     if (!g_was_drawing) {
         g_was_drawing = true;
-        g_theme_sampled = false;
+        g_theme_tries = 0;
         g_first_draw_ms = GetTickCount64();
         rich_mouse::Reset();
     } else if (rich_theme::SampleNow(g_theme_sampled, g_first_draw_ms, GetTickCount64())) {
-        g_theme_sampled = true;  // FIFA's own colours, before we draw
+        const rich_theme::Theme before = g_theme;  // FIFA's own colours, before we draw
         *hr = SampleTheme(dev.p, ctx.p, bb.p, bbd);
         if (FAILED(*hr)) return "theme sample";
+        g_theme_sampled = rich_theme::Settled(before, g_theme, ++g_theme_tries);
+        g_first_draw_ms += rich_theme::kSampleAgainMs;
     }
 
     FrameGuard guard;

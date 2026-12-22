@@ -4,6 +4,7 @@
 //
 // Layout (pixels, computed here from the backbuffer so nothing depends on RmlUi's percentage rules), inside the
 // panel rect (PanelRect, the phase-1 fractions):
+//   #title    the title bar, over the panel rect (TitleHeight)
 //   #tabs     the top strip, between the panel and the title: the LB button, the tab labels (the current one in the highlight
 //             colour), the RB button; both only when there is more than one tab
 //   #rows     left two thirds: the window of the view (at most kVisibleRows rows), label left, value right-aligned,
@@ -11,7 +12,8 @@
 //   #track, #thumb  the scrollbar right of the rows (or cells), only when they do not all fit; it only shows the place
 //   #imagebox right third, 16:9; holds <img id="image" src="<the selected row's image>"/> only when that row has
 //             an image: a path relative to FIFA's data\ui that the render interface's LoadTexture reads as DDS
-//             (rich_dds.h); a missing or bad file draws nothing
+//             (rich_dds.h); a missing or bad file draws nothing.
+//             View::video: a hole there instead, FIFA's own player shows the movie under the panel (VideoUiRect)
 //   #desc     under the rows: the selected row's description, its '\n' as line breaks
 //   #notice   instead of rows / image / description when the view has a notice (the data has no tab)
 // Every text from the view goes through EscapeRml: markup characters, '{' / '}' (RmlUi would read "{{" as a data
@@ -34,6 +36,7 @@ namespace rich_rml {
 // FIFA draws its 1280x720 screens as large as they fit, centred (measured on prueba 24's screenshot). In those units:
 // the panel is where the native menu's was, from its title bar (y 55-91) to the end of its base panel.
 constexpr double kUiW = 1280, kUiH = 720;
+constexpr double kTitleTop = 55;  // the panel's title bar, over kPanelTop: where FIFA's own was
 constexpr double kPanelLeft = 145, kPanelTop = 91, kPanelRight = 1135, kPanelBottom = 606;
 constexpr double kFontUi = 21.6;  // body font size
 
@@ -48,6 +51,41 @@ inline double UiY(int w, int h, double y) { return (h - kUiH * UiScale(w, h)) / 
 inline Rect PanelRect(int w, int h) {  // whole pixels, never less than the native panel's
     return Rect{static_cast<int>(std::floor(UiX(w, h, kPanelLeft))), static_cast<int>(std::floor(UiY(w, h, kPanelTop))),
                 static_cast<int>(std::ceil(UiX(w, h, kPanelRight))), static_cast<int>(std::ceil(UiY(w, h, kPanelBottom)))};
+}
+
+inline int TitleHeight(int w, int h) {
+    return (std::max)(PanelRect(w, h).top - static_cast<int>(std::floor(UiY(w, h, kTitleTop))), 1);
+}
+
+// The parts of the panel that do not depend on what it shows (pixels from the panel's corner).
+struct Frame {
+    int pw, ph, pad, tab_h, rows_top, row_h, rows_h, rows_w, img_left, img_w, img_h;
+};
+
+inline Frame MakeFrame(int w, int h) {
+    const Rect panel = PanelRect(w, h);
+    Frame f = {};
+    f.pw = (std::max)(panel.right - panel.left, 1);
+    f.ph = (std::max)(panel.bottom - panel.top, 1);
+    f.pad = (std::max)(f.ph / 50, 1);
+    f.tab_h = (std::max)(f.ph * 9 / 100, 1);
+    f.rows_top = f.tab_h + f.pad;
+    f.row_h = (std::max)(f.ph * 62 / 100 / menu_model::kVisibleRows, 1);
+    f.rows_h = f.row_h * menu_model::kVisibleRows;
+    f.rows_w = (std::max)((f.pw - 3 * f.pad) * 2 / 3, 1);
+    f.img_left = f.pad + f.rows_w + f.pad;
+    f.img_w = (std::max)(f.pw - f.img_left - f.pad, 1);
+    f.img_h = (std::max)((std::min)(f.img_w * 9 / 16, f.rows_h), 1);
+    return f;
+}
+
+// Where FIFA's own video goes, in its 1280x720 units: the picture's box and a little under its 2 px border, so that no
+// edge of the hole is left open at any size.
+inline Rect VideoUiRect() {
+    const Rect panel = PanelRect(static_cast<int>(kUiW), static_cast<int>(kUiH));
+    const Frame f = MakeFrame(static_cast<int>(kUiW), static_cast<int>(kUiH));
+    const int x = panel.left + f.img_left, y = panel.top + f.rows_top;
+    return Rect{x, y, x + f.img_w + 3, y + f.img_h + 3};
 }
 
 inline std::string Hex(rich_theme::Rgb c) {
@@ -148,20 +186,12 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     w = (std::max)(w, 1);
     h = (std::max)(h, 1);
     const Rect panel = PanelRect(w, h);
-    const int pw = (std::max)(panel.right - panel.left, 1), ph = (std::max)(panel.bottom - panel.top, 1);
+    const auto [pw, ph, pad, tab_h, rows_top, row_h, rows_h, rows_w, img_left, img_w, full_img_h] = MakeFrame(w, h);
+    const int title_h = TitleHeight(w, h);
     const double font = kFontUi * UiScale(w, h);
-    const int pad = (std::max)(ph / 50, 1);
-    const int tab_h = (std::max)(ph * 9 / 100, 1);
     const int hint_w = (std::max)(pw / 12, 1);
-    const int rows_top = tab_h + pad;
-    const int row_h = (std::max)(ph * 62 / 100 / menu_model::kVisibleRows, 1);
-    const int rows_h = row_h * menu_model::kVisibleRows;
-    const int rows_w = (std::max)((pw - 3 * pad) * 2 / 3, 1);
-    const int img_left = pad + rows_w + pad;
-    const int img_w = (std::max)(pw - img_left - pad, 1);
     // with the on-screen keyboard under it the picture leaves it 2/5 of the height (ultrawide: a wide picture box)
-    const int img_max = view.osk_visible ? rows_h * 3 / 5 - pad : rows_h;
-    const int img_h = (std::max)((std::min)(img_w * 9 / 16, img_max), 1);
+    const int img_h = view.osk_visible ? (std::max)((std::min)(full_img_h, rows_h * 3 / 5 - pad), 1) : full_img_h;
     const int desc_top = rows_top + rows_h + pad;
     const int desc_h = (std::max)(ph - desc_top - pad, 1);
     // the on-screen keyboard: under the image box
@@ -203,13 +233,20 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     // the picture's side (and the on-screen keys'), from the tab strip to the description
     const int side_left = img_left - (std::max)(pad / 8, 1);
 
+    // FIFA's video shows through the panel: no background of the body's, its two colours around the hole instead
+    const bool hole = view.video && view.notice.empty() && view.columns == 0 && !view.osk_visible;
+
     std::string d;
     d.reserve(6144);
     d += "<rml>\n<head>\n<style>\n";
     d += "body { display: block; position: absolute; font-family: rich; font-weight: normal; left: " +
          Px(panel.left) + "; top: " + Px(panel.top) + "; width: " + Px(pw) + "; height: " + Px(ph) +
-         "; font-size: " + PxF(font) + "; background-color: " + Hex(theme.panel) + "; color: " + Hex(theme.text) +
-         "; }\n";
+         "; font-size: " + PxF(font) + (hole ? std::string() : "; background-color: " + Hex(theme.panel)) + "; color: " +
+         Hex(theme.text) + "; }\n";
+    d += "#title { position: absolute; left: 0; top: " + Px(-title_h) + "; width: " + Px(pw) + "; height: " + Px(title_h) +
+         "; line-height: " + Px(title_h) + "; font-size: " + PxF(title_h * 0.72) + "; text-align: center; background-color: " +
+         Hex(theme.header) + "; color: " + (rich_theme::Luma(theme.header) < 170 ? "#FFFFFF" : "#1C202E") + "; }\n";
+    d += ".fill { position: absolute; }\n";
     d += "div { display: block; }\n";
     d += "#tabs { position: absolute; left: 0; top: 0; width: " + Px(pw) + "; height: " + Px(tab_h) +
          "; line-height: " + Px(tab_h) + "; font-size: " + PxF(tab_font) + "; background-color: " + strip +
@@ -273,6 +310,23 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
          "; vertical-align: middle; }\n#notice img.middle { width: " + Px(ph / 7) + "; height: " + Px(ph / 7) + "; margin: 0 " +
          Px(ph / 16) + "; }\n";
     d += "</style>\n</head>\n<body id=\"panel\">\n";
+    const int side_bottom = (std::max)(desc_top - pad / 2, 1);
+    if (hole) {
+        const auto fill = [&d](int left, int top, int right, int bottom, rich_theme::Rgb colour) {
+            if (right > left && bottom > top)
+                d += "<div class=\"fill\" style=\"left: " + Px(left) + "; top: " + Px(top) + "; width: " + Px(right - left) +
+                     "; height: " + Px(bottom - top) + "; background-color: " + Hex(colour) + ";\"></div>";
+        };
+        const int x = img_left + 2, y = rows_top + 2;  // inside the box's border
+        fill(0, 0, side_left, ph, theme.panel);
+        fill(side_left, side_bottom, pw, ph, theme.panel);
+        fill(side_left, 0, pw, y, theme.card);
+        fill(side_left, y, x, y + img_h, theme.card);
+        fill(x + img_w, y, pw, y + img_h, theme.card);
+        fill(side_left, y + img_h, pw, side_bottom, theme.card);
+        d += "\n";
+    }
+    d += "<div id=\"title\">SERVER 16</div>\n";
 
     const auto hint = [&view](const char* button, const char* arrow) {  // both can be clicked
         return view.pad ? std::string("<img class=\"button\" src=\"button/") + button + "\"/>"
@@ -298,7 +352,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
         d += "</div>\n";
     } else if (!view.rows.empty()) {
         const menu_model::ViewRow* selected = nullptr;
-        if (view.columns == 0) d += "<div id=\"side\"></div>\n";
+        if (view.columns == 0 && !hole) d += "<div id=\"side\"></div>\n";
         d += view.columns > 0 ? "<div id=\"grid\">" : "<div id=\"rows\">";
         bool headed = false;
         for (const menu_model::ViewRow& row : view.rows) {
@@ -350,7 +404,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
         }
         if (view.columns == 0) {
             d += "<div id=\"imagebox\">";
-            if (selected && !selected->image.empty())
+            if (selected && !selected->image.empty() && !hole)
                 d += "<img id=\"image\" src=\"" + EscapeRml(selected->image) + "\"/>";
             d += "</div>\n";
         }

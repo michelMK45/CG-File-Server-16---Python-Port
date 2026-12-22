@@ -791,7 +791,7 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         # A FIFA theme switched while the app was closed drops the in-game menu's R3 entry: put it back
         # now (worker; Launch FIFA checks again and waits for it).
         self._start_ingame_menu_repair()
-        # menu.txt current before FIFA starts: SERVER16_Menu.asi reads its STYLE line only then (Autorun fires later)
+        # menu.txt current before FIFA starts: not a file of an older session (Autorun fires later)
         try:
             self.ingame_menu.app_started()
         except Exception as e:  # noqa: BLE001 -- never block the app's start

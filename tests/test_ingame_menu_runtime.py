@@ -145,14 +145,10 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         self.rt = InGameMenuRuntime(self.app)
         self.rt._images_started = True  # no preview thread in the tests (tested directly, it would race the cleanup)
 
-    def test_menu_txt_says_the_style(self) -> None:
-        self.rt.write_data("test", force=True)
-        self.assertEqual(read_data(self.app, lang=None)["STYLE"], "native")
-        self.app.settings = type("FakeSettings", (), {"data": {"INGAME_MENU_STYLE": "rich"}})()
+    def test_menu_txt_says_the_style_an_older_plugin_asks_for(self) -> None:
+        self.app.settings = type("FakeSettings", (), {"data": {"INGAME_MENU_STYLE": "native"}})()  # no longer a choice
         self.rt.write_data("test", force=True)
         self.assertEqual(read_data(self.app, lang=None)["STYLE"], "rich")
-        self.app.settings.data["INGAME_MENU_STYLE"] = "bogus"
-        self.assertEqual(self.rt.menu_style(), "native")
 
     def test_menu_on_screen_follows_the_page(self) -> None:
         self.assertFalse(self.rt.menu_on_screen)
@@ -641,13 +637,9 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         self.assertTrue(target.exists())
         self.assertEqual(started[-1], False)       # the previews are made again too
 
-    def test_app_start_writes_the_style_before_fifa_starts(self) -> None:
-        # SERVER16_Menu.asi reads STYLE once, when FIFA starts: the file must be current before FIFA, not only
-        # after the app first sees a page or a match (prueba 24: the plugin read the old STYLE=native)
+    def test_app_start_writes_the_data_before_fifa_starts(self) -> None:
+        # current before FIFA, not only after the app first sees a page or a match (prueba 24)
         self.rt.start_images = lambda: None
-        self.app.settings = type("FakeSettings", (), {"data": {"INGAME_MENU_STYLE": "native"}})()
-        self.rt.write_data("test")
-        self.app.settings.data["INGAME_MENU_STYLE"] = "rich"   # changed while the app was closed
         fresh = InGameMenuRuntime(self.app)
         fresh.start_images = lambda: None
         fresh.app_started()

@@ -449,6 +449,7 @@ private:
             v.value = m_.Shown(id);
             v.desc = m_.Description(id);
             v.image = m_.ImageOf(id);
+            v.video = m_.VideoOf(id);
             v.arrows = Changeable(id);
             if (mode_ == Mode::List) v.entry = m_.rows[id].position;
             if (v.entry >= 0) {  // a stadium of the list: its flag, and its name without the country it says

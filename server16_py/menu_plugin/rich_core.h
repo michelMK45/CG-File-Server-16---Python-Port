@@ -1,22 +1,23 @@
 // rich_core.h - the rich-1 requests of SERVER16_Menu.asi: the pure state machine behind the "Rich" menu (an
 // overlay the plugin draws itself while FIFA's ActionScript host feeds it keys). No Windows, no files, no clock:
-// the caller passes now_ms. Included by menu_protocol.h right after MenuState (AnswerRich reads menu.style), so
+// the caller passes now_ms. Included by menu_protocol.h right after MenuState, so
 // include menu_protocol.h, not this file. Everything is inline.
 //
 // Requests (routed from AnswerMenu; text in, text out):
-//   RICH|open|rich-1|<NAME>=<code>|...  -> RICH|on  when menu.style == "rich" and the renderer is ready, has
-//                                          not failed and its hook ran in the last 500 ms: open (not shown yet),
+//   RICH|open|rich-1|<NAME>=<code>|...  -> RICH|on  when the renderer is ready, has
+//                                          not failed and its hook ran in the last 2 s: open (not shown yet),
 //            [|LANG=<code>]                first tab, row 0, key names stored, the model parsed from the menu
 //                                          text of the bridge's last OPEN (menu.text: the same text the host
 //                                          read; a later OPEN is used only at the next RICH|open), LANG = the
 //                                          host's language (menu_model resolves it), tick = now
-//                                          RICH|off otherwise (another protocol, no STYLE=rich, no renderer, no
-//                                          hooked frame lately): the host then shows the native menu
+//                                          RICH|off otherwise (another protocol, no renderer, no hooked frame
+//                                          lately): the host then shows a notice
 //   RICH|tick                           -> OK (tick = now, shown) while open, else OFF; also OFF (and closed)
-//                                          when the renderer saw no frame for 500 ms (the hook is no longer
+//                                          when the renderer saw no frame for 2 s (the hook is no longer
 //                                          reached: another mod rewrote the slot, ...)
 //   RICH|themed                         -> RICH|yes once the renderer took FIFA's colours from the panel under its
 //                                          own (the host may hide that one), else RICH|no
+//   RICH|video|<playing>                -> where FIFA's own player shows the selected row's movie (rich_detail::Video)
 //   RICH|filters                        -> RICH|yes while OPTION_TOP (Y) goes to the picker's filters and back (the
 //                                          host's button legend says so), else RICH|no
 //   RICH|close                          -> OK, closed (what was changed is dropped)
@@ -66,14 +67,15 @@
 #include "bridge_core.h"
 #include "menu_model.h"
 #include "menu_session.h"
+#include "rich_rml.h"  // VideoUiRect
 
 namespace bridge {
 
 constexpr const char* kRichProtocol = "rich-1";
 constexpr unsigned long long kRichTickTimeoutMs = 2000;  // the host ticks every ~500 ms; silence = menu gone
 constexpr unsigned long long kRichTypedEchoMs = 150;     // a typed key FIFA may still report as a menu key
-constexpr unsigned long long kRichChangedTimeoutMs = 2000;  // the same with unsaved changes: a disk hitch must not lose them
-constexpr unsigned long long kRichFrameTimeoutMs = 500;  // FIFA presents every ~16 ms; silence = hook not reached
+constexpr unsigned long long kRichHitchMs = 2000;        // FIFA presents every ~16 ms; silence = hook not reached (or a disk hitch)
+constexpr unsigned long long kRichFrameTimeoutMs = 500;  // the same for reading the PC keyboard: sooner
 
 // a direction (or page key) that may be held: the panel repeats it itself, FIFA's own repeat is slow
 enum class Hold { None, Up, Down, Left, Right, PageUp, PageDown };
@@ -105,7 +107,12 @@ struct RichState {
     unsigned long long hold_next_ms = 0;
     bool hold_repeating = false;
     bool pad = true;                   // the last input came from a controller (kept between opens): RichDevice
-    bool themed = false;               // this open: the renderer sampled the theme
+    bool themed = false;               // the renderer has the theme's colours: the host may hide FIFA's panel
+    bool theme_known = false;          // sampled in this FIFA session: later opens are `themed` from the start
+    std::string video_wanted;          // RICH|video: the selected row's video, and since when
+    unsigned long long video_wanted_ms = 0;
+    unsigned long long video_playing_ms = 0;  // since when FIFA plays it (0: not yet)
+    std::string video_live;            // the one the panel leaves a hole for
     std::string log;                   // a line for the plugin's log (the caller takes it)
 };
 
@@ -141,11 +148,23 @@ inline bool RichWantsTyping(const RichState& rich, unsigned long long now_ms) {
     return RichShouldDraw(rich, now_ms) && !RichFramesStale(rich, now_ms) && rich.session && rich.session->typing();
 }
 
+constexpr unsigned long long kRichVideoDelayMs = 300;   // the selection stays that long before its video is loaded
+constexpr unsigned long long kRichVideoStartMs = 700;   // FIFA's player shows its first picture; the still until then
+
 namespace rich_detail {
+
+inline std::string SelectedVideo(const menu_model::View& view) {
+    if (!view.notice.empty() || view.osk_visible || view.columns > 0) return std::string();
+    for (const menu_model::ViewRow& row : view.rows) {
+        if (row.selected) return row.video;
+    }
+    return std::string();
+}
 
 inline void Publish(RichState& rich) {
     rich.view = rich.session->view();
     rich.view.pad = rich.pad;
+    rich.view.video = !rich.video_live.empty() && SelectedVideo(rich.view) == rich.video_live;
     rich.row = rich.view.selected_row;
     ++rich.view_version;
 }
@@ -173,6 +192,40 @@ inline void ShowOff(RichState& rich) {
     ++rich.view_version;
 }
 
+// RICH|video|<the video FIFA's player plays now, for the host>: what it should play where the picture goes,
+// "RICH|video|x|y|w|h|<video>|<still>" (1280x720 units); "RICH|video" for nothing; "RICH|wait": as it is.
+inline std::string Video(std::string_view playing, RichState& rich, unsigned long long now_ms) {
+    if (!rich.open || !rich.session) return "RICH|video";
+    const std::string wanted = SelectedVideo(rich.view);
+    if (wanted != rich.video_wanted) {
+        rich.video_wanted = wanted;
+        rich.video_wanted_ms = now_ms;
+        rich.video_playing_ms = 0;
+    }
+    if (wanted.empty()) {
+        rich.video_live.clear();  // (its hole went with the selection)
+        return "RICH|video";
+    }
+    if (playing != wanted) {
+        rich.video_playing_ms = 0;
+        rich.video_live.clear();
+        if (rich.view.video) Publish(rich);
+        if (now_ms - rich.video_wanted_ms < kRichVideoDelayMs) return "RICH|wait";
+    } else if (rich.video_playing_ms == 0) {
+        rich.video_playing_ms = now_ms;
+    } else if (now_ms - rich.video_playing_ms >= kRichVideoStartMs && !rich.view.video) {
+        rich.video_live = wanted;
+        Publish(rich);
+    }
+    std::string still;
+    for (const menu_model::ViewRow& row : rich.view.rows) {
+        if (row.selected) still = row.image;
+    }
+    const rich_rml::Rect r = rich_rml::VideoUiRect();
+    return "RICH|video|" + std::to_string(r.left) + "|" + std::to_string(r.top) + "|" + std::to_string(r.right - r.left) +
+           "|" + std::to_string(r.bottom - r.top) + "|" + wanted + "|" + still;
+}
+
 inline bool HasKey(const RichState& rich, const char* name, long long code) {
     const auto it = rich.keys.find(name);
     return it != rich.keys.end() && it->second == code;
@@ -190,7 +243,10 @@ inline bool IsMappedKey(const RichState& rich, long long code) {
 inline std::string Open(std::string_view args, const MenuState& menu, RichState& rich, unsigned long long now_ms) {
     Drop(rich, "opened again");
     rich.shown = false;
-    rich.themed = false;
+    rich.themed = rich.theme_known;
+    rich.video_wanted.clear();
+    rich.video_live.clear();
+    rich.video_playing_ms = 0;
     // args = "open|<protocol>|NAME=code|..."
     std::vector<std::string_view> parts;
     size_t start = 0;
@@ -201,7 +257,7 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
         start = at + 1;
     }
     if (parts.size() < 2 || parts[1] != kRichProtocol) return "RICH|off";
-    if (menu.style != "rich" || !rich.renderer_ready || rich.failed || RichFramesStale(rich, now_ms))
+    if (!rich.renderer_ready || rich.failed || RichFramesStale(rich, now_ms, kRichHitchMs))
         return "RICH|off";
     rich.keys.clear();
     rich.lang.clear();
@@ -480,9 +536,7 @@ inline std::string AnswerRich(std::string_view request, const MenuState& menu, R
     const std::string_view sub = args.substr(0, args.find('|'));
     if (sub == "open") return rich_detail::Open(args, menu, rich, now_ms);
     if (sub == "tick") {
-        const bool changed = rich.session && rich.session->changed();
-        if (!rich.open || rich.failed ||
-            RichFramesStale(rich, now_ms, changed ? kRichChangedTimeoutMs : kRichFrameTimeoutMs)) {
+        if (!rich.open || rich.failed || RichFramesStale(rich, now_ms, kRichHitchMs)) {
             rich_detail::Drop(rich, "the panel is not drawn any more");
             return "OFF";
         }
@@ -491,6 +545,7 @@ inline std::string AnswerRich(std::string_view request, const MenuState& menu, R
         return "OK";
     }
     if (sub == "themed") return rich.open && rich.themed ? "RICH|yes" : "RICH|no";
+    if (sub == "video") return rich_detail::Video(args.size() > 6 ? args.substr(6) : std::string_view(), rich, now_ms);
     if (sub == "filters") return rich.open && rich.session && rich.session->HasFilters() ? "RICH|yes" : "RICH|no";
     if (sub == "close") {
         rich_detail::Drop(rich, "closed by the host");
