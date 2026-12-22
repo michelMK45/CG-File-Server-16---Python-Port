@@ -1,16 +1,14 @@
 """The CGFS16 menu inside FIFA 16's own interface (cgfs-ingame project): the app's side of the link.
 
-The menu (Customise > Edit Teams > CGFS16, and R3 on the pre-match KickOffHub) is a FIFA 16 screen of ours,
-a clone of FIFA's Game Settings (tabs, rows with < value >, an image). It talks to the app through two files
-and the plugin SERVER16_Menu.asi, which gives the menu the native ION_Settings.CGFS16Call (the ION_Settings
-bridge, confirmed in-game in prueba 21; repository spec 2026-12-18 "ingame-menu-bridge-data"):
+The menu (R3 on the pre-match KickOffHub) is drawn by the plugin SERVER16_Menu.asi (menu_plugin/) over a FIFA 16
+screen of ours that only forwards the keys to it (cgfs-ingame's menudata.py). It talks to the app through two files:
 
   app -> menu   data/ui/cgfs16/menu.txt: one text of "KEY=value" lines (row values, the current selection,
                 ACK, and optionally the tab/row structure and images) cut into chunks of at most 16 KB
-                (ingame_datafile.menu_text), written atomically. The plugin reads it when the menu opens
-                (OPEN) and hands it over one chunk per call (DATA|k), so it can be rewritten while FIFA runs.
-  menu -> app   when the menu is left with BACK after a change, it sends
-                "CGFS16OUT|v1|<seq>|NAME=<index>:<text>|...|END" (SAVE); the plugin writes it to
+                (ingame_datafile.menu_text), written atomically. The plugin reads it whole when the menu
+                opens, so it can be rewritten while FIFA runs.
+  menu -> app   when the menu is left with BACK after a change, the plugin writes
+                "CGFS16OUT|v1|<seq>|NAME=<index>:<text>|...|END" to
                 data/ui/cgfs16/menu_out/NNNNNNNN.txt and poll_saves (every poll_process tick, 500 ms) applies and
                 deletes it. A file older than the app's start (a save made while the app was closed) is dropped.
 
@@ -793,8 +791,7 @@ class InGameMenuRuntime:
 
     def _write_data(self, reason: str, force: bool) -> bool:
         values, selected = self.rows()
-        extra: list[str] = [f"LANG={self.language()}",   # the app's guess, for the log / diagnosis only
-                            "STYLE=rich",   # there is one menu now; a SERVER16_Menu.asi from before that still asks for it
+        extra: list[str] = [f"LANG={self.language()}",   # the app's guess, for a FIFA that does not say its own
                             "INFO=" + self.t("info", source="CG Server 16", stamp=STAMP_SLOT),
                             "BEHIND=" + self.t("behind")]
         lock = single_instance.held_name()
@@ -831,9 +828,7 @@ class InGameMenuRuntime:
         key = "\n".join([line for line in text.split("\n") if not line.startswith(("STAMP=", "INFO="))] + [catalog])
         if key == self._written and not force:
             return False
-        # chunks of at most 16 KB (one CGFS16Call answer; FIFA crashed on one string over ~64 KB, FIFA Infinity
-        # 9, 949 stadiums, 2026-11-14), any number of them
-        # then the stadium catalog the picker pages through (SERVER16_Menu.asi menu-2, after "\x1d")
+        # the data text in chunks (ingame_datafile.menu_text), then the stadium catalog the picker pages through (SERVER16_Menu.asi, after "\x1d")
         data = ingame_datafile.menu_file(text, catalog).encode("utf-8")
         target = Path(self.app.exedir) / MENU_DATA
         temp = target.with_name(target.name + ".tmp")

@@ -638,7 +638,7 @@ static void TestOnFirstCallNeverReturnsNull() {
     }
 }
 
-// --- menu-1 protocol (menu_protocol.h) ---------------------------------------------------------------------
+// --- menu-3 protocol (menu_protocol.h) ---------------------------------------------------------------------
 
 namespace {
 
@@ -681,7 +681,7 @@ const std::wstring kMenuTxt = kDir + L"\\menu.txt";
 const std::wstring kOut = kDir + L"\\menu_out";
 
 std::string Ask(FakeFiles& f, bridge::MenuState& s, const std::string& request) {
-    bridge::RichState rich;  // the menu-2 tests never touch rich-1
+    bridge::RichState rich;  // the menu-3 tests never touch rich-1
     return bridge::AnswerMenu(request, f, s, kDir, rich, 0);
 }
 
@@ -704,54 +704,33 @@ static void TestMenuOpenMissing() {
     FakeFiles f;
     bridge::MenuState s;
     CHECK(Ask(f, s, "OPEN") == "ERR|nodata");
-    CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");
 }
 
-static void TestMenuOpenAndData() {
+static void TestMenuOpenSaysTheAppsLanguage() {
     FakeFiles f;
     bridge::MenuState s;
-    CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");  // before any OPEN
-    f.files[kMenuTxt] = std::string("A=1\nB=2") + '\x1e' + "C=3" + '\x1e' + "STADIUM+=x|\xC3\xB1|\xE2\x82\xAC";
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|3");
-    CHECK(Ask(f, s, "DATA|0") == "A=1\nB=2");
-    CHECK(Ask(f, s, "DATA|1") == "C=3");
-    CHECK(Ask(f, s, "DATA|2") == "STADIUM+=x|\xC3\xB1|\xE2\x82\xAC");  // UTF-8 bytes untouched
-    CHECK(Ask(f, s, "DATA|3") == "ERR|DATA");
-    CHECK(Ask(f, s, "DATA|-1") == "ERR|DATA");
-    CHECK(Ask(f, s, "DATA|x") == "ERR|DATA");
-    CHECK(Ask(f, s, "DATA") == "ERR|DATA");
-}
-
-static void TestMenuSnapshot() {
-    FakeFiles f;
-    bridge::MenuState s;
-    f.files[kMenuTxt] = std::string("old0") + '\x1e' + "old1";
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|2");
-    f.files[kMenuTxt] = std::string("new0") + '\x1e' + "new1" + '\x1e' + "new2";  // the app rewrote it
-    CHECK(Ask(f, s, "DATA|1") == "old1");
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|3");
-    CHECK(Ask(f, s, "DATA|1") == "new1");
+    f.files[kMenuTxt] = std::string("A=1\nLANG=spa") + '\x1e' + "C=3";
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-3|spa");
+    CHECK(s.text == f.files[kMenuTxt]);
+    f.files[kMenuTxt] = "A=1";
+    CHECK(Ask(f, s, "OPEN") == "OK|menu-3|");
     f.files.erase(kMenuTxt);
     CHECK(Ask(f, s, "OPEN") == "ERR|nodata");
-    CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");  // state cleared
+    CHECK(s.text.empty());
 }
 
-static void TestMenuOversizedChunk() {
-    FakeFiles f;
-    bridge::MenuState s;
-    f.files[kMenuTxt] = std::string(bridge::kMaxAnswerBytes + 1, 'x');
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|1");
-    CHECK(Ask(f, s, "DATA|0") == "ERR|DATA");
+static std::string Save(FakeFiles& f, bridge::MenuState& s, const std::string& record) {
+    return bridge::menu_detail::Save(record, f, s, kDir);
 }
 
 static void TestMenuSave() {
     FakeFiles f;
     bridge::MenuState s;
     const std::string rec = "CGFS16OUT|v1|1|SCOREBOARD=2:Marcador \xC3\xB1|END";
-    CHECK(Ask(f, s, "SAVE|" + rec) == "OK|1");
+    CHECK(Save(f, s, rec) == "OK|1");
     CHECK(f.files[kOut + L"\\00000001.txt"] == rec);
     CHECK(!f.dirs.empty() && f.dirs.back() == kOut);
-    CHECK(Ask(f, s, "SAVE|" + rec) == "OK|2");
+    CHECK(Save(f, s, rec) == "OK|2");
     CHECK(f.files.count(kOut + L"\\00000002.txt") == 1);
 }
 
@@ -762,27 +741,27 @@ static void TestMenuSaveContinuesNumbering() {
     f.files[kOut + L"\\junk.txt"] = "x";
     f.files[kOut + L"\\123.txt"] = "x";
     const std::string rec = "CGFS16OUT|v1|3|END";
-    CHECK(Ask(f, s, "SAVE|" + rec) == "OK|8");
+    CHECK(Save(f, s, rec) == "OK|8");
     CHECK(f.files.count(kOut + L"\\00000008.txt") == 1);
-    CHECK(Ask(f, s, "SAVE|" + rec) == "OK|9");
+    CHECK(Save(f, s, rec) == "OK|9");
 }
 
 static void TestMenuSaveErrors() {
     FakeFiles f;
     bridge::MenuState s;
-    CHECK(Ask(f, s, "SAVE|hello") == "ERR|record");
-    CHECK(Ask(f, s, "SAVE|CGFS16OUT|v1|1|A=1:x|") == "ERR|record");
-    CHECK(Ask(f, s, "SAVE") == "ERR|record");
+    CHECK(Save(f, s, "hello") == "ERR|record");
+    CHECK(Save(f, s, "CGFS16OUT|v1|1|A=1:x|") == "ERR|record");
     CHECK(f.files.empty());
     f.fail_write = true;
-    CHECK(Ask(f, s, "SAVE|CGFS16OUT|v1|1|END") == "ERR|write");
+    CHECK(Save(f, s, "CGFS16OUT|v1|1|END") == "ERR|write");
 }
 
 static void TestMenuPingAndUnknown() {
     FakeFiles f;
     bridge::MenuState s;
-    CHECK(Ask(f, s, "PING") == "PONG|menu-2");
-    CHECK(Ask(f, s, "LIST|0|5|") == "ERR|LIST");
+    CHECK(Ask(f, s, "PING") == "PONG|menu-3");
+    for (const char* gone : {"DATA", "SAVE", "GROUPS", "STADIUMS"})  // the native menu's (menu-2)
+        CHECK(Ask(f, s, std::string(gone) + "|0") == std::string("ERR|") + gone);
     CHECK(Ask(f, s, "") == "ERR|empty");
 }
 
@@ -797,100 +776,23 @@ static std::string CatalogFile() {
            "X\tignored";
 }
 
-static void TestMenuCatalogOpenAndGroups() {
+static void TestMenuCatalog() {
     FakeFiles f;
     bridge::MenuState s;
-    CHECK(Ask(f, s, "GROUPS") == "GROUPS|0");  // before OPEN
     f.files[kMenuTxt] = CatalogFile();
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|2");
-    CHECK(Ask(f, s, "DATA|1") == "B=2");  // the catalog is not a chunk
-    CHECK(Ask(f, s, "DATA|2") == "ERR|DATA");
-    CHECK(Ask(f, s, "GROUPS") == "GROUPS|3\n*\tTodos\t3\nESP\tEspa\xC3\xB1" "a\t2\nENG\tInglaterra\t1");
-    CHECK(s.stadiums.size() == 3);
-}
-
-static void TestMenuCatalogStep1File() {
-    FakeFiles f;
-    bridge::MenuState s;
+    Ask(f, s, "OPEN");
+    CHECK(s.groups.size() == 3 && s.groups[1].group == "ESP" && s.groups[1].count == "2");
+    CHECK(s.stadiums.size() == 3 && s.stadiums[1].title == "Anfield" && s.stadiums[1].preview.empty());
     f.files[kMenuTxt] = std::string("A=1") + '\x1e' + "B=2";
-    CHECK(Ask(f, s, "OPEN") == "OK|menu-2|2");
-    CHECK(Ask(f, s, "GROUPS") == "GROUPS|0");
-    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|") == "LIST|0|0|");
-}
-
-static void TestMenuStadiumsFilters() {
-    FakeFiles f;
-    bridge::MenuState s;
-    f.files[kMenuTxt] = CatalogFile();
     Ask(f, s, "OPEN");
-    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|") ==
-          "LIST|3|0|AS#\nESP - Santiago Bernab\xC3\xA9u\tSantiago Bernab\xC3\xA9u\tcgfs16/img/s/1.dds\n"
-          "ENG - Anfield\tAnfield\t\nESP - 1860\t1860\tp.dds");
-    CHECK(Ask(f, s, "STADIUMS|0|20|ESP|*|") ==
-          "LIST|2|0|S#\nESP - Santiago Bernab\xC3\xA9u\tSantiago Bernab\xC3\xA9u\tcgfs16/img/s/1.dds\nESP - 1860\t1860\tp.dds");
-    CHECK(Ask(f, s, "STADIUMS|0|20|ESP|#|") == "LIST|1|0|S#\nESP - 1860\t1860\tp.dds");  // letters ignore the letter
-    CHECK(Ask(f, s, "STADIUMS|0|20|XX|*|") == "LIST|0|0|");
-}
-
-static void TestMenuStadiumsQuery() {
-    FakeFiles f;
-    bridge::MenuState s;
-    f.files[kMenuTxt] = CatalogFile();
-    Ask(f, s, "OPEN");
-    const std::string bernabeu = "ESP - Santiago Bernab\xC3\xA9u\tSantiago Bernab\xC3\xA9u\tcgfs16/img/s/1.dds";
-    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|bernab") == "LIST|1|0|S\n" + bernabeu);
-    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|real mad") == "LIST|1|0|S\n" + bernabeu);   // every word
-    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|REAL") == "LIST|1|0|S\n" + bernabeu);       // ASCII case folded
-    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|  espana  ") == "LIST|2|0|S#\n" + bernabeu + "\nESP - 1860\t1860\tp.dds");
-    CHECK(Ask(f, s, "STADIUMS|0|20|*|*|real zzz") == "LIST|0|0|");
-    CHECK(Ask(f, s, "STADIUMS|0|20|ENG|*|madrid") == "LIST|0|0|");
-}
-
-static void TestMenuStadiumsPages() {
-    FakeFiles f;
-    bridge::MenuState s;
-    std::string cat = std::string("A=1") + '\x1d' + "G\t*\tAll\t45";
-    for (int i = 0; i < 45; ++i) {
-        char row[96];
-        std::snprintf(row, sizeof row, "\nS\tS%02d\tT%02d\tESP\tT\tt%02d\t", i, i, i);
-        cat += row;
-    }
-    f.files[kMenuTxt] = cat;
-    Ask(f, s, "OPEN");
-    const std::string p1 = Ask(f, s, "STADIUMS|20|20|*|*|");
-    CHECK(p1.rfind("LIST|45|20|T\nS20\tT20\t\n", 0) == 0);
-    CHECK(std::count(p1.begin(), p1.end(), '\n') == 20);
-    const std::string p2 = Ask(f, s, "STADIUMS|40|20|*|*|");
-    CHECK(std::count(p2.begin(), p2.end(), '\n') == 5);
-    CHECK(Ask(f, s, "STADIUMS|60|20|*|*|") == "LIST|45|60|T");
-    CHECK(Ask(f, s, "STADIUMS|0|0|*|*|") == "ERR|STADIUMS");
-    CHECK(Ask(f, s, "STADIUMS|0|51|*|*|") == "ERR|STADIUMS");
-    CHECK(Ask(f, s, "STADIUMS|x|20|*|*|") == "ERR|STADIUMS");
-    CHECK(Ask(f, s, "STADIUMS|-1|20|*|*|") == "ERR|STADIUMS");
-    CHECK(Ask(f, s, "STADIUMS|0|20|*|*") == "ERR|STADIUMS");  // five fields
-}
-
-static void TestMenuStadiumsAnswerLimit() {
-    FakeFiles f;
-    bridge::MenuState s;
-    std::string cat = std::string("A=1") + '\x1d';
-    const std::string big(400, 'n');
-    for (int i = 0; i < 50; ++i) cat += "S\t" + big + std::to_string(i) + "\t" + big + "\tESP\tN\tx\t\n";
-    f.files[kMenuTxt] = cat;
-    Ask(f, s, "OPEN");
-    const std::string a = Ask(f, s, "STADIUMS|0|50|*|*|");
-    CHECK(a.size() <= bridge::kMaxAnswerBytes);
-    CHECK(a.rfind("LIST|50|0|N\n", 0) == 0);
-    CHECK(a.back() == '\t' || a.back() != '\n');  // ends at a full row (its preview is empty)
-    const size_t rows = static_cast<size_t>(std::count(a.begin(), a.end(), '\n'));
-    CHECK(rows > 0 && rows < 50);
+    CHECK(s.groups.empty() && s.stadiums.empty());
 }
 
 static void TestMenuLogAndPing() {
     FakeFiles f;
     bridge::MenuState s;
     CHECK(Ask(f, s, "LOG|key code=4 ascii=98 row=STADIUMSEARCH") == "OK");
-    CHECK(Ask(f, s, "PING") == "PONG|menu-2");
+    CHECK(Ask(f, s, "PING") == "PONG|menu-3");
 }
 
 // --- rich-1 (rich_core.h) ----------------------------------------------------------------------------------
@@ -2481,7 +2383,7 @@ static void TestRichStallKeepsChanges() {
     CHECK(tick(9000 + bridge::kRichHitchMs + 1) == "OFF");
 }
 
-// The app's lock (APP=, held while Server 16 runs) is gone: a notice instead of the menu, native or Rich.
+// The app's lock (APP=, held while Server 16 runs) is gone: a notice instead of the menu.
 static void TestServerOffShowsOnlyANotice() {
     const std::string text = std::string("APP=Local\\S16\nLANG=spa\n") + kNavMenu;
     const std::string spa = rich_tokens::Render("{{bridge_off}}", "spa");
@@ -2502,11 +2404,9 @@ static void TestServerOffShowsOnlyANotice() {
     CHECK(AskRich(m.f, m.s, m.r, "RICH|filters", 1000) == "RICH|no");
     CHECK(m.Key(27, 1000) == "EXIT" && !m.r.open && m.Records() == 0);
     m.r.last_frame_ms = 2000;  // still drawing
-    // opened without it: the data the native menu gets is the notice too, and nothing of the app's
-    CHECK(Ask(m.f, m.s, "OPEN") == "OK|menu-2|1");
-    const std::string data = Ask(m.f, m.s, "DATA|0");
-    CHECK(data.find("DESC_NOTICE={{bridge_off}}") != std::string::npos && data.find("LANG=spa") != std::string::npos);
-    CHECK(data.find("STADIUM") == std::string::npos && m.s.stadiums.empty() && m.s.groups.empty());
+    // opened without it: nothing of the app's is read
+    CHECK(Ask(m.f, m.s, "OPEN") == "OK|menu-3|spa");
+    CHECK(m.s.text.empty() && m.s.stadiums.empty() && m.s.groups.empty());
     CHECK(AskRich(m.f, m.s, m.r, open, 2000) == "RICH|on");
     CHECK(!m.r.session && m.r.view.notice == spa && m.r.view.rows.empty());
     CHECK(m.r.view.server_off);
@@ -3100,19 +3000,12 @@ int main(int argc, char** argv) {
     TestOnFirstCall();
     TestOnFirstCallNeverReturnsNull();
     TestMenuOpenMissing();
-    TestMenuOpenAndData();
-    TestMenuSnapshot();
-    TestMenuOversizedChunk();
+    TestMenuOpenSaysTheAppsLanguage();
     TestMenuSave();
     TestMenuSaveContinuesNumbering();
     TestMenuSaveErrors();
     TestMenuPingAndUnknown();
-    TestMenuCatalogOpenAndGroups();
-    TestMenuCatalogStep1File();
-    TestMenuStadiumsFilters();
-    TestMenuStadiumsQuery();
-    TestMenuStadiumsPages();
-    TestMenuStadiumsAnswerLimit();
+    TestMenuCatalog();
     TestMenuLogAndPing();
     TestRichOffByDefault();
     TestRichOn();

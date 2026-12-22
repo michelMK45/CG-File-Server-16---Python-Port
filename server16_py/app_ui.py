@@ -5362,7 +5362,7 @@ class UIMixin:
         source_row(left_col, "setup.item.fsw_tvlogo", "fsw_tvlogo")
 
         # The CGFS16 menu inside FIFA 16's own UI (R3 on the match hub), from the bundled package
-        # resources/ingame/mod (ingame_menu_install.py). Run Setup installs or updates it; the button
+        # resources/ingame/mod (ingame_menu_install.py), and the plugin that draws it. Run Setup installs or updates both; the button
         # below removes it (and puts back the game files it changed).
         section(left_col, "setup.section.ingame_menu")
         source_row(left_col, "setup.item.ingame_menu", "ingame_menu")
@@ -6168,7 +6168,7 @@ class UIMixin:
 
     # --- CGFS16 menu inside FIFA 16's UI (ingame_menu_install.py) ---------------------------------
     def _refresh_ingame_menu_status(self, set_status) -> None:
-        from .ingame_menu_install import status
+        from .ingame_menu_install import PLUGIN_DISABLED, PLUGIN_NO_LOADER, PLUGIN_OK, status
 
         st = status(self.exedir)
         btn = getattr(self, "_uninstall_ingame_menu_btn", None)
@@ -6179,7 +6179,9 @@ class UIMixin:
             set_status("ingame_menu", None, self.tr(key))
         elif st.without_r3:
             set_status("ingame_menu", None, self.tr("setup.status.ingame_no_r3"))
-        elif st.bundled and not st.up_to_date:
+        elif st.plugin in (PLUGIN_NO_LOADER, PLUGIN_DISABLED):
+            set_status("ingame_menu", None, self.tr(f"setup.status.ingame_plugin_{st.plugin}"))
+        elif st.bundled and (not st.up_to_date or st.plugin != PLUGIN_OK):
             set_status("ingame_menu", None, self.tr("setup.status.ingame_update").format(build=st.bundled))
         else:
             set_status("ingame_menu", True, self.tr("setup.status.ingame_installed").format(build=st.installed))
@@ -6209,8 +6211,8 @@ class UIMixin:
 
     def _repair_ingame_menu_blocking(self, why: str) -> bool:
         """Installs the in-game menu again if something replaced its files since it was installed -- a FIFA
-        theme brings its own KickOffHub and nav flows, which drops R3 (ingame_menu_install.drift) -- or this app has a newer build of it. Worker
-        thread; does nothing while FIFA runs (the files can only change with it closed). Never raises.
+        theme brings its own KickOffHub and nav flows, which drops R3 (ingame_menu_install.drift) -- or this app has a newer build
+        of it or of its plugin. Worker thread; does nothing while FIFA runs (the files can only change with it closed). Never raises.
         True if it repaired."""
         from .ingame_menu_install import FifaRunning, repair
 

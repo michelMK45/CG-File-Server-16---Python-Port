@@ -40,6 +40,22 @@ def plugins_dir(game_dir: Path) -> Path:
     return Path(game_dir) / PLUGINS_DIR_NAME
 
 
+def find_file(folder: Path, file_name: str) -> tuple[Path, bool] | None:
+    """(file, enabled) of a plugin in `folder`, or None. An enabled copy wins over a switched-off one."""
+    for path, enabled in ((folder / file_name, True),
+                          (folder / (file_name + DISABLED_SUFFIX), False)):
+        if path.is_file():
+            return path, enabled
+    return None
+
+
+def same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
+    except OSError:
+        return False
+
+
 def is_loader_installed(game_dir: Path) -> bool:
     """True when the game-root winmm.dll is the FIFA Plugin Loader itself."""
     try:

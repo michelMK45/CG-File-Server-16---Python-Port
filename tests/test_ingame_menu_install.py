@@ -57,10 +57,15 @@ class InGameMenuInstallTests(unittest.TestCase):
         self.package = self.base / "mod"
         ingame_modinstall.write_package(
             str(self.package), {"version": "fase4-pestanas", "installed": "2026-11-11 12:53", "screen": "menu"},
-            {FLOW: b"our flow", "data/ui/cgfs16/data.big": b"data"},
+            {FLOW: b"our flow", "data/ui/cgfs16/menudata.big": b"host"},
             {KICKOFF: {ingame_modinstall.sha1(self.kickoff): b"hooked kickoffhub"}})
         self._patch(ingame_menu_install, "package_dir", lambda: self.package)
         self._patch(ingame_modinstall, "game_running", lambda: False)
+        self.bundled = self.base / "SERVER16_Menu.asi"
+        self.bundled.write_bytes(b"MZ menu v2")
+        self._patch(ingame_menu_install, "bundled_plugin", lambda: self.bundled)
+        self._patch(ingame_menu_install.plugin_loader, "asi_loader_installed", lambda game_dir: True)
+        self.plugin = self.game / "plugins" / "SERVER16_Menu.asi"
         self._patch(ingame_hubpatch, "PATCHES", {NAV: (fake_patch, fake_unpatch)})
         self._patch(ingame_hubpatch, "check_patched", lambda rel, text: None)
         self.logs: list[str] = []
@@ -90,6 +95,7 @@ class InGameMenuInstallTests(unittest.TestCase):
         self.assertTrue((folder / hook["asm"]).is_file())
         self.assertEqual(set(REAL_PATCHES), {   # R3 on the match hub; no hub tile any more
             NAV, "data/ui/nav/careermode/playmatchflow.nav", "data/ui/nav/fut/quicksettingsflow.nav"})
+        self.assertNotIn("data/ui/cgfs16/data.big", files)   # the native menu's
         self.assertNotIn("data/ui/imgassets/tiles/mainhub/cgfs16menu.dds", files)
         self.assertEqual(set(ingame_hubpatch.RETIRED), {"data/ui/layout/mainhubcfg.xml", "data/ui/nav/mainfeflow.nav"})
 
@@ -133,6 +139,74 @@ class InGameMenuInstallTests(unittest.TestCase):
             self.assertEqual(ingame_menu_install.repair(self.game, self.logs.append), updates)
             self.assertEqual(ingame_menu_install.status(self.game).installed, bundled if updates else build)
 
+    def test_the_plugin_goes_with_the_menu(self) -> None:
+        st = ingame_menu_install.install(self.game, self.logs.append)
+        self.assertEqual((self.plugin.read_bytes(), st.plugin), (b"MZ menu v2", "ok"))
+        self.assertFalse(ingame_menu_install.repair(self.game, self.logs.append))
+        for old in (b"MZ menu v1", None):   # an older copy, or none (somebody deleted it)
+            self.plugin.unlink()
+            if old:
+                self.plugin.write_bytes(old)
+            self.assertEqual(ingame_menu_install.status(self.game).plugin, "outdated" if old else "missing")
+            self.assertTrue(ingame_menu_install.repair(self.game, self.logs.append))
+            self.assertEqual(self.plugin.read_bytes(), b"MZ menu v2")
+        self.assertEqual(list(self.plugin.parent.iterdir()), [self.plugin])
+        self.plugin.with_name("SERVER16_Menu.log").write_text("log")
+        other = self.plugin.with_name("SERVER16_Ropes.asi")
+        other.write_bytes(b"MZ")
+        ingame_menu_install.uninstall(self.game, self.logs.append)
+        self.assertEqual(list(other.parent.iterdir()), [other])
+
+    def test_repair_leaves_the_plugin_of_a_game_without_the_menu_or_with_a_newer_one(self) -> None:
+        self.assertFalse(ingame_menu_install.repair(self.game, self.logs.append))
+        self.assertFalse(self.plugin.exists())
+        ingame_menu_install.install(self.game, self.logs.append)
+        path = Path(ingame_modinstall.manifest_path(ingame_modinstall.GameFiles(str(self.game))))
+        man = json.loads(path.read_text(encoding="utf-8"))
+        man["installed"] = "2026-12-31 10:00"
+        path.write_text(json.dumps(man), encoding="utf-8")
+        self.plugin.write_bytes(b"MZ menu v3")
+        self.assertFalse(ingame_menu_install.repair(self.game, self.logs.append))
+        self.assertEqual(self.plugin.read_bytes(), b"MZ menu v3")
+
+    def test_repairing_the_plugin_needs_fifa_closed(self) -> None:
+        ingame_menu_install.install(self.game, self.logs.append)
+        self.plugin.write_bytes(b"MZ menu v1")
+        with unittest.mock.patch.object(ingame_modinstall, "game_running", lambda: True):
+            with self.assertRaises(ingame_menu_install.FifaRunning):
+                ingame_menu_install.repair(self.game, self.logs.append)
+
+    def test_a_switched_off_plugin_is_updated_and_stays_off(self) -> None:
+        off = self.plugin.with_name("SERVER16_Menu.asi.disabled")
+        off.parent.mkdir()
+        off.write_bytes(b"MZ menu v1")
+        st = ingame_menu_install.install(self.game, self.logs.append)
+        self.assertEqual((off.read_bytes(), self.plugin.exists(), st.plugin), (b"MZ menu v2", False, "disabled"))
+        self.assertTrue(any("switched off" in line for line in self.logs))
+        ingame_menu_install.uninstall(self.game, self.logs.append)
+        self.assertFalse(off.exists())
+
+    def test_a_game_without_a_plugin_loader_is_told(self) -> None:
+        with unittest.mock.patch.object(ingame_menu_install.plugin_loader, "asi_loader_installed", lambda d: False):
+            st = ingame_menu_install.install(self.game, self.logs.append)
+        self.assertEqual(st.plugin, "no_loader")
+        self.assertTrue(self.plugin.exists() and any("no plugin loader" in line for line in self.logs))
+
+    def test_the_old_menus_data_movie_goes_on_update(self) -> None:
+        old = "data/ui/cgfs16/data.big"
+        ingame_modinstall.write_package(str(self.package), {"version": "v", "installed": "2026-12-22 16:31",
+                                                            "screen": "menu"}, {FLOW: b"our flow", old: b"data"},
+                                        {KICKOFF: {ingame_modinstall.sha1(self.kickoff): b"hooked kickoffhub"}})
+        ingame_menu_install.install(self.game, self.logs.append)
+        self.assertTrue((self.game / old).exists())
+        new = self.base / "mod2"
+        ingame_modinstall.write_package(str(new), {"version": "v", "installed": "2026-12-22 20:00", "screen": "menu"},
+                                        {FLOW: b"our flow"},
+                                        {KICKOFF: {ingame_modinstall.sha1(self.kickoff): b"hooked kickoffhub"}})
+        with unittest.mock.patch.object(ingame_menu_install, "package_dir", lambda: new):
+            self.assertTrue(ingame_menu_install.repair(self.game, self.logs.append))
+        self.assertFalse((self.game / old).exists())
+
     def test_unknown_kickoffhub_installs_without_r3(self) -> None:
         (self.game / KICKOFF).parent.mkdir(parents=True)
         (self.game / KICKOFF).write_bytes(b"another mod's kickoffhub")
@@ -146,7 +220,7 @@ class InGameMenuInstallTests(unittest.TestCase):
         text, with ingame_kickhook.hook_movie faked (the real one needs a real movie: cgfs-ingame tests it)."""
         ingame_modinstall.write_package(
             str(self.package), {"version": "fase4-pestanas", "installed": "2026-11-12 18:00", "screen": "menu"},
-            {FLOW: b"our flow", "data/ui/cgfs16/data.big": b"data"},
+            {FLOW: b"our flow", "data/ui/cgfs16/menudata.big": b"host"},
             {KICKOFF: {ingame_modinstall.sha1(self.kickoff): b"hooked kickoffhub"}},
             {KICKOFF: {"asm": "HOOK", "class": "game.screens.playNow.KickOffHub", "export": "E"}})
 

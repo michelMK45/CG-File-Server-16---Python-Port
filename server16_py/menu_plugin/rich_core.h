@@ -271,7 +271,7 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
         }
         long long code = 0;
         if (!detail::ParseInt(parts[i].substr(eq + 1), code)) continue;
-        if (parts[i].substr(0, eq) == "SEQ") {  // both menus number their records together: the app skips a repeated one
+        if (parts[i].substr(0, eq) == "SEQ") {  // the app skips a repeated number
             editable = true;
             if (code > rich.saved.seq) rich.saved.seq = code;
             continue;

@@ -145,11 +145,6 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         self.rt = InGameMenuRuntime(self.app)
         self.rt._images_started = True  # no preview thread in the tests (tested directly, it would race the cleanup)
 
-    def test_menu_txt_says_the_style_an_older_plugin_asks_for(self) -> None:
-        self.app.settings = type("FakeSettings", (), {"data": {"INGAME_MENU_STYLE": "native"}})()  # no longer a choice
-        self.rt.write_data("test", force=True)
-        self.assertEqual(read_data(self.app, lang=None)["STYLE"], "rich")
-
     def test_menu_on_screen_follows_the_page(self) -> None:
         self.assertFalse(self.rt.menu_on_screen)
         self.rt.on_page(None, ingame_menu_runtime.MENU_PAGE, 1)
@@ -643,7 +638,6 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         fresh = InGameMenuRuntime(self.app)
         fresh.start_images = lambda: None
         fresh.app_started()
-        self.assertEqual(read_data(self.app, lang=None)["STYLE"], "rich")
 
     def test_the_data_names_the_apps_lock_only_while_it_holds_one(self) -> None:
         # SERVER16_Menu.asi shows a notice instead of the menu when that lock is gone

@@ -85,7 +85,7 @@ bridge::Addrs g_addrs{0};
 bool g_registered_ok = false;
 GetBufferFn g_get_buffer = nullptr;  // set by the worker before the first TryArm
 
-// menu-2 (menu_protocol.h): <game>\data\ui\cgfs16, the .asi being in <game>\plugins. Set by Start.
+// menu-3 (menu_protocol.h): <game>\data\ui\cgfs16, the .asi being in <game>\plugins. Set by Start.
 std::wstring g_game_dir;
 std::wstring g_data_dir;
 CRITICAL_SECTION g_menu_lock;  // guards g_menu_state (CGFS16Call runs on FIFA's Apt thread only; explicit anyway)
@@ -194,7 +194,7 @@ T Fifa(uint64_t absolute) {
     return reinterpret_cast<T>(bridge::detail::Rebase(g_addrs, absolute));
 }
 
-// ---- files of menu-2 ----------------------------------------------------------------------------------------
+// ---- files of menu-3 ----------------------------------------------------------------------------------------
 
 constexpr LONGLONG kMaxReadBytes = 64ll << 20;  // menu.txt is a few hundred KB at most
 

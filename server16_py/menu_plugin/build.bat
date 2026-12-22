@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
-REM Builds build\menu_plugin\SERVER16_Menu.asi (x64 FIFA Plugin Loader plugin, spike). Not part of build_exe.bat.
+REM Builds bin\SERVER16_Menu.asi (x64 FIFA Plugin Loader plugin, the in-game menu). build_exe.bat runs it, Set Up
+REM installs the result (ingame_menu_install.py).
 REM Needs the overlay's RmlUi/FreeType libs (run scripts\setup_rmlui_thirdparty.bat once if they are missing).
 REM   build.bat        -> build the .asi only
 REM   build.bat test   -> build and run bridge_core_test.exe first; a failed test aborts the build
@@ -31,6 +32,7 @@ if errorlevel 1 (
 :compile
 set "SRCDIR=%~dp0"
 set "OUTDIR=%~dp0..\..\build\menu_plugin"
+set "BINDIR=%~dp0..\..\bin"
 if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 
 if "%RUN_TESTS%"=="1" (
@@ -57,7 +59,7 @@ cl /nologo /O2 /W4 /EHa /std:c++17 /utf-8 /MT /LD ^
   "%SRCDIR%SERVER16_Menu.cpp" "%SRCDIR%rich_render.cpp" "%SRCDIR%rich_rml_dx11.cpp" "%SRCDIR%rich_typing.cpp" "%SRCDIR%rich_keyblock.cpp" "%SRCDIR%rich_mouse.cpp" ^
   /I "%THIRDPARTY%\RmlUi\Include" /I "%SRCDIR%..\d3d_overlay" ^
   /Fo:"%OUTDIR%\\" /Fd:"%OUTDIR%\SERVER16_Menu.pdb" ^
-  /link /DLL /OUT:"%OUTDIR%\SERVER16_Menu.asi" /IMPLIB:"%OUTDIR%\SERVER16_Menu.lib" kernel32.lib user32.lib ^
+  /link /DLL /OUT:"%BINDIR%\SERVER16_Menu.asi" /IMPLIB:"%OUTDIR%\SERVER16_Menu.lib" kernel32.lib user32.lib ^
   d3d11.lib dxgi.lib d3dcompiler.lib ole32.lib windowscodecs.lib ^
   /LIBPATH:"%THIRDPARTY%\build\RmlUi" rmlui.lib ^
   /LIBPATH:"%THIRDPARTY%\install\freetype\lib" freetype.lib ^
@@ -66,5 +68,5 @@ if errorlevel 1 (
   echo BUILD FAILED: SERVER16_Menu.asi
   exit /b 1
 )
-echo BUILD OK: %OUTDIR%\SERVER16_Menu.asi
+echo BUILD OK: %BINDIR%\SERVER16_Menu.asi
 exit /b 0

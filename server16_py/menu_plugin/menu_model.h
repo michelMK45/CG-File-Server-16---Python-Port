@@ -1,15 +1,14 @@
-// menu_model.h - the Rich menu's model: what FIFA's native R3 menu (cgfs-ingame tools/menudata.py, the AS2 data
-// movie) shows for a menu.txt, as plain data the plugin can draw. A port of M.build and the list-tab code
-// (M.setupList / listView / openEdit / summary) and clip.imageOf. Nothing here changes a value: the edit half is
-// menu_session.h, over a copy of the Prepared menu.
-// When this and the AS2 disagree, the AS2 is right (golden views in golden/, written from the movie in aptsim by
-// cgfs-ingame tests/rich_golden.py; TestModelGolden compares Dump with them).
+// menu_model.h - the in-game menu's model: what it shows for a menu.txt, as plain data the plugin can draw.
+// Nothing here changes a value: the edit half is menu_session.h, over a copy of the Prepared menu.
+// It is a port of the menu FIFA's own UI used to draw (git tag ingame-menu-native-v1, cgfs-ingame tools/menudata.py:
+// the AS2 / M.* names in the comments); golden/ holds that menu's views and records, which TestModelGolden and
+// TestEditGolden compare with.
 //
 //   Parse(menu_file)            the whole menu.txt: data chunks ('\x1e') read as the menu reads them, the stadium
 //                               catalog after '\x1d' kept (unused this phase)
 //   Build(model, nav, lang)     the tab strip and the rows of the current tab (a list tab: its list, or the entry
 //                               nav opened), each with label / shown value / description / image
-//   Dump(model, lang, tab)      every tab's rows in the golden view format (tests/rich_golden.py docstring)
+//   Dump(model, lang, tab)      every tab's rows in the golden view format (golden/*.txt)
 //
 // `lang` is the language the host sends (its M.lang); like M.resolveLang a code the text table does not know falls
 // back to the data's LANG, else no language (the tokens then render in English, as M.word).

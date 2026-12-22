@@ -34,12 +34,12 @@ def stadium_preview_dir(stadium_gbd: str | Path) -> Path:
     return Path(stadium_gbd) / "render" / "thumbnail" / "stadium"
 
 
-def _bundled_resource_path(filename: str) -> Path | None:
-    """Resolves a file under the bundled `resources/` folder.
+def _bundled_path(folder: str, filename: str) -> Path | None:
+    """Resolves a file under a bundled folder (`resources/`, `bin/`).
 
-    Checked against every base dir a `resources/` folder could live under, in the
-    same order the app icon is resolved (§9 conventions): the PyInstaller MEIPASS
-    bundle dir, then the dir next to the exe/repo root.
+    Checked against every base dir the folder could live under, in the same order
+    the app icon is resolved (§9 conventions): the PyInstaller MEIPASS bundle dir,
+    then the dir next to the exe/repo root.
     """
     candidate_bases = []
     bundle_dir = getattr(sys, "_MEIPASS", None)
@@ -50,10 +50,18 @@ def _bundled_resource_path(filename: str) -> Path | None:
     else:
         candidate_bases.append(Path(__file__).resolve().parent.parent)
     for base in candidate_bases:
-        candidate = base / "resources" / filename
+        candidate = base / folder / filename
         if candidate.is_file():
             return candidate
     return None
+
+
+def _bundled_resource_path(filename: str) -> Path | None:
+    return _bundled_path("resources", filename)
+
+
+def bundled_bin_path(filename: str) -> Path | None:
+    return _bundled_path("bin", filename)
 
 
 def stadium_preview_fallback_path() -> Path | None:

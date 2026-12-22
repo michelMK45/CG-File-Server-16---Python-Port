@@ -1037,12 +1037,13 @@ def render(value: str, lang: str) -> str:
     return out
 
 
-def table_strings() -> list:
-    """The whole table for the menu: a string per language, "lang~key~text~key~text..."."""
+def table_strings(keys) -> list:
+    """The texts `keys` for the menu's host movie: a string per language, "lang~key~text~key~text..."."""
     rows = []
     for lang in LANGUAGES:
         cells = [lang]
-        for key, value in TEXTS[lang].items():
+        for key in keys:
+            value = text(lang, key)
             if SEP_LANG in value or SEP_FIELD in value or "{{" in value:
                 raise ValueError(f"{lang}.{key}: a text cannot hold ^ ~ {{{{")
             cells += [key, value]

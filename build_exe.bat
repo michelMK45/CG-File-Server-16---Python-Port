@@ -8,6 +8,7 @@ set "DISTPATH=dist"
 set "OVERLAY_DLL=bin\cgfs16_overlay.dll"
 set "INJECTOR_EXE=bin\cgfs16_inject.exe"
 set "ROPES_ASI=bin\SERVER16_Ropes.asi"
+set "MENU_ASI=bin\SERVER16_Menu.asi"
 set "FIFA_LIBRARY=bin\FifaLibrary16.dll"
 set "KIT_EXTRACTOR_EXE=bin\KitExtractorHost.exe"
 set "UN_CHUNLZMA_EXE=bin\un_chunlzma.exe"
@@ -177,6 +178,15 @@ if errorlevel 1 (
 echo [OK] SERVER16_Ropes.asi
 echo.
 
+echo Compiling SERVER16_Menu.asi (FIFA Plugin Loader plugin, in-game menu) ...
+call "server16_py\menu_plugin\build.bat" test
+if errorlevel 1 (
+  call :fail "SERVER16_Menu.asi compilation or tests failed."
+  exit /b 1
+)
+echo [OK] SERVER16_Menu.asi
+echo.
+
 echo Compiling SERVER16_Subs.asi (FIFA Plugin Loader plugin, substitutions per match) ...
 call "server16_py\subs_plugin\build.bat"
 if errorlevel 1 (
@@ -195,10 +205,11 @@ exit /b 0
 
 :use_prebuilt_helpers
 echo [WARN] %~1
-if exist "%OVERLAY_DLL%" if exist "%INJECTOR_EXE%" if exist "%ROPES_ASI%" (
+if exist "%OVERLAY_DLL%" if exist "%INJECTOR_EXE%" if exist "%ROPES_ASI%" if exist "%MENU_ASI%" (
   echo [1/3] Using existing %OVERLAY_DLL%.
   echo [2/3] Using existing %INJECTOR_EXE%.
   echo [INFO] Using existing %ROPES_ASI%.
+  echo [INFO] Using existing %MENU_ASI%.
   echo.
   exit /b 0
 )

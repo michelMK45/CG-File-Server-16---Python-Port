@@ -883,6 +883,8 @@
   "setup.status.ingame_not_installed": "No instalado",
   "setup.status.ingame_no_package": "No incluido en esta versión",
   "setup.status.ingame_no_r3": "Instalado, sin R3 (matchHub desconocido)",
+  "setup.status.ingame_plugin_no_loader": "Falta FIFA Plugin Loader (mira la pestaña Plugins)",
+  "setup.status.ingame_plugin_disabled": "Desactivado en la pestaña Plugins",
   "progress.setup.ingame_menu": "Instalando el menú del juego...",
   "setup.section.ropes_plugin": "PLUGIN DE CUERDAS DE LA RED",
   "setup.item.ropes_plugin": "SERVER16_Ropes.asi (oculta las cuerdas de la red por estadio)",

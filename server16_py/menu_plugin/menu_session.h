@@ -1,8 +1,6 @@
-// menu_session.h - one visit to the Rich menu: the editing half of the native R3 menu (cgfs-ingame
-// tools/menudata.py: SetCurrentSettingValue, openEdit / saveEdit / removeEdit / discardEdit, the record of
-// goToPreviousScreen) over a copy of the prepared model (menu_model.h), plus the Rich stadium picker.
-// When this and the AS2 disagree, the AS2 is right (golden/*.edit.txt, TestEditGolden), except for the picker's
-// looks: no page row (the list is windowed), a list of countries, and a search typed in the panel itself.
+// menu_session.h - one visit to the Rich menu: changing values, opening / saving / removing a list's entries and the
+// record of what changed, over a copy of the prepared model (menu_model.h), plus the stadium picker. Ported like
+// menu_model.h (golden/*.edit.txt, TestEditGolden).
 //
 // A session is made at RICH|open and dropped when the menu closes; nothing it does is kept until TakeRecord.
 // Pure: no Windows, no files, no clock. Everything is inline.
@@ -25,7 +23,7 @@ struct Stadium { std::string name, title, group, letter, search, preview; };
 struct Group { std::string group, label, count; };
 
 constexpr std::size_t kMaxEntries = 64;  // a list's stadiums, as the app (MAX_STADIUMS): the oldest goes
-constexpr int kMaxQuery = 30;            // characters of the search, as the native menu
+constexpr int kMaxQuery = 30;            // characters of the search
 
 // the on-screen keyboard: 4 rows of 10
 constexpr int kGridColumns = 6;  // the countries: 12 lines of 6 on screen at once

@@ -779,7 +779,7 @@ bool Install(const std::wstring& game_dir) {
         return false;
     }
     if (!vtbl || !next) {
-        Log("[Rich] hook not installed; the native menu stays");
+        Log("[Rich] hook not installed; the menu cannot be drawn");
         return false;
     }
     Log("[Rich] hook probe=%p next=%p installed (FIFA's table checked at its first Present)", static_cast<void*>(vtbl),

@@ -959,6 +959,8 @@
   "setup.status.ingame_not_installed": "Not installed",
   "setup.status.ingame_no_package": "Not in this build",
   "setup.status.ingame_no_r3": "Installed, no R3 (unknown match hub)",
+  "setup.status.ingame_plugin_no_loader": "FIFA Plugin Loader missing (see the Plugins tab)",
+  "setup.status.ingame_plugin_disabled": "Switched off in the Plugins tab",
   "progress.setup.ingame_menu": "Installing in-game menu...",
   "setup.section.ropes_plugin": "GOAL-NET ROPES PLUGIN",
   "setup.item.ropes_plugin": "SERVER16_Ropes.asi (hides the goal-net ropes per stadium)",

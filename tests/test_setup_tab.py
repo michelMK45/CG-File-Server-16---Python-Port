@@ -4,9 +4,11 @@ import json
 import tempfile
 import tkinter as tk
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
+from server16_py import ingame_menu_install
 from server16_py.app_ui import UIMixin
 from server16_py.app_bh_check import BhCheckMixin
 
@@ -157,8 +159,17 @@ class SetupGeneralTabTests(unittest.TestCase):
         manifest.write_text(json.dumps({"created": {"x": {}}, "patched": {}, "hashes": [], "installed": "old"}),
                             encoding="utf-8")
         self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.ingame_plugin_no_loader")
+        with unittest.mock.patch.object(ingame_menu_install.plugin_loader, "asi_loader_installed", lambda d: True):
+            self.app.refresh_setup_tab()
         self.assertEqual(status.cget("text"), "setup.status.ingame_update")
         self.assertEqual(str(self.app._uninstall_ingame_menu_btn.cget("state")), "normal")
+        for plugin, key in (("no_loader", "ingame_plugin_no_loader"), ("disabled", "ingame_plugin_disabled"),
+                            ("missing", "ingame_update"), ("outdated", "ingame_update"), ("ok", "ingame_installed")):
+            st = ingame_menu_install.MenuStatus("b", "b", plugin=plugin)
+            with unittest.mock.patch.object(ingame_menu_install, "status", lambda exedir: st):
+                self.app.refresh_setup_tab()
+            self.assertEqual(status.cget("text"), f"setup.status.{key}")
 
     def test_safe_loading_row_is_optional_and_shows_its_install_state(self) -> None:
         self.assertFalse(self.app._setup_install_vars["safe_loading"].get())
@@ -204,7 +215,8 @@ class SetupLocaleTests(unittest.TestCase):
                         "setup.section.ingame_menu", "setup.item.ingame_menu", "button.uninstall_ingame_menu",
                         "setup.status.ingame_installed", "setup.status.ingame_update",
                         "setup.status.ingame_not_installed", "setup.status.ingame_no_package",
-                        "setup.status.ingame_no_r3", "progress.setup.ingame_menu",
+                        "setup.status.ingame_no_r3", "setup.status.ingame_plugin_no_loader",
+                        "setup.status.ingame_plugin_disabled", "progress.setup.ingame_menu",
                         "message.ingame_menu.fifa_running", "message.ingame_menu.confirm_uninstall",
                         "setup.section.ropes_plugin", "setup.item.ropes_plugin", "setup.hint.ropes_plugin",
                         "setup.status.ropes_installed", "setup.status.ropes_outdated",

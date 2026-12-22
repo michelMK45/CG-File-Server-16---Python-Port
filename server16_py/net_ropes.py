@@ -113,30 +113,15 @@ def bundled_plugin(resource_dir: Path | None) -> Path | None:
     return path if path.is_file() else None
 
 
-def _find(folder: Path, file_name: str) -> tuple[Path, bool] | None:
-    for path, enabled in ((folder / file_name, True),
-                          (folder / (file_name + plugin_loader.DISABLED_SUFFIX), False)):
-        if path.is_file():
-            return path, enabled
-    return None
-
-
 def installed_plugin(game_dir: Path) -> tuple[Path, bool] | None:
     """(file, enabled) of the plugin in <game>/plugins/, or None. An enabled copy wins."""
-    return _find(plugin_loader.plugins_dir(game_dir), PLUGIN_FILE)
+    return plugin_loader.find_file(plugin_loader.plugins_dir(game_dir), PLUGIN_FILE)
 
 
 def legacy_plugins(game_dir: Path) -> list[tuple[Path, bool]]:
     """Copies under an old plugin name, enabled or switched off."""
     folder = plugin_loader.plugins_dir(game_dir)
-    return [found for name in LEGACY_PLUGIN_FILES if (found := _find(folder, name))]
-
-
-def _same_file(a: Path, b: Path) -> bool:
-    try:
-        return a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
-    except OSError:
-        return False
+    return [found for name in LEGACY_PLUGIN_FILES if (found := plugin_loader.find_file(folder, name))]
 
 
 def plugin_state(game_dir: Path, bundled: Path | None) -> str:
@@ -151,7 +136,7 @@ def plugin_state(game_dir: Path, bundled: Path | None) -> str:
     path, enabled = found
     if not enabled:
         return STATE_DISABLED
-    if legacy or (bundled is not None and not _same_file(path, bundled)):
+    if legacy or (bundled is not None and not plugin_loader.same_file(path, bundled)):
         return STATE_OUTDATED
     return STATE_INSTALLED
 

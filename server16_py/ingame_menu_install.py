@@ -5,6 +5,9 @@ The menu's files come prebuilt in the release package resources/ingame/mod (cgfs
 images, one hooked KickOffHub movie (R3 on the pre-match hub) per known original of that file, and the hook's
 assembly text: any other KickOffHub (a FIFA theme's) is hooked at install time by ingame_kickhook.py. Only a
 KickOffHub that is not FIFA's screen class gets the menu without R3 (and so without a way in).
+The menu itself is drawn by SERVER16_Menu.asi (server16_py/menu_plugin, bundled in bin/), a FIFA Plugin Loader
+plugin: install(), repair() and uninstall() take care of it with the rest, so the screen and the plugin that draws
+over it are always of the same build. A copy switched off in the Plugins tab is updated but stays off.
 SERVER 16 Safe Loading (safe_loading.py) hooks the same KickOffHub on top of ours: install() and uninstall() take it
 off first and put it back on what they leave (safe_loading.suspended).
 FIFA themes replace the KickOffHub and the nav flows the menu hooks into: drift() sees it and repair() installs
@@ -22,17 +25,27 @@ an install made with either tool is updated or removed by the other: both keep
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import ingame_hubpatch, ingame_modinstall, safe_loading
-from .file_tools import _bundled_resource_path
+from . import ingame_hubpatch, ingame_modinstall, plugin_loader, safe_loading
+from .file_tools import _bundled_resource_path, bundled_bin_path
 
 PACKAGE_INFO = "ingame/mod/" + ingame_modinstall.PACKAGE_INFO
 GENERATED_DIR = Path("data/ui/cgfs16")   # menu.txt, menu_out and the previews the app makes (ingame_images.py)
 SOURCE = "CG Server 16"
+PLUGIN_FILE = "SERVER16_Menu.asi"
+PLUGIN_LOG = "SERVER16_Menu.log"
+
+# plugin_state() results
+PLUGIN_OK = "ok"
+PLUGIN_OUTDATED = "outdated"    # not the one this app brings
+PLUGIN_MISSING = "missing"
+PLUGIN_DISABLED = "disabled"    # switched off in the Plugins tab
+PLUGIN_NO_LOADER = "no_loader"  # nothing in the game loads plugins
 
 
 class FifaRunning(RuntimeError):
@@ -44,6 +57,7 @@ class MenuStatus:
     installed: str | None      # build of the installed menu ("2026-11-11 12:53"), None if not installed
     bundled: str | None        # build of the package in this app, None if the app has none
     without_r3: bool = False   # installed, but the game's KickOffHub is not one the package knows
+    plugin: str = PLUGIN_OK    # PLUGIN_*, of an installed menu
 
     @property
     def up_to_date(self) -> bool:
@@ -80,6 +94,52 @@ def _package(folder: Path) -> tuple[dict, dict]:
     return ingame_modinstall.load_package(str(folder), hook=ingame_kickhook.hook_movie)
 
 
+def bundled_plugin() -> Path | None:
+    return bundled_bin_path(PLUGIN_FILE)
+
+
+def _plugin_stale(exedir: str | Path) -> bool:
+    """The game has no plugin, or not the one this app brings."""
+    bundled = bundled_plugin()
+    if bundled is None:
+        return False
+    found = plugin_loader.find_file(plugin_loader.plugins_dir(Path(exedir)), PLUGIN_FILE)
+    return found is None or not plugin_loader.same_file(found[0], bundled)
+
+
+def plugin_state(exedir: str | Path) -> str:
+    if not plugin_loader.asi_loader_installed(Path(exedir)):
+        return PLUGIN_NO_LOADER
+    found = plugin_loader.find_file(plugin_loader.plugins_dir(Path(exedir)), PLUGIN_FILE)
+    if found is None:
+        return PLUGIN_MISSING
+    if not found[1]:
+        return PLUGIN_DISABLED
+    return PLUGIN_OUTDATED if _plugin_stale(exedir) else PLUGIN_OK
+
+
+def install_plugin(exedir: str | Path, log: Callable[[str], None]) -> None:
+    """Copies the bundled plugin to <game>/plugins/ if the game does not have that one. Raises OSError."""
+    bundled = bundled_plugin()
+    if bundled is None:
+        log(f"In-game menu: {PLUGIN_FILE} is not in this build, the menu cannot be drawn without it")
+        return
+    if _plugin_stale(exedir):
+        folder = plugin_loader.plugins_dir(Path(exedir))
+        found = plugin_loader.find_file(folder, PLUGIN_FILE)
+        target = found[0] if found else folder / PLUGIN_FILE
+        folder.mkdir(parents=True, exist_ok=True)
+        temp = target.with_name(target.name + ".tmp")   # never a half-written plugin
+        shutil.copyfile(bundled, temp)
+        os.replace(temp, target)
+        log(f"In-game menu: {'updated' if found else 'installed'} plugins/{target.name}")
+    state = plugin_state(exedir)
+    if state == PLUGIN_NO_LOADER:
+        log("In-game menu: this game has no plugin loader (FIFA Plugin Loader, see the Plugins tab): the menu needs it")
+    elif state == PLUGIN_DISABLED:
+        log(f"In-game menu: {PLUGIN_FILE} is switched off in the Plugins tab: the menu needs it on")
+
+
 def status(exedir: str | Path) -> MenuStatus:
     man = None
     try:
@@ -88,7 +148,8 @@ def status(exedir: str | Path) -> MenuStatus:
         pass
     if not man or not man.get("created"):
         return MenuStatus(None, bundled_build())
-    return MenuStatus(man.get("installed") or "?", bundled_build(), bool(man.get("skipped")))
+    return MenuStatus(man.get("installed") or "?", bundled_build(), bool(man.get("skipped")),
+                      plugin_state(exedir))
 
 
 def install(exedir: str | Path, log: Callable[[str], None]) -> MenuStatus:
@@ -106,6 +167,7 @@ def install(exedir: str | Path, log: Callable[[str], None]) -> MenuStatus:
         man = ingame_modinstall.install(game, files, ingame_hubpatch.PATCHES, info,
                                         check=ingame_hubpatch.check_patched, log=lambda m: log(f"In-game menu: {m}"),
                                         unpatch=ingame_hubpatch.UNPATCH)   # also takes out the old hub tile
+    install_plugin(exedir, log)
     log(f"In-game menu: installed (build {info.get('installed')}, {len(man['created'])} files, "
         f"{len(man['patched'])} patched{', no R3: unknown KickOffHub' if man.get('skipped') else ''})")
     return status(exedir)
@@ -128,9 +190,14 @@ def drift(exedir: str | Path) -> list[str]:
 
 
 def repair(exedir: str | Path, log: Callable[[str], None]) -> bool:
-    """Installs again when this app brings a newer build than the installed one, or drift() finds something (see
-    install for what it raises). False if nothing to do. An older app never puts its build over a newer one here."""
+    """Installs again when this app brings a newer build than the installed one, or drift() finds something, or
+    only the plugin when that is what is missing or different (see install for what it raises). False if nothing to do. An older app never puts its build over a newer one here."""
     st = status(exedir)
+    if st.installed is not None and st.up_to_date and not drift(exedir) and _plugin_stale(exedir):
+        if ingame_modinstall.game_running():
+            raise FifaRunning("FIFA 16 is running")
+        install_plugin(exedir, log)
+        return True
     if st.outdated:
         log(f"In-game menu: updating the installed build {st.installed} to {st.bundled}")
     else:
@@ -143,7 +210,7 @@ def repair(exedir: str | Path, log: Callable[[str], None]) -> bool:
 
 
 def uninstall(exedir: str | Path, log: Callable[[str], None]) -> bool:
-    """Removes the menu (also the data and previews the app wrote for it). False if it was not installed."""
+    """Removes the menu (also its plugin, and the data and previews the app wrote for it). False if it was not installed."""
     if ingame_modinstall.game_running():
         raise FifaRunning("FIFA 16 is running")
     with safe_loading.suspended(exedir, log):   # back on the KickOffHub the menu's uninstall puts back
@@ -151,6 +218,9 @@ def uninstall(exedir: str | Path, log: Callable[[str], None]) -> bool:
                                               log=lambda m: log(f"In-game menu: {m}"),
                                               unpatch=ingame_hubpatch.UNPATCH)
     shutil.rmtree(Path(exedir) / GENERATED_DIR, ignore_errors=True)
+    plugins = plugin_loader.plugins_dir(Path(exedir))
+    for name in (PLUGIN_FILE, PLUGIN_FILE + plugin_loader.DISABLED_SUFFIX, PLUGIN_LOG):
+        (plugins / name).unlink(missing_ok=True)
     if removed:
         log("In-game menu: uninstalled")
     return removed
