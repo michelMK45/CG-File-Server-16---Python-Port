@@ -8,6 +8,7 @@
 //             colour), the RB button; both only when there is more than one tab
 //   #rows     left two thirds: the window of the view (at most kVisibleRows rows), label left, value right-aligned,
 //             the selected row in the highlight colour
+//   #track, #thumb  the scrollbar right of the rows (or cells), only when they do not all fit; it only shows the place
 //   #imagebox right third, 16:9; holds <img id="image" src="<the selected row's image>"/> only when that row has
 //             an image: a path relative to FIFA's data\ui that the render interface's LoadTexture reads as DDS
 //             (rich_dds.h); a missing or bad file draws nothing
@@ -200,6 +201,17 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
 
     const int cell_w = view.columns > 0 ? (std::max)((pw - 2 * pad) / view.columns, 1) : 0;
 
+    // the scrollbar, in the gap right of the rows: when the lines below the pinned rows do not all fit
+    const int cells = view.columns > 0 ? view.columns : 1;
+    const int lines = (view.total_rows - view.pinned + cells - 1) / cells;
+    const int shown = menu_model::kVisibleRows - view.pinned;
+    const int bar_w = (std::max)(pad / 2, 2);
+    const int bar_left = (view.columns > 0 ? pw - pad : pad + rows_w) + (pad - bar_w) / 2;
+    const int sep_h = (std::max)(line_h / 4, 1), sep_gap = (std::max)(line_h / 4 - 2, 1);
+    const int track_top = rows_top + (view.pinned > 0 ? (view.pinned + 1) * line_h + sep_h + 2 + sep_gap : 0);
+    const int track_h = view.pinned > 0 ? (std::min)(shown * line_h, rows_top + rows_h - track_top) : rows_h;
+    const int thumb_h = lines > shown ? (std::max)(track_h * shown / lines, (std::min)(line_h, track_h)) : 0;
+
     const std::string header = Hex(theme.header);
     // the tab strip and the on-screen keys: between the panel and the title, which may be the highlight itself
     const rich_theme::Rgb band = Mix(theme.panel, theme.header, 0.25);
@@ -232,7 +244,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += ".row { height: " + Px(line_h) + "; line-height: " + Px(line_h) +
          "; padding: 0 0.5em; white-space: nowrap; overflow: hidden; }\n";
     if (table) {
-        d += ".sep { height: " + Px((std::max)(line_h / 4, 1)) + "; margin-bottom: " + Px((std::max)(line_h / 4 - 2, 1)) +
+        d += ".sep { height: " + Px(sep_h) + "; margin-bottom: " + Px(sep_gap) +
              "; border-bottom: 2px " + header + "; }\n";
         d += ".head { background-color: " + Hex(Mix(theme.panel, theme.header, 0.25)) + "; color: " +
              Hex(TextOn(Mix(theme.panel, theme.header, 0.25))) + "; }\n";
@@ -266,6 +278,8 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
          "; width: " + Px((std::max)(key_w - 2, 1)) + "; height: " + Px((std::max)(key_h - 2, 1)) + "; line-height: " +
          Px((std::max)(key_h - 2, 1)) + "; font-size: " + PxF(key_font) + "; }\n";
     d += ".key.focus { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
+    d += "#track, #thumb { position: absolute; width: " + Px(bar_w) + "; }\n#track { background-color: " + strip +
+         "; }\n#thumb { background-color: " + highlight + "; }\n";
     d += "#notice { position: absolute; left: " + Px(pad) + "; top: " + Px(rows_top) + "; width: " +
          Px((std::max)(pw - 2 * pad, 1)) + "; text-align: center; }\n";
     d += "</style>\n</head>\n<body id=\"panel\">\n";
@@ -323,14 +337,22 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
             }
             d += row.selected ? "<div class=\"row selected\">" : "<div class=\"row\">";
             d += row.value.empty() && !row.arrows && !view.typing ? "<div class=\"label alone\">" : "<div class=\"label\">";
-            if (!row.icon.empty()) d += "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>";
             d += EscapeRml(row.label) + "</div>";
             const bool arrows = row.selected && row.arrows;
             d += std::string("<div class=\"value\">") + (arrows ? "<span class=\"prev\">\xE2\x80\xB9</span>" : "") +
-                 EscapeRml(row.value) + (arrows ? "<span class=\"next\">\xE2\x80\xBA</span>" : "") + (row.selected && view.typing ? "|" : "") + "</div>";
+                 (row.icon.empty() ? "" : "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>") + EscapeRml(row.value) + (arrows ? "<span class=\"next\">\xE2\x80\xBA</span>" : "") + (row.selected && view.typing ? "|" : "") + "</div>";
             d += "</div>";
         }
         d += "</div>\n";
+        if (thumb_h > 0) {
+            const int first = (std::min)((view.first_visible - view.pinned) / cells, lines - shown);
+            const auto bar = [&](const char* id, int top, int height) {
+                d += std::string("<div id=\"") + id + "\" style=\"left: " + Px(bar_left) + "; top: " + Px(top) +
+                     "; height: " + Px(height) + ";\"></div>";
+            };
+            bar("track", track_top, track_h);
+            bar("thumb", track_top + (track_h - thumb_h) * first / (lines - shown), thumb_h);
+        }
         if (view.columns == 0) {
             d += "<div id=\"imagebox\">";
             if (selected && !selected->image.empty())

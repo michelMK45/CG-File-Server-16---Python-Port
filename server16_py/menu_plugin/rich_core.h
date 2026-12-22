@@ -17,10 +17,12 @@
 //                                          reached: another mod rewrote the slot, ...)
 //   RICH|themed                         -> RICH|yes once the renderer took FIFA's colours from the panel under its
 //                                          own (the host may hide that one), else RICH|no
+//   RICH|filters                        -> RICH|yes while OPTION_TOP (Y) goes to the picker's filters and back (the
+//                                          host's button legend says so), else RICH|no
 //   RICH|close                          -> OK, closed (what was changed is dropped)
 // The host sent SEQ=<its last record number> at RICH|open: the menu edits (a menu_session::Session answers the keys)
 //   KEY|<code>                          -> UI_UP / UI_DOWN: a row, L1 / R1: a page of rows, UI_LEFT / UI_RIGHT: the
-//                                          row's value, L2 / R2: tab, ADVANCE, BACK (menu_session.h); the answer is
+//                                          row's value, L2 / R2: tab, ADVANCE, BACK, OPTION_TOP (menu_session.h); the answer is
 //                                          the sound to play: SND|IMMEDIATE_MOVE_CURSOR, SND|TOGGLE_UPDATE (a value or
 //                                          a tab), SND|PRIMARY_SELECT, SND|CANCEL; OK: nothing happened; or
 //                                          EXIT|<seq>: closed, what changed is saved (pending_record: AnswerMenu
@@ -164,7 +166,7 @@ inline bool HasKey(const RichState& rich, const char* name, long long code) {
 // a code Key acts on: one of the names it handles, as the host sent them at RICH|open (release codes 1538/1540,
 // 501, UI_LEFT / UI_RIGHT ... are not: Key answers them OK without building the list)
 inline bool IsMappedKey(const RichState& rich, long long code) {
-    for (const char* name : {"UI_UP", "UI_DOWN", "L1", "R1", "L2", "R2", "ADVANCE", "BACK"}) {
+    for (const char* name : {"UI_UP", "UI_DOWN", "L1", "R1", "L2", "R2", "ADVANCE", "BACK", "OPTION_TOP"}) {
         if (HasKey(rich, name, code)) return true;
     }
     return false;
@@ -278,6 +280,8 @@ inline std::string SessionKey(long long code, RichState& rich, unsigned long lon
         effect = s.Advance();
     } else if (HasKey(rich, "BACK", code)) {
         effect = s.Back();
+    } else if (HasKey(rich, "OPTION_TOP", code)) {
+        effect = s.ToFilters();
     }
     if (effect == Effect::None) return "OK";
     if (effect == Effect::Exit) return Exit(rich);
@@ -470,6 +474,7 @@ inline std::string AnswerRich(std::string_view request, const MenuState& menu, R
         return "OK";
     }
     if (sub == "themed") return rich.open && rich.themed ? "RICH|yes" : "RICH|no";
+    if (sub == "filters") return rich.open && rich.session && rich.session->HasFilters() ? "RICH|yes" : "RICH|no";
     if (sub == "close") {
         rich_detail::Drop(rich, "closed by the host");
         return "OK";

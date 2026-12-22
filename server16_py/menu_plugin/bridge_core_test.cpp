@@ -2495,6 +2495,12 @@ static void TestBuildDocumentEditing() {
     CHECK(list.find("<div class=\"value\"><span class=\"prev\">\xE2\x80\xB9</span>All (5)<span class=\"next\">\xE2\x80\xBA</span></div>") != std::string::npos);
     CHECK(count(list, "<img class=\"flag\" src=\"cgfs16/img/flag/") == 5);  // the stadiums, not "All"
     CHECK(count(list, "class=\"key") == 0);
+    // a country's flag goes with its name, between the arrows, not before "Country"
+    s.Toggle(1);
+    const std::string country = rich_rml::BuildDocument(s.view(), theme, 1920, 1080);
+    CHECK(country.find("\xE2\x80\xB9</span><img class=\"flag\" src=\"cgfs16/img/flag/ar.dds\"/>Argentina (2)<span class=\"next\">") != std::string::npos);
+    CHECK(country.find("<div class=\"label\"><img") == std::string::npos);
+    s.Toggle(-1);
     s.Move(1);
     s.Advance();
     const std::string osk = rich_rml::BuildDocument(s.view(), theme, 1920, 1080);
@@ -2612,6 +2618,87 @@ static void TestPickerFilters() {
     CHECK(s.view().total_rows == 3 && s.view().rows[2].label == "Camp Nou");
     CHECK(menu_session::Matches("espana penarol", "Pe\xC3\x91" "arol") && menu_session::Matches("saint denis", "Saint-Denis"));
     CHECK(!menu_session::Matches("espana", "francia"));
+}
+
+// Y: from the stadiums to the filters and back to the same stadium
+static void TestPickerToFilters() {
+    Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
+    CHECK(!s.HasFilters() && s.ToFilters() == Effect::None);  // the tab's own rows
+    s.Select("STADIUMADD");
+    s.Advance();
+    s.Move(3);
+    const std::string on = Highlighted(s)->name;
+    CHECK(s.HasFilters() && s.view().selected_row == 5);
+    CHECK(s.ToFilters() == Effect::Moved && s.view().selected_row == 0);
+    CHECK(s.ToFilters() == Effect::Moved && Highlighted(s)->name == on);
+    s.ToFilters();
+    s.Toggle(1);  // another country: its first stadium
+    CHECK(s.ToFilters() == Effect::Moved && s.view().selected_row == 2);
+    s.ToFilters();
+    s.Move(1);
+    s.Advance();  // typing: Y is a letter there
+    CHECK(!s.HasFilters() && s.ToFilters() == Effect::None && s.typing());
+    s.EndTyping();
+    s.Move(-1);
+    s.Advance();  // the countries
+    CHECK(!s.HasFilters() && s.ToFilters() == Effect::None);
+}
+
+static void TestRichFiltersKey() {
+    RichMenu m(kPickMenu);
+    const auto ask = [&m] { return AskRich(m.f, m.s, m.r, "RICH|filters"); };
+    CHECK(ask() == "RICH|no");  // not open
+    m.Open("0|OPTION_TOP=305");
+    CHECK(ask() == "RICH|no" && m.Key(305) == "OK");
+    m.r.session->Select("STADIUMADD");
+    m.Key(13);
+    CHECK(ask() == "RICH|yes" && m.r.view.selected_row >= 2);
+    CHECK(m.Key(305) == "SND|IMMEDIATE_MOVE_CURSOR" && m.r.view.selected_row == 0);
+}
+
+static void TestScrollbar() {
+    const rich_theme::Theme theme = rich_theme::Default();
+    struct Bar { int top = -1, height = -1; };
+    const auto part = [](const std::string& d, const std::string& id) {
+        Bar b;
+        const size_t at = d.find("<div id=\"" + id + "\"");
+        if (at == std::string::npos) return b;
+        b.top = std::atoi(d.c_str() + d.find("top: ", at) + 5);
+        b.height = std::atoi(d.c_str() + d.find("height: ", at) + 8);
+        return b;
+    };
+    const auto doc = [&theme](const menu_model::View& v) { return rich_rml::BuildDocument(v, theme, 1920, 1080); };
+    Session s = OpenSession(ReadBytes(GoldenDir() / "big.menu.txt"), "eng", SavedAt(0));
+    std::string d = doc(s.view());
+    const Bar track = part(d, "track"), top = part(d, "thumb");
+    CHECK(track.height > 0 && top.height > 0 && top.height < track.height && top.top == track.top);
+    s.Move(1000);
+    const Bar end = part(doc(s.view()), "thumb");
+    CHECK(end.height == top.height && end.top + end.height == track.top + track.height);
+    s.Advance();
+    CHECK(doc(s.view()).find("id=\"track\"") == std::string::npos);  // everything fits: none
+    // the picker: beside its stadiums only, not the filters
+    menu_model::View v;
+    v.tabs = {"T"};
+    v.pinned = 2;
+    v.total_rows = 102;
+    v.first_visible = 47;
+    for (int i = 0; i < 12; ++i) {
+        v.rows.emplace_back();
+        v.rows.back().label = "r";
+        v.rows.back().selected = i == 3;
+    }
+    const Bar pick = part(doc(v), "track"), mid = part(doc(v), "thumb");
+    CHECK(pick.top > track.top && pick.top + pick.height <= track.top + track.height);
+    CHECK(std::abs((mid.top + mid.height / 2) - (pick.top + pick.height / 2)) <= 2);  // half way
+    // the countries: by lines of cells
+    v.pinned = 0;
+    v.columns = 6;
+    v.first_visible = 0;
+    v.total_rows = 72;
+    CHECK(doc(v).find("id=\"track\"") == std::string::npos);
+    v.total_rows = 73;
+    CHECK(doc(v).find("id=\"track\"") != std::string::npos);
 }
 
 static void TestPickerCountries() {
@@ -2960,6 +3047,9 @@ int main(int argc, char** argv) {
     TestSessionBackRestoresWindow();
     TestPickerFilters();
     TestPickerCountries();
+    TestPickerToFilters();
+    TestRichFiltersKey();
+    TestScrollbar();
     TestPickerBackChain();
     TestPickerTyping();
     TestPickerOsk();

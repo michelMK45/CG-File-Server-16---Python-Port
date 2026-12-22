@@ -69,7 +69,7 @@ struct ViewRow {
     int entry = -1;     // a list tab's entry row in its list: the entry's position in the list (ADVANCE opens it);
                         // not relative to the window; -1 for any other row
     bool arrows = false;  // LEFT / RIGHT change its value (more than one, and not locked)
-    std::string icon;     // a small picture before the label (a country's flag; relative to data/ui)
+    std::string icon;     // a country's flag (relative to data/ui): before the value of a filter, else before the label
 };
 
 // rows the panel shows at once; a longer list is windowed around the selection

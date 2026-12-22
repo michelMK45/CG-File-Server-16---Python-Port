@@ -207,6 +207,18 @@ public:
         return Effect::Selected;
     }
 
+    // Y in the picker: from the stadiums to the first filter; from the filters back to the stadium it left (the
+    // first one after another filter)
+    bool HasFilters() const { return mode_ == Mode::Picker && !typing_; }
+    Effect ToFilters() {
+        if (!HasFilters()) return Effect::None;
+        if (row_ >= kPickHead) {
+            from_ = row_;
+            return Point(0);
+        }
+        return Point(hits_.empty() ? 1 - row_ : (std::max)(from_, kPickHead));
+    }
+
     // B: one step back; Exit from a tab's own rows
     Effect Back() {
         if (typing_) {
@@ -379,6 +391,7 @@ private:
     Mode mode_ = Mode::List;
     int editing_ = -1;            // Edit: the entry's position, -1 a new one
     Place list_, picker_;         // where BACK returns
+    int from_ = 0;                // the picker row Y left
     int group_ = 0;               // the picker's filters are kept for the visit
     std::string query_;
     std::vector<std::size_t> hits_;
@@ -661,7 +674,7 @@ private:
     // --- the picker ---
     void Filter() {
         hits_.clear();
-        first_ = 0;
+        first_ = from_ = 0;
         const std::string group = groups_.empty() ? "*" : groups_[static_cast<std::size_t>(group_)].group;
         for (std::size_t i = 0; i < stadiums_.size(); ++i) {
             if ((group == "*" || stadiums_[i].group == group) && Matches(stadiums_[i].search, query_))
