@@ -67,7 +67,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import ingame_datafile, ingame_images, ingame_menu_texts, ingame_recordscan   # recordscan: parse/newest
+from . import ingame_datafile, ingame_images, ingame_menu_texts, single_instance
+from . import ingame_recordscan   # parse / newest
 from .ingame_kits import InGameKits
 from .file_tools import discover_stadium_names
 from .stadium_countries import FIFA_FLAGS, flag_path
@@ -803,6 +804,9 @@ class InGameMenuRuntime:
                             f"STYLE={self.menu_style()}",   # SERVER16_Menu.asi reads it once, when FIFA starts
                             "INFO=" + self.t("info", source="CG Server 16", stamp=STAMP_SLOT),
                             "BEHIND=" + self.t("behind")]
+        lock = single_instance.held_name()
+        if lock:
+            extra.append(f"APP={lock}")   # gone = the app is closed: the plugin shows only a notice
         extra += [f"TAB_{tab}=" + self.t(key) for tab, key in TAB_TEXTS.items()]
         for row in PACK_TABS:
             pack_extra, pack_values, pack_selected = self.pack_lines(row)

@@ -267,7 +267,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += ".key.focus { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
     d += "#track, #thumb { position: absolute; width: " + Px(bar_w) + "; }\n#track { background-color: " + strip +
          "; }\n#thumb { background-color: " + highlight + "; }\n";
-    d += "#notice { position: absolute; left: " + Px(pad) + "; top: " + Px(rows_top) + "; width: " +
+    d += "#notice { position: absolute; left: " + Px(pad) + "; top: " + Px(ph * 2 / 5) + "; width: " +
          Px((std::max)(pw - 2 * pad, 1)) + "; text-align: center; }\n";
     d += "</style>\n</head>\n<body id=\"panel\">\n";
 

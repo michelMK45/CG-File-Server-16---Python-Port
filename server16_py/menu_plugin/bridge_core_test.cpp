@@ -646,6 +646,8 @@ struct FakeFiles : bridge::Files {
     std::map<std::wstring, std::string> files;  // full path -> bytes
     std::vector<std::wstring> dirs;
     bool fail_write = false;
+    std::string running;  // the only lock name that is alive
+    bool AppRunning(const std::string& lock) override { return lock == running; }
     bool Read(const std::wstring& path, std::string* data) override {
         auto it = files.find(path);
         if (it == files.end()) return false;
@@ -2504,6 +2506,45 @@ static void TestRichStallKeepsChanges() {
     CHECK(tick(9000 + bridge::kRichFrameTimeoutMs + 200) == "OFF");  // nothing to lose: the native rows at once
 }
 
+// The app's lock (APP=, held while Server 16 runs) is gone: a notice instead of the menu, native or Rich.
+static void TestServerOffShowsOnlyANotice() {
+    const std::string text = std::string("APP=Local\\S16\nLANG=spa\n") + kNavMenu;
+    const std::string spa = rich_tokens::Render("{{bridge_off}}", "spa");
+    const std::string open = kEditOpen + "0|LANG=spa";
+    RichMenu m(text);
+    m.f.running = "Local\\S16";
+    Ask(m.f, m.s, "OPEN");
+    CHECK(AskRich(m.f, m.s, m.r, open, 0) == "RICH|on" && m.r.session && m.r.view.notice.empty());
+    // it closes while the menu is open: no more rows, what was changed is not saved
+    CHECK(m.Key(39) == "SND|TOGGLE_UPDATE");
+    CHECK(AskRich(m.f, m.s, m.r, "RICH|tick", 500) == "OK" && m.r.session);
+    m.r.last_frame_ms = 1000;  // still drawing
+    m.f.running.clear();
+    const int version = m.r.view_version;
+    CHECK(AskRich(m.f, m.s, m.r, "RICH|tick", 1000) == "OK");
+    CHECK(m.r.open && !m.r.session && m.r.view_version != version && m.r.view.notice == spa && m.r.view.rows.empty());
+    CHECK(m.Key(40, 1000) == "OK" && m.Key(13, 1000) == "OK" && m.Key(39, 1000) == "OK" && m.r.view.notice == spa);
+    CHECK(AskRich(m.f, m.s, m.r, "RICH|filters", 1000) == "RICH|no");
+    CHECK(m.Key(27, 1000) == "EXIT" && !m.r.open && m.Records() == 0);
+    m.r.last_frame_ms = 2000;  // still drawing
+    // opened without it: the data the native menu gets is the notice too, and nothing of the app's
+    CHECK(Ask(m.f, m.s, "OPEN") == "OK|menu-2|1");
+    const std::string data = Ask(m.f, m.s, "DATA|0");
+    CHECK(data.find("DESC_NOTICE={{bridge_off}}") != std::string::npos && data.find("LANG=spa") != std::string::npos);
+    CHECK(data.find("STADIUM") == std::string::npos && m.s.stadiums.empty() && m.s.groups.empty());
+    CHECK(AskRich(m.f, m.s, m.r, open, 2000) == "RICH|on");
+    CHECK(!m.r.session && m.r.view.notice == spa && m.r.view.rows.empty());
+    CHECK(m.Key(27, 2000) == "EXIT" && m.Records() == 0);
+    m.r.last_frame_ms = 3000;  // still drawing
+    // back on: the menu again
+    m.f.running = "Local\\S16";
+    Ask(m.f, m.s, "OPEN");
+    CHECK(AskRich(m.f, m.s, m.r, open, 3000) == "RICH|on" && m.r.session && m.r.view.notice.empty());
+    // an app that does not name its lock cannot be checked: never blocked
+    RichMenu old(kNavMenu);
+    CHECK(old.Open("0") == "RICH|on" && old.r.session);
+}
+
 static void TestThemeKeptUntilSample() {
     CHECK(!rich_theme::SampleNow(false, 1000, 1000) && !rich_theme::SampleNow(false, 1000, 1499));
     CHECK(rich_theme::SampleNow(false, 1000, 1500) && !rich_theme::SampleNow(true, 1000, 9000));
@@ -3067,6 +3108,7 @@ int main(int argc, char** argv) {
     TestRichHoldRepeats();
     TestCountryGrid();
     TestRichStallKeepsChanges();
+    TestServerOffShowsOnlyANotice();
     TestThemeKeptUntilSample();
     TestBuildDocumentEditing();
     TestSessionToggleWraps();

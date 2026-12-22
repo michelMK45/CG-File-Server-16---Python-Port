@@ -158,6 +158,20 @@ inline void Drop(RichState& rich, const char* why) {
     rich.session.reset();
 }
 
+// Server 16 is not running: only a notice, no rows; Back leaves
+inline void ShowOff(RichState& rich) {
+    Drop(rich, "Server 16 is not running");
+    rich.open = true;
+    rich.prepared = menu_model::Prepare(menu_model::Parse("TABS="), rich.lang);
+    rich.nav = menu_model::Nav();
+    rich.hold = Hold::None;
+    rich.hold_repeating = false;
+    rich.view = menu_model::BuildFrom(rich.prepared, rich.nav);
+    rich.view.notice = rich_tokens::Render("{{bridge_off}}", rich.prepared.lang);
+    rich.row = 0;
+    ++rich.view_version;
+}
+
 inline bool HasKey(const RichState& rich, const char* name, long long code) {
     const auto it = rich.keys.find(name);
     return it != rich.keys.end() && it->second == code;
@@ -212,7 +226,9 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
     rich.last_typed_ms = 0;
     rich.hold = Hold::None;
     rich.hold_repeating = false;
-    if (editable) {
+    if (menu.app_off) {
+        ShowOff(rich);
+    } else if (editable) {
         rich.session = std::make_unique<menu_session::Session>(rich.model, rich.lang, rich.saved, menu.stadiums,
                                                                menu.groups);
         Publish(rich);

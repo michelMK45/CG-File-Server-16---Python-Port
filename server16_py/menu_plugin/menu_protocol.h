@@ -50,6 +50,8 @@ struct Files {
     virtual bool WriteAtomic(const std::wstring& path, const std::string& data) = 0;
     virtual std::vector<std::wstring> List(const std::wstring& dir) = 0;  // file names only
     virtual bool MakeDir(const std::wstring& dir) = 0;
+    // is the named mutex Server 16 holds for its whole life (menu.txt's APP= line) there?
+    virtual bool AppRunning(const std::string& lock) = 0;
 };
 
 using Stadium = menu_session::Stadium;  // the catalog's rows (the Rich picker reads the same ones)
@@ -62,6 +64,8 @@ struct MenuState {
     bool opened = false;
     std::string style;      // value of the STYLE= data line of the last OPEN ("rich": the plugin draws the menu)
     std::string text;       // the whole menu.txt of the last OPEN (RICH|open builds the Rich menu's model from it)
+    std::string app_lock;   // value of its APP= line (empty: an app that does not name its lock)
+    bool app_off = false;   // Server 16 was not running at the last OPEN: the data is a notice
     uint32_t next_seq = 0;  // 0: not looked at menu_out yet
 };
 
@@ -113,16 +117,29 @@ inline void ReadCatalog(std::string_view text, MenuState& state) {
     }
 }
 
-// value of the last "STYLE=<value>" line of the data text (all chunks, before the catalog); empty if none
-inline std::string ReadStyle(std::string_view data) {
-    std::string style;
+// value of the last "<name><value>" line (name with its '=') of the data text (all chunks, before the catalog); empty
+// if none
+inline std::string ReadLine(std::string_view data, std::string_view name) {
+    std::string value;
     for (std::string_view chunk : SplitView(data, kChunkSep)) {  // a chunk boundary also ends a line
         for (std::string_view line : SplitView(chunk, '\n')) {
             if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-            if (line.substr(0, 6) == "STYLE=") style = std::string(line.substr(6));
+            if (line.substr(0, name.size()) == name) value = std::string(line.substr(name.size()));
         }
     }
-    return style;
+    return value;
+}
+
+inline std::string ReadStyle(std::string_view data) { return ReadLine(data, "STYLE="); }
+
+inline bool AppOff(Files& files, const MenuState& state) {
+    return !state.app_lock.empty() && !files.AppRunning(state.app_lock);
+}
+
+// what the menu gets instead of the app's data: one tab with one row that says so ({{bridge_off}}: the host's texts)
+inline std::string OffText(const std::string& lang) {
+    return "LANG=" + lang + "\nSOURCE=SERVER16_Menu.asi\nTABS=NOTICE\nTAB_NOTICE=SERVER 16\nROWS_NOTICE=NOTICE\nNOTICE= "
+           "\nTITLE_NOTICE=CG Server 16\nDESC_NOTICE={{bridge_off}}\nINFO=";
 }
 
 inline std::string Open(Files& files, MenuState& state, const std::wstring& data_dir) {
@@ -131,11 +148,21 @@ inline std::string Open(Files& files, MenuState& state, const std::wstring& data
     state.stadiums.clear();
     state.style.clear();
     state.text.clear();
+    state.app_lock.clear();
+    state.app_off = false;
     state.opened = false;
     std::string data;
     if (!files.Read(data_dir + L"\\menu.txt", &data)) return "ERR|nodata";
+    size_t cat = data.find(kCatalogSep);
+    const std::string_view app_data = std::string_view(data).substr(0, cat);
+    state.app_lock = ReadLine(app_data, "APP=");
+    state.app_off = AppOff(files, state);
+    if (state.app_off) {
+        const std::string style = ReadStyle(app_data);
+        data = OffText(ReadLine(app_data, "LANG=")) + "\nSTYLE=" + style;
+        cat = std::string::npos;
+    }
     state.text = data;
-    const size_t cat = data.find(kCatalogSep);
     if (cat != std::string::npos) {
         ReadCatalog(std::string_view(data).substr(cat + 1), state);
         data.resize(cat);
@@ -243,6 +270,9 @@ inline std::string AnswerMenu(std::string_view request, Files& files, MenuState&
     if (command == "GROUPS" && bar == std::string_view::npos) return menu_detail::Groups(state);
     if (command == "STADIUMS") return bar == std::string_view::npos ? "ERR|STADIUMS" : menu_detail::Stadiums(args, state);
     if (command == "RICH" || command == "KEY") {
+        // Server 16 closed while the menu is open (the host ticks twice a second)
+        if (request == "RICH|tick" && rich.open && rich.session && menu_detail::AppOff(files, state))
+            rich_detail::ShowOff(rich);
         const std::string answer = AnswerRich(request, state, rich, now_ms);
         if (!rich.pending_record.empty()) {  // the Rich menu closed with changes: its record, as SAVE writes one
             const std::string record = std::move(rich.pending_record);

@@ -247,6 +247,13 @@ struct RealFiles : bridge::Files {
     bool MakeDir(const std::wstring& dir) override {
         return CreateDirectoryW(dir.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
     }
+    bool AppRunning(const std::string& lock) override {
+        // the app's single_instance.py mutex: Windows removes it with the process, a crash included
+        HANDLE h = OpenMutexA(SYNCHRONIZE, FALSE, lock.c_str());
+        if (!h) return GetLastError() != ERROR_FILE_NOT_FOUND;  // e.g. access denied: an app run as administrator
+        CloseHandle(h);
+        return true;
+    }
 };
 
 RealFiles g_files;

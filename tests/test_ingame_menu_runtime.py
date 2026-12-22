@@ -653,6 +653,14 @@ class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
         fresh.app_started()
         self.assertEqual(read_data(self.app, lang=None)["STYLE"], "rich")
 
+    def test_the_data_names_the_apps_lock_only_while_it_holds_one(self) -> None:
+        # SERVER16_Menu.asi shows a notice instead of the menu when that lock is gone
+        self.rt.write_data("test", force=True)
+        self.assertNotIn("APP", read_data(self.app, lang=None))
+        with unittest.mock.patch.object(ingame_menu_runtime.single_instance, "held_name", lambda: "Local\\S16_x"):
+            self.rt.write_data("test", force=True)
+        self.assertEqual(read_data(self.app, lang=None)["APP"], "Local\\S16_x")
+
     def test_app_start_writes_nothing_without_the_menu(self) -> None:
         app = FakeApp(Path(self._tmp.name) / "bare", installed=False)
         rt = InGameMenuRuntime(app)

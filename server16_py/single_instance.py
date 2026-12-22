@@ -29,6 +29,7 @@ ERROR_ALREADY_EXISTS = 183
 ERROR_ACCESS_DENIED = 5  # mutex created by an elevated copy, opened from a non-elevated one
 SW_RESTORE = 9
 _PID_SIZE = 8
+_held_name = ""  # the mutex this process holds (held_name)
 
 
 def instance_key(base_dir: str | Path) -> str:
@@ -49,6 +50,8 @@ class InstanceLock:
         self._pid_map = pid_map
 
     def release(self) -> None:
+        global _held_name
+        _held_name = ""
         if self._pid_map is not None:
             self._pid_map.close()
             self._pid_map = None
@@ -84,6 +87,7 @@ def _try_create(name: str) -> int | None:
 
 def acquire(base_dir: str | Path, wait_s: float = 4.0) -> InstanceLock | None:
     """Take the folder's lock, or None if another live copy holds it after wait_s."""
+    global _held_name
     mutex_name, pid_name = _names(base_dir)
     deadline = time.monotonic() + wait_s
     while True:
@@ -99,7 +103,14 @@ def acquire(base_dir: str | Path, wait_s: float = 4.0) -> InstanceLock | None:
         pid_map[:_PID_SIZE] = struct.pack("<Q", os.getpid())
     except OSError:
         pid_map = None  # only used to find the window; the lock still holds
+    _held_name = mutex_name
     return InstanceLock(handle, pid_map)
+
+
+def held_name() -> str:
+    """Name of the mutex this process holds, "" if none. The in-game menu's plugin (SERVER16_Menu.asi) gets it in
+    menu.txt and shows a notice instead of the menu when the mutex is gone, that is, when the app is closed."""
+    return _held_name
 
 
 def running_pid(base_dir: str | Path) -> int:
