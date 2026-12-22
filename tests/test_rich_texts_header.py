@@ -50,4 +50,5 @@ def test_render_vectors_cover_a_key_missing_in_a_language_when_one_exists():
 def test_icons_header_is_current():
     from server16_py.menu_plugin import gen_rich_icons as icons
 
-    assert icons.HEADER_PATH.read_text(encoding="utf-8").replace("\r\n", "\n") == icons.generate()
+    current = icons.HEADER_PATH.read_text(encoding="utf-8").replace("\r\n", "\n") == icons.generate()
+    assert current, "run gen_rich_icons.py"   # a plain bool: pytest takes minutes to diff 900 KB of pixels
