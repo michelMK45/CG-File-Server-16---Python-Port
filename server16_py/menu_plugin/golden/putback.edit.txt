@@ -1,0 +1,8 @@
+#MENU=packs
+#LANG=eng
+#SEQ=4
+TAB|1
+SET|TVLOGO|0
+SET|TVLOGO|2
+ROW|TVLOGO|TV logo · Default / Friendly|DAZN|The TV logo of that assignment. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+RECORD=

@@ -1,0 +1,11 @@
+#MENU=stadium
+#LANG=spa
+#SEQ=4
+SET|STADIUMMATCH|3
+OPEN|0
+REMOVE
+ROW|STADIUMMATCH|Estadio del partido|Maracanã|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/maracana.dds
+OPEN|1
+REMOVE
+ROW|STADIUMMATCH|Estadio del partido|Selector/Al azar|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+RECORD=CGFS16OUT|v1|5|LANG=0:spa|SV1_STADIUMSCOPE=1:Torneo (12)|SV1_STADIUM=0:San Siro|SV1_STADIUMDEL=0:|SV2_STADIUMSCOPE=1:Torneo (12)|SV2_STADIUM=0:Maracanã|SV2_STADIUMDEL=0:|M1_STADIUMMATCH=0:Selector/Al azar|END

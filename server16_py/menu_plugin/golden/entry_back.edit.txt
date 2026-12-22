@@ -1,0 +1,12 @@
+#MENU=stadium
+#LANG=spa
+#SEQ=4
+OPEN|1
+SET|STADIUMPOLICE|5
+SET|STADIUMPOLICE|6
+BACK
+ROW|STADIUMENTRY1|Anfield||Asignado. Pulsa A para cambiar sus assets.\nPolicía: 2. Patrón del césped: 0. Color de la red: Ninguno (el del estadio). \nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+OPEN|1
+ROW|STADIUMPOLICE|Policía|2|Nivel de policía del estadio (1-10).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+BACK
+RECORD=

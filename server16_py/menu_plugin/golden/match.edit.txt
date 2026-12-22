@@ -1,0 +1,12 @@
+#MENU=stadium
+#LANG=spa
+#SEQ=4
+SET|STADIUMMATCH|1
+ROW|STADIUMMATCH|Estadio del partido|San Siro|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+SET|STADIUMSCOPE|0
+ROW|STADIUMMATCH|Estadio del partido|Wembley|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/wembley.dds
+SET|STADIUMMATCH|0
+SET|STADIUMSCOPE|1
+ROW|STADIUMMATCH|Estadio del partido|San Siro|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+ROW|STADIUMENTRY0|San Siro||Asignado. Pulsa A para cambiar sus assets.\nPolicía: 9. Patrón del césped: 2. Color de la red: Red. \nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+RECORD=CGFS16OUT|v1|5|LANG=0:spa|M1_STADIUMMATCH=1:San Siro|M0_STADIUMMATCH=0:Selector/Al azar|END

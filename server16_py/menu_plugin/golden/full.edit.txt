@@ -1,0 +1,8 @@
+#MENU=big
+#LANG=eng
+#SEQ=4
+ADD|ARG - Alpha
+SAVE
+ROW|STADIUMENTRY0|Stadium 01||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/0000000000000001.dds
+ROW|STADIUMENTRY63|ARG - Alpha||Assigned. Press A to change its assets.\nPolice: 4. \nApp data (CG Server 16, 2026-11-10 22:00:00)|al.dds
+RECORD=CGFS16OUT|v1|5|LANG=0:eng|SCOREBOARD=299:Pack <&>"|SV1_STADIUM=0:ARG - Alpha|SV1_STADIUMPOLICE=3:4|END

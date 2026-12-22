@@ -1,0 +1,13 @@
+#MENU=stadium
+#LANG=spa
+#SEQ=4
+ADD|ESP - Bravo
+SET|STADIUMPOLICE|1
+BACK
+BACK
+ROW|STADIUMADD|+ Agregar estadio||Pulsa A para elegir un estadio y sus assets y añadirlo a la lista.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+ADD|ESP - Bravo
+ROW|STADIUMPOLICE|Policía|4|Nivel de policía del estadio (1-10).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+BACK
+BACK
+RECORD=

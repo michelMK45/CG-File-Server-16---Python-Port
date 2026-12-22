@@ -1,0 +1,13 @@
+#MENU=stadium
+#LANG=spa
+#SEQ=4
+ADD|ARG - Alpha
+ROW|STADIUM|Estadio|ARG - Alpha|El estadio que se añade a la lista al guardar.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|al.dds
+ROW|STADIUMPOLICE|Policía|4|Nivel de policía del estadio (1-10).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|al.dds
+SET|STADIUMPITCH|2
+SAVE
+ROW|STADIUMENTRY3|ARG - Alpha||Asignado. Pulsa A para cambiar sus assets.\nPolicía: 4. Patrón del césped: 2. Color de la red: Ninguno (el del estadio). \nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|al.dds
+ROW|STADIUMMATCH|Estadio del partido|Anfield|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+SET|STADIUMMATCH|4
+ROW|STADIUMMATCH|Estadio del partido|ARG - Alpha|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|al.dds
+RECORD=CGFS16OUT|v1|5|LANG=0:spa|SV1_STADIUMSCOPE=1:Torneo (12)|SV1_STADIUM=0:ARG - Alpha|SV1_STADIUMPOLICE=3:4|SV1_STADIUMPITCH=2:2|SV1_STADIUMNET=0:Ninguno (el del estadio)|M1_STADIUMMATCH=4:ARG - Alpha|END
