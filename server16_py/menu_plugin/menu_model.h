@@ -89,8 +89,9 @@ struct View {
     bool typing = false;            // the search field takes text (the selected row is it)
     bool osk_visible = false;       // the on-screen keyboard is shown
     int osk_focus = 0;              // its focused key (menu_session::kOskKeys)
+    bool pad = true;                // the player uses a controller: button pictures, else arrows to click (rich_core.h)
     std::string notice;             // the data has no tabs: what to say instead (no rows then)
-    std::uint64_t version = 0;      // a hash of everything above: changes whenever anything shown changes
+    std::uint64_t version = 0;      // a hash of everything above but pad: changes whenever anything shown changes
 
     int Position(int i) const { return i < pinned ? i : first_visible + i - pinned; }  // of rows[i], in all the rows
 };

@@ -15,10 +15,12 @@
 //   RICH|tick                           -> OK (tick = now, shown) while open, else OFF; also OFF (and closed)
 //                                          when the renderer saw no frame for 500 ms (the hook is no longer
 //                                          reached: another mod rewrote the slot, ...)
+//   RICH|themed                         -> RICH|yes once the renderer took FIFA's colours from the panel under its
+//                                          own (the host may hide that one), else RICH|no
 //   RICH|close                          -> OK, closed (what was changed is dropped)
 // The host sent SEQ=<its last record number> at RICH|open: the menu edits (a menu_session::Session answers the keys)
-//   KEY|<code>                          -> UI_UP / UI_DOWN: a row, L1 / R1: a page of rows, UI_LEFT / UI_RIGHT: the
-//                                          row's value, L2 / R2: tab, ADVANCE, BACK (menu_session.h); the answer is
+//   KEY|<code>                          -> UI_UP / UI_DOWN: a row, L2 / R2: a page of rows, UI_LEFT / UI_RIGHT: the
+//                                          row's value, L1 / R1: tab, ADVANCE, BACK (menu_session.h); the answer is
 //                                          the sound to play: SND|IMMEDIATE_MOVE_CURSOR, SND|TOGGLE_UPDATE (a value or
 //                                          a tab), SND|PRIMARY_SELECT, SND|CANCEL; OK: nothing happened; or
 //                                          EXIT|<seq>: closed, what changed is saved (pending_record: AnswerMenu
@@ -99,6 +101,8 @@ struct RichState {
     Hold hold = Hold::None;            // the direction pressed last, while it may still be held (RichRepeat)
     unsigned long long hold_next_ms = 0;
     bool hold_repeating = false;
+    bool pad = true;                   // the last input came from a controller (kept between opens): RichDevice
+    bool themed = false;               // this open: the renderer sampled the theme
     std::string log;                   // a line for the plugin's log (the caller takes it)
 };
 
@@ -138,6 +142,7 @@ namespace rich_detail {
 
 inline void Publish(RichState& rich) {
     rich.view = rich.session->view();
+    rich.view.pad = rich.pad;
     rich.row = rich.view.selected_row;
     ++rich.view_version;
 }
@@ -167,6 +172,7 @@ inline bool IsMappedKey(const RichState& rich, long long code) {
 inline std::string Open(std::string_view args, const MenuState& menu, RichState& rich, unsigned long long now_ms) {
     Drop(rich, "opened again");
     rich.shown = false;
+    rich.themed = false;
     // args = "open|<protocol>|NAME=code|..."
     std::vector<std::string_view> parts;
     size_t start = 0;
@@ -234,7 +240,7 @@ inline std::string Exit(RichState& rich) {
 inline Hold HoldOf(const RichState& rich, long long code) {
     static constexpr std::pair<const char*, Hold> kHolds[] = {{"UI_UP", Hold::Up},     {"UI_DOWN", Hold::Down},
                                                               {"UI_LEFT", Hold::Left}, {"UI_RIGHT", Hold::Right},
-                                                              {"L1", Hold::PageUp},    {"R1", Hold::PageDown}};
+                                                              {"L2", Hold::PageUp},    {"R2", Hold::PageDown}};
     for (const auto& h : kHolds) {
         if (HasKey(rich, h.first, code)) return h.second;
     }
@@ -269,8 +275,8 @@ inline std::string SessionKey(long long code, RichState& rich, unsigned long lon
             rich.hold_next_ms = now_ms + kRichRepeatDelayMs;
             rich.hold_repeating = false;
         }
-    } else if (HasKey(rich, "L2", code) || HasKey(rich, "R2", code)) {
-        effect = s.Tabs(HasKey(rich, "R2", code) ? 1 : -1);
+    } else if (HasKey(rich, "L1", code) || HasKey(rich, "R1", code)) {
+        effect = s.Tabs(HasKey(rich, "R1", code) ? 1 : -1);
     } else if (HasKey(rich, "ADVANCE", code)) {
         effect = s.Advance();
     } else if (HasKey(rich, "BACK", code)) {
@@ -362,6 +368,22 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
 
 }  // namespace rich_detail
 
+// The player changed between the controller and the keyboard / mouse: the panel's hints follow.
+inline void RichDevice(RichState& rich, bool pad) {
+    if (rich.pad == pad) return;
+    rich.pad = pad;
+    if (rich.open && rich.session) rich_detail::Publish(rich);
+}
+
+// Before a KEY request is answered. FIFA does not say where a key comes from: a keyboard key that is down now means the
+// keyboard; a mouse used just now may have clicked FIFA's button legend (it sends that button); else the controller.
+inline void RichKeyDevice(RichState& rich, std::string_view request, bool keyboard, bool mouse) {
+    long long code = 0;
+    if (!rich.open || request.substr(0, 4) != "KEY|" || !detail::ParseInt(request.substr(4), code)) return;
+    if (!rich_detail::IsMappedKey(rich, code) && rich_detail::HoldOf(rich, code) == Hold::None) return;  // a release
+    if (keyboard || !mouse) RichDevice(rich, !keyboard);
+}
+
 // Every frame while a direction is pressed: down = it is physically held (rich_typing::HoldDown). Repeats it.
 inline void RichRepeat(RichState& rich, bool down, unsigned long long now_ms) {
     if (rich.hold == Hold::None) return;
@@ -425,6 +447,7 @@ inline void RichTyped(RichState& rich, const TypedKey& key, unsigned long long n
         rich.session->EndTyping();
     }
     rich.last_typed_ms = now_ms;
+    rich.pad = false;
     rich_detail::Publish(rich);
 }
 
@@ -449,6 +472,7 @@ inline std::string AnswerRich(std::string_view request, const MenuState& menu, R
         rich.shown = true;
         return "OK";
     }
+    if (sub == "themed") return rich.open && rich.themed ? "RICH|yes" : "RICH|no";
     if (sub == "close") {
         rich_detail::Drop(rich, "closed by the host");
         return "OK";

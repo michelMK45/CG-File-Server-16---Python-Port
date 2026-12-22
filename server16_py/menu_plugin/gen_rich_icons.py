@@ -13,7 +13,7 @@ from PIL import Image
 
 _HERE = Path(__file__).resolve().parent
 HEADER_PATH = _HERE / "rich_icons.h"
-ICONS = ("lt", "rt")
+ICONS = ("lb", "rb")
 
 
 def generate() -> str:

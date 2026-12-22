@@ -62,8 +62,9 @@ namespace {
 using PresentFn = HRESULT(WINAPI*)(IDXGISwapChain*, UINT, UINT);
 constexpr int kPresentSlot = 8;
 
-// Theme texels as fractions of the backbuffer: FIFA's header strip and the middle of its panel.
-constexpr float kHeaderX = 0.50f, kHeaderY = 0.06f, kPanelX = 0.50f, kPanelY = 0.50f;
+// Theme texels in FIFA's 1280x720 units: its title bar, left of the title, and the middle of its base panel (which the
+// host hides only after `themed`).
+constexpr double kHeaderX = 200, kHeaderY = 73, kPanelX = 640, kPanelY = 348;
 // FIFA may still be fading the R3 screen in at the first drawn frame: the theme is sampled once more after this.
 
 // ---- shared with the host ---------------------------------------------------------------------------------
@@ -115,6 +116,7 @@ int g_doc_version = 0;         // g_view_version the document was built from
 bool g_logged_build = false;   // "[Rich] document built in" logged
 int g_vp_w = 0, g_vp_h = 0;
 Rml::ElementDocument* g_pointer = nullptr;  // the mouse pointer (rich_rml::BuildPointer), above g_doc
+bool g_mouse_used = false;                  // since then too, on the panel or not
 bridge::MouseInput g_mouse;                 // since the last SyncShared that got the lock
 int g_clicks = 0, g_notches = 0;            // this open, for the log
 double g_slowest_rebuild_ms = -1.0;  // this open: LoadDocument + the Update/Render after it; < 0: no rebuild yet
@@ -174,10 +176,13 @@ void SyncShared() {
     if (g_snap.draw) {
         try {
             bridge::RichMouse(*g_state, g_mouse, now);
+            if (g_mouse_used) bridge::RichDevice(*g_state, false);
         } catch (...) {
         }
     }
     g_mouse = bridge::MouseInput();
+    g_mouse_used = false;
+    if (g_snap.draw && g_was_drawing && g_theme_sampled) g_state->themed = true;
     held = g_state->hold;
     // the view is valid only while drawing; copied when it changed (a copy that cannot allocate keeps the old one)
     if (g_snap.draw && (!g_have_view || g_state->view_version != g_view_version)) {
@@ -275,6 +280,7 @@ void HitTest(int x, int y, bridge::MouseInput* in) {
 // Once per frame, after the document's layout. What it finds waits in g_mouse for the next SyncShared.
 void ReadMouse(int w, int h) {
     const rich_mouse::Look look = rich_mouse::Read(w, h);
+    if (look.moved || look.click || look.wheel) g_mouse_used = true;
     const rich_rml::Rect panel = rich_rml::PanelRect(w, h);
     const bool over = look.valid && look.x >= panel.left && look.x < panel.right && look.y >= panel.top && look.y < panel.bottom;
     if (look.valid) rich_keyblock::BlockMouse(true, over);
@@ -469,10 +475,11 @@ HRESULT SampleTheme(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D
         ComRef<ID3D11Texture2D> staging;
         HRESULT hr = dev->CreateTexture2D(&sd, nullptr, &staging.p);
         if (FAILED(hr)) return hr;
-        auto box = [&](float fx, float fy) {
+        const int w = static_cast<int>(d.Width), h = static_cast<int>(d.Height);
+        auto box = [&](double x, double y) {
             D3D11_BOX b = {};
-            b.left = (std::min)(static_cast<UINT>(d.Width * fx), d.Width - 1);
-            b.top = (std::min)(static_cast<UINT>(d.Height * fy), d.Height - 1);
+            b.left = (std::min)(static_cast<UINT>((std::max)(rich_rml::UiX(w, h, x), 0.0)), d.Width - 1);
+            b.top = (std::min)(static_cast<UINT>((std::max)(rich_rml::UiY(w, h, y), 0.0)), d.Height - 1);
             b.right = b.left + 1;
             b.bottom = b.top + 1;
             b.front = 0;

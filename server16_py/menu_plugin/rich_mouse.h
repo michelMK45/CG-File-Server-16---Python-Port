@@ -15,5 +15,6 @@ struct Look {
 
 void Reset();                 // the panel opened: what is already pressed or where it rests does not count
 Look Read(int w, int h);      // w x h: the backbuffer
+bool JustUsed();              // moved or pressed in the last half second (any thread)
 
 }  // namespace rich_mouse

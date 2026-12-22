@@ -19,6 +19,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <string>
@@ -29,17 +30,23 @@
 
 namespace rich_rml {
 
-// Panel rect as fractions of the backbuffer: a first guess, to be adjusted from a live screenshot.
-constexpr float kPanelLeft = 0.06f, kPanelTop = 0.17f, kPanelRight = 0.94f, kPanelBottom = 0.86f;
-constexpr float kFontPxPerHeight = 0.030f;  // body font size = backbuffer height x this
+// FIFA draws its 1280x720 screens as large as they fit, centred (measured on prueba 24's screenshot). In those units:
+// the panel is where the native menu's was, from its title bar (y 55-91) to the end of its base panel.
+constexpr double kUiW = 1280, kUiH = 720;
+constexpr double kPanelLeft = 145, kPanelTop = 91, kPanelRight = 1135, kPanelBottom = 606;
+constexpr double kFontUi = 21.6;  // body font size
 
 struct Rect {
     int left, top, right, bottom;
 };
 
-inline Rect PanelRect(int w, int h) {
-    return Rect{static_cast<int>(w * kPanelLeft), static_cast<int>(h * kPanelTop), static_cast<int>(w * kPanelRight),
-                static_cast<int>(h * kPanelBottom)};
+inline double UiScale(int w, int h) { return (std::min)(w / kUiW, h / kUiH); }
+inline double UiX(int w, int h, double x) { return (w - kUiW * UiScale(w, h)) / 2 + x * UiScale(w, h); }
+inline double UiY(int w, int h, double y) { return (h - kUiH * UiScale(w, h)) / 2 + y * UiScale(w, h); }
+
+inline Rect PanelRect(int w, int h) {  // whole pixels, never less than the native panel's
+    return Rect{static_cast<int>(std::floor(UiX(w, h, kPanelLeft))), static_cast<int>(std::floor(UiY(w, h, kPanelTop))),
+                static_cast<int>(std::ceil(UiX(w, h, kPanelRight))), static_cast<int>(std::ceil(UiY(w, h, kPanelBottom)))};
 }
 
 inline std::string Hex(rich_theme::Rgb c) {
@@ -155,7 +162,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     h = (std::max)(h, 1);
     const Rect panel = PanelRect(w, h);
     const int pw = (std::max)(panel.right - panel.left, 1), ph = (std::max)(panel.bottom - panel.top, 1);
-    const double font = h * kFontPxPerHeight;
+    const double font = kFontUi * UiScale(w, h);
     const int pad = (std::max)(ph / 50, 1);
     const int tab_h = (std::max)(ph * 9 / 100, 1);
     const int hint_w = (std::max)(pw / 12, 1);
@@ -214,6 +221,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
          "; text-align: center; white-space: nowrap; overflow: hidden; }\n";
     d += ".button { display: inline-block; vertical-align: middle; width: " + Px(tab_h * 2 / 3) + "; height: " +
          Px(tab_h * 2 / 3) + "; }\n";
+    d += ".arrow { font-size: 2.4em; }\n";
     d += ".tab { display: inline-block; padding: 0 0.8em; }\n";
     d += ".tab.current { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
     d += "#rows { position: absolute; left: " + Px(pad) + "; top: " + Px(rows_top) + "; width: " + Px(rows_w) +
@@ -259,8 +267,12 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
          Px((std::max)(pw - 2 * pad, 1)) + "; text-align: center; }\n";
     d += "</style>\n</head>\n<body id=\"panel\">\n";
 
+    const auto hint = [&view](const char* button, const char* arrow) {  // both can be clicked
+        return view.pad ? std::string("<img class=\"button\" src=\"button/") + button + "\"/>"
+                        : std::string("<span class=\"arrow\">") + arrow + "</span>";
+    };
     d += "<div id=\"tabs\">";
-    if (view.tabs.size() > 1) d += "<div id=\"hintl\"><img class=\"button\" src=\"button/lt\"/></div>";
+    if (view.tabs.size() > 1) d += "<div id=\"hintl\">" + hint("lb", "\xE2\x80\xB9") + "</div>";
     d += "<div id=\"tabstrip\">";
     for (std::size_t i = 0; i < view.tabs.size(); ++i) {
         d += static_cast<int>(i) == view.current_tab ? "<div class=\"tab current\">" : "<div class=\"tab\">";
@@ -268,7 +280,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
         d += "</div>";
     }
     d += "</div>";
-    if (view.tabs.size() > 1) d += "<div id=\"hintr\"><img class=\"button\" src=\"button/rt\"/></div>";
+    if (view.tabs.size() > 1) d += "<div id=\"hintr\">" + hint("rb", "\xE2\x80\xBA") + "</div>";
     d += "</div>\n";
 
     if (!view.notice.empty()) {

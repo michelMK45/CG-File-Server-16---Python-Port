@@ -35,6 +35,7 @@
 #include "bridge_arm.h"
 #include "bridge_core.h"
 #include "menu_protocol.h"
+#include "rich_mouse.h"
 #include "rich_typing.h"
 #include "rich_render.h"
 
@@ -345,8 +346,15 @@ void* CGFS16Call(void*, void*, void*, void*) {
             const std::string request(text);
             std::string line;
             bool typing = false;
+            static bool first_open = true;  // later opens keep the device of the last one
+            const bool no_pad = first_open && request.compare(0, 10, "RICH|open|") == 0 && !rich_typing::PadConnected();
+            if (request.compare(0, 10, "RICH|open|") == 0) first_open = false;
+            const bool key = request.compare(0, 4, "KEY|") == 0;
+            const bool keyboard = key && rich_typing::AnyKeyDown();
             {
                 MenuLock lock;
+                if (no_pad) bridge::RichDevice(g_rich_state, false);
+                if (key) bridge::RichKeyDevice(g_rich_state, request, keyboard, rich_mouse::JustUsed());
                 // FIFA also got the key being typed: whatever it makes of it is not a menu key
                 if (request.compare(0, 4, "KEY|") == 0 && g_rich_state.open &&
                     (rich_typing::Active() || bridge::RichWantsTyping(g_rich_state, GetTickCount64())) &&

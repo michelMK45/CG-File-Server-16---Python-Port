@@ -2031,7 +2031,7 @@ static void TestEditGolden() {
 
 namespace {
 
-const std::string kEditOpen = std::string(kNavOpen) + "|L1=102|R1=103|L2=100|R2=101|SEQ=";  // L2 / R2: the tabs
+const std::string kEditOpen = std::string(kNavOpen) + "|L1=100|R1=101|L2=102|R2=103|SEQ=";  // L1 / R1: the tabs
 
 // the menu of `text` opened for editing, the host's last record `seq`, and on screen
 struct RichMenu {
@@ -2340,6 +2340,63 @@ static void TestRichMouse() {
     Session tabs = Session(menu_model::Parse(ReadBytes(GoldenDir() / "big.menu.txt")), "eng", SavedAt(0), {}, {});
     CHECK(tabs.TabTo(1) == menu_session::Effect::Changed && tabs.view().current_tab == 1);
     CHECK(tabs.TabTo(1) == menu_session::Effect::None && tabs.TabTo(9) == menu_session::Effect::None);
+}
+
+// the hints: button pictures for a controller, arrows for the keyboard and the mouse
+static void TestRichDevice() {
+    RichMenu m(kNavMenu);
+    m.Open("0");
+    const auto doc = [&m] { return rich_rml::BuildDocument(m.r.view, rich_theme::Default(), 1920, 1080); };
+    const auto key = [&m](const char* request, bool keyboard, bool mouse) { bridge::RichKeyDevice(m.r, request, keyboard, mouse); };
+    CHECK(doc().find("src=\"button/lb\"") != std::string::npos && doc().find("src=\"button/rb\"") != std::string::npos);
+    int version = m.r.view_version;
+    key("KEY|39", true, false);  // the arrow key
+    CHECK(!m.r.view.pad && m.r.view_version == version + 1);
+    CHECK(doc().find("button/") == std::string::npos && Count(doc(), "class=\"arrow\"") == 2);
+    key("KEY|1040", false, false);  // a release, 501: say nothing
+    key("KEY|501", false, false);
+    key("RICH|tick", false, false);
+    key("KEY|103", false, true);  // R2 clicked in FIFA's legend
+    CHECK(!m.r.view.pad && m.r.view_version == version + 1);
+    key("KEY|103", false, false);  // R2 on the controller
+    CHECK(m.r.view.pad && m.r.view_version == version + 2);
+    m.Key(40);
+    CHECK(m.r.view.pad);
+    bridge::RichDevice(m.r, false);  // the mouse moved
+    m.Key(40);
+    CHECK(!m.r.view.pad);
+    AskRich(m.f, m.s, m.r, "RICH|close");
+    version = m.r.view_version;
+    key("KEY|40", false, false);
+    CHECK(!m.r.pad && m.r.view_version == version);  // closed
+    m.Open("0");
+    CHECK(!m.r.view.pad);  // kept for the next open
+}
+
+static void TestRichThemed() {
+    RichMenu m(kNavMenu);
+    const auto ask = [&m] { return AskRich(m.f, m.s, m.r, "RICH|themed"); };
+    CHECK(ask() == "RICH|no");
+    m.Open("0");
+    CHECK(ask() == "RICH|no");
+    m.r.themed = true;
+    CHECK(ask() == "RICH|yes");
+    m.Open("0");
+    CHECK(ask() == "RICH|no");  // each open samples again
+}
+
+// where FIFA draws its native menu (prueba 24's screenshot, 2560x1361: 1280x720 units, centred)
+static void TestPanelRectIsTheNativeMenus() {
+    const auto is = [](int w, int h, int l, int t, int r, int b) {
+        const rich_rml::Rect p = rich_rml::PanelRect(w, h);
+        return p.left == l && p.top == t && p.right == r && p.bottom == b;
+    };
+    CHECK(is(1280, 720, 145, 91, 1135, 606));
+    CHECK(is(2560, 1440, 290, 182, 2270, 1212));
+    CHECK(is(1920, 1080, 217, 136, 1703, 909));
+    CHECK(is(1280, 1024, 145, 243, 1135, 758));  // bars above and below
+    const rich_rml::Rect wide = rich_rml::PanelRect(2560, 1361);
+    CHECK(std::abs(wide.left - 344) <= 1 && std::abs(wide.right - 2216) <= 1 && std::abs(wide.top - 172) <= 1);
 }
 
 static void TestRichHoldRepeats() {
@@ -2873,6 +2930,9 @@ int main(int argc, char** argv) {
     TestKeyBlock();
     TestStadiumTable();
     TestRichMouse();
+    TestRichDevice();
+    TestRichThemed();
+    TestPanelRectIsTheNativeMenus();
     TestRichHoldRepeats();
     TestCountryGrid();
     TestRichStallKeepsChanges();

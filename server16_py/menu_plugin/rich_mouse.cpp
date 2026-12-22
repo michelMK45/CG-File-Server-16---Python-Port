@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdlib>
 
 #include "rich_keyblock.h"
@@ -14,7 +15,7 @@ constexpr unsigned long long kPointerMs = 3000;  // our pointer goes away when t
 bool g_first = true;
 POINT g_last = {};
 bool g_left = false;
-unsigned long long g_used_ms = 0;
+std::atomic<unsigned long long> g_used_ms{0};
 
 bool Down() {  // the main button, as Windows is set up
     const int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
@@ -24,6 +25,11 @@ bool Down() {  // the main button, as Windows is set up
 }  // namespace
 
 void rich_mouse::Reset() { g_first = true; }
+
+bool rich_mouse::JustUsed() {
+    const unsigned long long used = g_used_ms;
+    return used != 0 && GetTickCount64() - used < 500;
+}
 
 rich_mouse::Look rich_mouse::Read(int w, int h) {
     Look look;

@@ -73,6 +73,10 @@ void Wake();
 bool Active();
 // a key Takes() accepts is physically down
 bool TextKeyDown();
+// a keyboard key is physically down
+bool AnyKeyDown();
+// an XInput controller is connected (asks every slot: not for every frame)
+bool PadConnected();
 // the direction is physically held: the keyboard's arrow, or an XInput pad's cross, left stick or trigger
 bool HoldDown(bridge::Hold hold);
 

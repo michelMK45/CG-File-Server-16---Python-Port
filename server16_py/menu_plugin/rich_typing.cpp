@@ -121,14 +121,14 @@ XInputGetStateFn LoadXInput() {
 }
 
 bool PadHolds(const XINPUT_GAMEPAD& p, bridge::Hold hold) {
-    constexpr int kStick = 16000;
+    constexpr int kStick = 16000, kTrigger = 100;
     switch (hold) {
     case bridge::Hold::Up: return (p.wButtons & XINPUT_GAMEPAD_DPAD_UP) != 0 || p.sThumbLY > kStick;
     case bridge::Hold::Down: return (p.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0 || p.sThumbLY < -kStick;
     case bridge::Hold::Left: return (p.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0 || p.sThumbLX < -kStick;
     case bridge::Hold::Right: return (p.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0 || p.sThumbLX > kStick;
-    case bridge::Hold::PageUp: return (p.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0;
-    case bridge::Hold::PageDown: return (p.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0;
+    case bridge::Hold::PageUp: return p.bLeftTrigger > kTrigger;
+    case bridge::Hold::PageDown: return p.bRightTrigger > kTrigger;
     default: return false;
     }
 }
@@ -155,6 +155,22 @@ bool rich_typing::Active() { return g_active; }
 bool rich_typing::TextKeyDown() {
     for (unsigned vk = 8; vk < 256; ++vk) {
         if (Takes(vk, false, false, false) && Down(static_cast<int>(vk))) return true;
+    }
+    return false;
+}
+
+bool rich_typing::AnyKeyDown() {
+    for (int vk = 8; vk < 0xFF; ++vk) {
+        if ((vk < 0xC3 || vk > 0xDA) && Down(vk)) return true;  // C3-DA: Windows' names for a controller's buttons
+    }
+    return false;
+}
+
+bool rich_typing::PadConnected() {
+    const XInputGetStateFn get_state = LoadXInput();
+    XINPUT_STATE state = {};
+    for (DWORD i = 0; get_state && i < 4; ++i) {
+        if (get_state(i, &state) == ERROR_SUCCESS) return true;
     }
     return false;
 }
