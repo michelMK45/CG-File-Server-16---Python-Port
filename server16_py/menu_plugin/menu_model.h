@@ -1,6 +1,7 @@
 // menu_model.h - the Rich menu's model: what FIFA's native R3 menu (cgfs-ingame tools/menudata.py, the AS2 data
 // movie) shows for a menu.txt, as plain data the plugin can draw. A port of M.build and the list-tab code
-// (M.setupList / listView / openEdit / summary) and clip.imageOf, read-only: nothing here changes a value.
+// (M.setupList / listView / openEdit / summary) and clip.imageOf. Nothing here changes a value: the edit half is
+// menu_session.h, over a copy of the Prepared menu.
 // When this and the AS2 disagree, the AS2 is right (golden views in golden/, written from the movie in aptsim by
 // cgfs-ingame tests/rich_golden.py; TestModelGolden compares Dump with them).
 //
@@ -36,7 +37,15 @@ struct Model {
     std::map<std::string, std::string> kv;
     std::map<std::string, std::vector<std::string>> cont;
     std::vector<std::string> names;
-    std::string catalog;  // after '\x1d': the picker's stadiums (phase 3)
+    std::string catalog;  // after '\x1d': the picker's stadiums (the bridge parses it: MenuState::stadiums)
+};
+
+// What the earlier saves of this FIFA session left (the AS2's _global state): kept by the caller between opens.
+// While the app has not applied the last one (ACK < save_seq) the plain rows show these values, not the data's.
+struct Saved {
+    long long seq = 0;       // the last record number (the host's too: both menus share it)
+    long long save_seq = 0;  // the last record saved by this menu; 0: none
+    std::map<std::string, std::pair<double, std::string>> rows;  // plain row -> value and its text
 };
 
 // Where the player is: tab index, highlighted row of the rows shown, the list entry opened (list tabs).
@@ -59,6 +68,8 @@ struct ViewRow {
     bool selected = false;  // marks rows[selected_row - first_visible] of the View (window-relative)
     int entry = -1;     // a list tab's entry row in its list: the entry's position in the list (ADVANCE opens it);
                         // not relative to the window; -1 for any other row
+    bool arrows = false;  // LEFT / RIGHT change its value (more than one, and not locked)
+    std::string icon;     // a small picture before the label (a country's flag; relative to data/ui)
 };
 
 // rows the panel shows at once; a longer list is windowed around the selection
@@ -73,6 +84,9 @@ struct View {
     int first_visible = 0;          // position (in all the rows) of rows[0]
     int total_rows = 0;             // all the rows of the tab (or entry)
     int selected_row = 0;           // position of the selected row in ALL the rows (absolute, not window-relative)
+    bool typing = false;            // the search field takes text (the selected row is it)
+    bool osk_visible = false;       // the on-screen keyboard is shown
+    int osk_focus = 0;              // its focused key (menu_session::kOskKeys)
     std::string notice;             // the data has no tabs: what to say instead (no rows then)
     std::uint64_t version = 0;      // a hash of everything above: changes whenever anything shown changes
 };
@@ -93,6 +107,7 @@ constexpr const char* kMatchTitle = "En el partido";
 constexpr const char* kMatchDesc = "Cuál se usa en este partido.";
 constexpr const char* kEntryDesc = "Pulsa A para cambiarlo.";
 constexpr const char* kRandom = "Selector/Al azar";
+constexpr const char* kBehind = " · tu último guardado aún no ha llegado a la app";
 
 // the built-in structure (model.TOGGLES): a tab per row, used for what the data does not name
 struct BuiltIn {
@@ -189,6 +204,7 @@ struct Row {
     double def = 0;
     bool named = false;   // a list tab's entry row: its one value is a stadium's name
     int position = -1;    // a pool row: the entry it shows
+    bool plain = true;    // in the record as NAME=<sel>:<text> (not a row the menu made, not one of a list tab)
 };
 
 struct Tab {
@@ -197,7 +213,8 @@ struct Tab {
     // list tab (LIST_<key>)
     int entry = -1, scope = -1, add = -1, del = -1, save = -1, match = -1;
     std::string first_match, entry_desc;
-    std::vector<int> edit_entry;  // an entry's rows: the entry row and its dependents, Quitar, Guardar
+    std::vector<int> edit_new;    // a new one's rows: the entry row and its dependents, Guardar
+    std::vector<int> edit_entry;  // an entry's rows: the same with Quitar before Guardar
     std::vector<int> pool;        // entry rows, made once
     std::map<std::string, std::vector<std::string>> lists, list_imgs;
     std::map<std::string, double> match_sel;
@@ -288,11 +305,21 @@ struct Menu {
         return sel;
     }
 
-    // M.pick (never behind: Rich mode saves nothing, and the host's saved state is not sent)
-    double Pick(int row) const {
+    // M.pick. saved: null unless the app is behind (then the data's _SEL is older than the player's choice)
+    double Pick(int row, const Saved* saved) const {
         const Row& r = rows[row];
         double sel = -1;
-        if (const std::string* v = Kv(r.name + "_SEL")) sel = Number(*v);
+        if (saved == nullptr) {
+            if (const std::string* v = Kv(r.name + "_SEL")) sel = Number(*v);
+        } else {
+            const auto was = saved->rows.find(r.name);
+            if (was != saved->rows.end()) {
+                for (std::size_t i = 0; i < r.L.size(); ++i) {
+                    if (r.L[i] == was->second.second) sel = static_cast<double>(i);
+                }
+                if (sel == -1 && r.parent < 0) sel = was->second.first;
+            }
+        }
         if (!ValidIndex(sel, r.L.size())) sel = ValidIndex(r.def, r.L.size()) ? r.def : 0;
         return sel;
     }
@@ -325,6 +352,7 @@ struct Menu {
         r.title = title;
         r.desc = desc;
         r.L = labels;
+        r.plain = false;
         rows.push_back(r);
         const int id = static_cast<int>(rows.size()) - 1;
         work[name] = 0;
@@ -408,7 +436,7 @@ struct Menu {
         tab.settings = ids;
     }
 
-    // M.setupList (the picker's rows are phase 3: not made here)
+    // M.setupList (the picker is menu_session.h's: its rows are not made here)
     void SetupList(Tab& tab) {
         const std::string* list_row = Kv("LIST_" + tab.key);
         if (list_row == nullptr) return;
@@ -425,6 +453,7 @@ struct Menu {
         std::vector<int> listed;
         bool seen = false;
         for (int r : tab.settings) {
+            rows[r].plain = false;
             if (r == entry) seen = true;
             if (seen) listed.push_back(r);
         }
@@ -436,6 +465,8 @@ struct Menu {
                            Def("DESC_" + n + "MATCH", kMatchDesc), {kRandom});
         tab.first_match = Def(n + "MATCH_FIRST", kRandom);
         tab.entry_desc = Def("DESC_" + n + "ENTRY", kEntryDesc);
+        tab.edit_new = listed;
+        tab.edit_new.push_back(tab.save);
         tab.edit_entry = listed;
         tab.edit_entry.push_back(tab.del);
         tab.edit_entry.push_back(tab.save);
@@ -503,8 +534,8 @@ inline std::string PickLang(const std::string& code) {
     return it != two.end() ? it->second : std::string();
 }
 
-// M.build for one language
-inline Menu Make(const Model& model, const std::string& lang_in) {
+// M.build for one language (saved: what earlier saves left; null: nothing)
+inline Menu Make(const Model& model, const std::string& lang_in, const Saved* saved = nullptr) {
     Menu m;
     m.kv = model.kv;
     m.cont = model.cont;
@@ -524,6 +555,10 @@ inline Menu Make(const Model& model, const std::string& lang_in) {
     const std::string* info = m.Kv("INFO");
     m.info = info != nullptr ? *info
                              : "Datos de la app (" + m.Def("SOURCE", "undefined") + ", " + m.Def("STAMP", "undefined") + ")";
+    const std::string* ack = m.Kv("ACK");
+    const bool behind = saved != nullptr && saved->save_seq > 0 &&
+                        (ack == nullptr || Number(*ack) < static_cast<double>(saved->save_seq));
+    if (behind) m.info += m.Def("BEHIND", kBehind);
     std::vector<std::string> tab_names;
     if (const std::string* tabs = m.Kv("TABS")) {
         tab_names = SplitM(tabs, '|');
@@ -578,8 +613,8 @@ inline Menu Make(const Model& model, const std::string& lang_in) {
                 m.rows[parent].children.push_back(id);
                 m.SetGroup(id, m.Work(m.rows[parent].name));
             }
-            double sel = parent >= 0 ? m.SelFor(id) : m.Pick(id);
-            if (parent >= 0 && m.Kv(name + "_SEL@" + m.PathKey(id)) == nullptr) {
+            double sel = parent >= 0 && !behind ? m.SelFor(id) : m.Pick(id, behind ? saved : nullptr);
+            if (parent >= 0 && !behind && m.Kv(name + "_SEL@" + m.PathKey(id)) == nullptr) {
                 if (const std::string* plain = m.Kv(name + "_SEL")) {
                     const double v = Number(*plain);
                     if (v < static_cast<double>(m.rows[id].L.size())) sel = v;  // (no lower bound, as the AS2)
@@ -619,6 +654,35 @@ inline void Hash(std::uint64_t& h, const std::string& s) {
 
 inline int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// where a window of kVisibleRows starts: it stays while the selection is in it, else it moves just enough
+inline int FirstVisible(int first, int selected, int total) {
+    if (total <= kVisibleRows) return 0;
+    first = Clamp(first, 0, total - kVisibleRows);
+    if (selected < first) first = selected;
+    if (selected >= first + kVisibleRows) first = selected - kVisibleRows + 1;
+    return first;
+}
+
+// View::version: a hash of everything shown
+inline std::uint64_t HashView(const View& v) {
+    std::uint64_t h = 14695981039346656037ull;
+    for (const std::string& t : v.tabs) Hash(h, t);
+    Hash(h, std::to_string(v.current_tab) + (v.in_entry ? "+" : "-") + std::to_string(v.entry));
+    Hash(h, std::to_string(v.first_visible) + "/" + std::to_string(v.total_rows));
+    Hash(h, std::string(v.typing ? "t" : "-") + (v.osk_visible ? "k" : "-") + std::to_string(v.osk_focus));
+    for (const ViewRow& r : v.rows) {
+        Hash(h, r.name);
+        Hash(h, r.label);
+        Hash(h, r.value);
+        Hash(h, r.desc);
+        Hash(h, r.image);
+        Hash(h, r.icon);
+        Hash(h, std::string(r.selected ? "1" : "0") + (r.arrows ? "a" : "-"));
+    }
+    Hash(h, v.notice);
+    return h;
+}
+
 }  // namespace detail
 
 // The whole menu.txt as the menu reads it (M.build's reading of the chunks the plugin serves).
@@ -649,7 +713,9 @@ inline Model Parse(const std::string& menu_file) {
 // so every view of it is a Build from this (Make renders every value and list, which is not free).
 using Prepared = detail::Menu;
 
-inline Prepared Prepare(const Model& model, const std::string& lang) { return detail::Make(model, lang); }
+inline Prepared Prepare(const Model& model, const std::string& lang, const Saved* saved = nullptr) {
+    return detail::Make(model, lang, saved);
+}
 
 // What the panel shows for nav (out-of-range parts of nav are clamped; an entry that is not there is not opened).
 // windowed: only the kVisibleRows around the selection (first_visible settled from nav.first_visible); false: every row
@@ -699,29 +765,12 @@ inline View BuildFrom(const Prepared& base, const Nav& nav, bool windowed = true
         if (!windowed || v.total_rows <= kVisibleRows) {
             v.rows = std::move(all);
         } else {
-            // keep the window where it is while the selection is in it; else it moves just enough (one row at a time
-            // when the selection steps past an edge)
-            int first = detail::Clamp(nav.first_visible, 0, v.total_rows - kVisibleRows);
-            if (v.selected_row < first) first = v.selected_row;
-            if (v.selected_row >= first + kVisibleRows) first = v.selected_row - kVisibleRows + 1;
+            const int first = detail::FirstVisible(nav.first_visible, v.selected_row, v.total_rows);
             v.first_visible = first;
             v.rows.assign(all.begin() + first, all.begin() + first + kVisibleRows);
         }
     }
-    std::uint64_t h = 14695981039346656037ull;
-    for (const std::string& t : v.tabs) detail::Hash(h, t);
-    detail::Hash(h, std::to_string(v.current_tab) + (v.in_entry ? "+" : "-") + std::to_string(v.entry));
-    detail::Hash(h, std::to_string(v.first_visible) + "/" + std::to_string(v.total_rows));
-    for (const ViewRow& r : v.rows) {
-        detail::Hash(h, r.name);
-        detail::Hash(h, r.label);
-        detail::Hash(h, r.value);
-        detail::Hash(h, r.desc);
-        detail::Hash(h, r.image);
-        detail::Hash(h, r.selected ? "1" : "0");
-    }
-    detail::Hash(h, v.notice);
-    v.version = h;
+    v.version = detail::HashView(v);
     return v;
 }
 

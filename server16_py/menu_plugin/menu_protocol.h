@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "bridge_core.h"
+#include "menu_session.h"
 
 namespace bridge {
 
@@ -51,8 +52,8 @@ struct Files {
     virtual bool MakeDir(const std::wstring& dir) = 0;
 };
 
-struct Stadium { std::string name, title, group, letter, search, preview; };
-struct Group { std::string group, label, count; };
+using Stadium = menu_session::Stadium;  // the catalog's rows (the Rich picker reads the same ones)
+using Group = menu_session::Group;
 
 struct MenuState {
     std::vector<std::string> chunks;
@@ -190,20 +191,7 @@ inline std::string Groups(const MenuState& state) {
     return out;
 }
 
-inline char LowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
-
-// every space-separated word of query (ASCII case folded) is a substring of search
-inline bool Matches(std::string_view search, std::string_view query) {
-    std::string lowered(search);
-    for (char& c : lowered) c = LowerAscii(c);
-    for (std::string_view word : SplitView(query, ' ')) {
-        if (word.empty()) continue;
-        std::string w(word);
-        for (char& c : w) c = LowerAscii(c);
-        if (lowered.find(w) == std::string::npos) return false;
-    }
-    return true;
-}
+using menu_session::Matches;
 
 inline std::string Stadiums(std::string_view args, const MenuState& state) {
     const std::vector<std::string_view> a = SplitView(args, '|');

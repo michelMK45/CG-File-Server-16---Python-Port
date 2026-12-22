@@ -1902,6 +1902,347 @@ static void TestRichViewNoData() {
     CHECK(AskRich(f, s, r, "KEY|27") == "EXIT");
 }
 
+// --- the editing session (menu_session.h) ---------------------------------------------------------------------
+
+namespace {
+
+using menu_session::Effect;
+using menu_session::Session;
+
+menu_model::Saved SavedAt(long long seq) {
+    menu_model::Saved saved;
+    saved.seq = seq;
+    return saved;
+}
+
+// a session on a whole menu.txt, with its catalog as the bridge reads it
+Session OpenSession(const std::string& menu_file, const std::string& lang, const menu_model::Saved& saved) {
+    FakeFiles f;
+    bridge::MenuState s;
+    f.files[kMenuTxt] = menu_file;
+    Ask(f, s, "OPEN");
+    return Session(menu_model::Parse(menu_file), lang, saved, s.stadiums, s.groups);
+}
+
+const menu_model::ViewRow* Highlighted(const Session& s) {
+    for (const menu_model::ViewRow& r : s.view().rows) {
+        if (r.selected) return &r;
+    }
+    return nullptr;
+}
+
+std::string RowLine(Session& s, const std::string& name) {
+    if (!s.Select(name)) return "no row " + name;
+    const menu_model::ViewRow r = *Highlighted(s);
+    std::string line = "ROW";
+    for (const std::string& field : {r.name, r.label, r.value, r.desc, r.image})
+        line += "|" + menu_model::detail::Escape(field);
+    return line;
+}
+
+// "+ Agregar" and the stadium of that name in the picker
+bool AddStadium(Session& s, const std::string& row, const std::string& stadium) {
+    if (!s.Select(row + "ADD") || s.Advance() != Effect::Selected) return false;
+    for (int k = 0; s.Select(row + "PICK" + std::to_string(k)); ++k) {
+        if (Highlighted(s)->desc.find("\n" + stadium + "\n") == std::string::npos) continue;
+        return s.Advance() == Effect::Selected && s.view().in_entry;
+    }
+    return false;
+}
+
+std::string RunScript(Session& s, const std::string& script, menu_model::Saved& saved) {
+    std::istringstream lines(script);
+    std::string out;
+    for (std::string line; std::getline(lines, line);) {
+        const std::vector<std::string> p = menu_model::detail::Split(line, '|');
+        bool ok = true;
+        if (line[0] == '#') {
+        } else if (p[0] == "TAB") {
+            while (ok && s.view().current_tab != std::atoi(p[1].c_str())) ok = s.Tabs(1) == Effect::Changed;
+        } else if (p[0] == "SET") {
+            ok = s.Select(p[1]) && s.SetValue(std::atoi(p[2].c_str()));
+        } else if (p[0] == "OPEN") {
+            ok = s.Select("STADIUMENTRY" + p[1]) && s.Advance() == Effect::Selected && s.view().selected_row == 1;
+        } else if (p[0] == "ADD") {
+            ok = AddStadium(s, "STADIUM", p[1]);
+        } else if (p[0] == "SAVE") {
+            ok = s.Select("STADIUMSAVE") && s.Advance() == Effect::Selected && !s.view().in_entry;
+        } else if (p[0] == "REMOVE") {
+            ok = s.Select("STADIUMDEL") && s.Advance() == Effect::Selected && !s.view().in_entry;
+        } else if (p[0] == "BACK") {
+            ok = s.Back() == Effect::Cancelled;
+        } else if (p[0] == "ROW") {
+            line = RowLine(s, p[1]);
+        } else {
+            const std::string record = s.TakeRecord(saved);
+            line = "RECORD=" + record;
+        }
+        out += (ok ? line : "FAILED " + line) + "\n";
+    }
+    return out;
+}
+
+// five stadiums of two countries, no other data
+const char* const kPickMenu =
+    "SOURCE=S\nSTAMP=T\nSTYLE=rich\nTABS=STADIUM\nROWS_STADIUM=STADIUM|STADIUMPOLICE\nLIST_STADIUM=STADIUM\n"
+    "STADIUM_LIST=Camp Nou\nSTADIUMPOLICE=1|2|3\nPARENT_STADIUMPOLICE=STADIUM\nFLAGS=ARG:ar|ESP:es\n"
+    "STADIUMPICK_NONE=None\x1d"
+    "G\t*\tAll\t5\nG\tARG\tArgentina\t2\nG\tESP\tSpain\t3\n"
+    "S\tARG - A\tAlberto J Armando\tARG\tA\talberto j armando boca argentina\ta.dds\n"
+    "S\tARG - M\tMonumental\tARG\tM\tmonumental river argentina\t\n"
+    "S\tESP - B\tBalaidos\tESP\tB\tbalaidos espana spain\tb.dds\n"
+    "S\tESP - C\tCamp Nou\tESP\tC\tcamp nou espana spain\tc.dds\n"
+    "S\tESP - R\tRiazor\tESP\tR\triazor espana spain\tr.dds";
+
+}  // namespace
+
+static void TestEditGolden() {
+    const std::filesystem::path dir = GoldenDir();
+    int cases = 0;
+    for (const auto& item : std::filesystem::directory_iterator(dir)) {
+        const std::string file = item.path().filename().string();
+        const std::string suffix = ".edit.txt";
+        if (file.size() <= suffix.size() || file.compare(file.size() - suffix.size(), suffix.size(), suffix) != 0)
+            continue;
+        const std::string want = ReadBytes(item.path());
+        menu_model::Saved saved = SavedAt(std::atoi(Header(want, "SEQ").c_str()));
+        Session s = OpenSession(ReadBytes(dir / (Header(want, "MENU") + ".menu.txt")), Header(want, "LANG"), saved);
+        const std::string got = RunScript(s, want, saved);
+        ++cases;
+        if (got != want) {
+            std::istringstream a(got), b(want);
+            for (std::string la, lb; std::getline(a, la) && std::getline(b, lb);) {
+                if (la == lb) continue;
+                std::printf("edit %s:\n  got:  %s\n  want: %s\n", file.c_str(), la.c_str(), lb.c_str());
+                break;
+            }
+        }
+        CHECK(got == want);
+    }
+    CHECK(cases >= 14);
+}
+
+static void TestSessionToggleWraps() {
+    Session s = OpenSession(std::string(kNavMenu), "eng", SavedAt(0));
+    CHECK(s.view().rows.size() == 5 && s.view().rows[0].arrows && !s.view().rows[1].arrows && s.view().rows[2].arrows);
+    CHECK(s.Toggle(-1) == Effect::Changed);  // Home -> Tour (wraps): its own list
+    CHECK(s.view().rows.size() == 4 && s.view().rows[0].value == "Tour" && s.view().rows[3].label == "San Siro");
+    CHECK(s.view().selected_row == 0);
+    CHECK(s.Toggle(1) == Effect::Changed && s.view().rows.size() == 5);
+    s.Move(1);
+    const unsigned long long version = s.view().version;
+    CHECK(s.Toggle(1) == Effect::None && s.view().version == version);  // "+ Agregar": one value
+    s.Select("STADIUMENTRY1");
+    s.Advance();
+    s.Move(-1);
+    CHECK(Highlighted(s)->value == "Wembley" && !Highlighted(s)->arrows && s.Toggle(1) == Effect::None);  // locked
+}
+
+static void TestSessionNoChangeNoRecord() {
+    menu_model::Saved saved = SavedAt(3);
+    Session s = OpenSession(std::string(kNavMenu), "eng", saved);
+    CHECK(!s.changed() && s.TakeRecord(saved).empty() && saved.seq == 3 && saved.save_seq == 0);
+    s.Tabs(1);
+    s.Toggle(1);
+    CHECK(s.changed());
+    s.Toggle(1);
+    CHECK(!s.changed() && s.TakeRecord(saved).empty() && saved.seq == 3);
+}
+
+static void TestSessionBehindKeepsChoice() {
+    const std::string data = "SOURCE=S\nSTAMP=T\nTABS=T|U\nT=a|b|c\nT_SEL=0\nU=x|y\nU_SEL=0\nBEHIND= (late)\nACK=";
+    menu_model::Saved saved = SavedAt(2);
+    Session s = OpenSession(data + "2", "eng", saved);
+    s.Toggle(-1);
+    CHECK(s.TakeRecord(saved) == "CGFS16OUT|v1|3|LANG=0:eng|T=2:c|U=0:x|END");
+    CHECK(saved.seq == 3 && saved.save_seq == 3);
+    Session late = OpenSession(data + "2", "eng", saved);
+    CHECK(late.view().rows[0].value == "c" && !late.changed());
+    CHECK(late.view().rows[0].desc.find("(late)") != std::string::npos);
+    Session done = OpenSession(data + "3", "eng", saved);  // applied: the data again
+    CHECK(done.view().rows[0].value == "a" && done.view().rows[0].desc.find("(late)") == std::string::npos);
+    // the list changed meanwhile: by its text; its text gone: by its position
+    Session moved = OpenSession("TABS=T\nT=c|a\nT_SEL=1\nACK=2", "eng", saved);
+    CHECK(moved.view().rows[0].value == "c");
+    Session gone = OpenSession("TABS=T\nT=q|a|z\nT_SEL=1\nACK=2", "eng", saved);
+    CHECK(gone.view().rows[0].value == "z");
+}
+
+static void TestSessionTabDiscardsEdit() {
+    menu_model::Saved saved = SavedAt(0);
+    Session s = OpenSession(std::string(kNavMenu), "eng", saved);
+    s.Select("STADIUMENTRY1");
+    s.Advance();
+    CHECK(s.Toggle(1) == Effect::Changed && Highlighted(s)->value == "1");
+    CHECK(s.Tabs(1) == Effect::Changed && !s.view().in_entry && s.view().current_tab == 1);
+    s.Tabs(1);
+    s.Select("STADIUMENTRY1");
+    CHECK(Highlighted(s)->desc.find("STADIUMPOLICE: 3.") != std::string::npos);
+    s.Advance();
+    s.Toggle(1);
+    CHECK(s.TakeRecord(saved).empty());  // left with an edit open: not saved
+}
+
+static void TestSessionBackRestoresWindow() {
+    const std::filesystem::path dir = GoldenDir();
+    Session s = OpenSession(ReadBytes(dir / "big.menu.txt"), "eng", SavedAt(0));
+    CHECK(s.Move(12) == Effect::Moved && s.Move(12) == Effect::Moved && s.Move(12) == Effect::Moved);
+    s.Move(-3);
+    const int row = s.view().selected_row, first = s.view().first_visible;
+    CHECK(row == 33 && first > 0 && first < 33);
+    s.Advance();
+    CHECK(s.view().in_entry && s.view().selected_row == 1);
+    CHECK(s.Back() == Effect::Cancelled);
+    CHECK(s.view().selected_row == row && s.view().first_visible == first);
+    CHECK(s.Back() == Effect::Exit);
+    CHECK(s.Move(1000) == Effect::Moved && s.Move(1) == Effect::None);  // clamped
+}
+
+static void TestPickerFilters() {
+    Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
+    s.Select("STADIUMADD");
+    CHECK(s.Advance() == Effect::Selected);
+    CHECK(s.view().total_rows == 7 && s.view().selected_row == 2 && Highlighted(s)->label == "Alberto J Armando");
+    CHECK(Highlighted(s)->icon == "cgfs16/img/flag/ar.dds" && Highlighted(s)->image == "a.dds");
+    CHECK(s.view().rows[0].value == "All (5)" && s.view().rows[0].icon.empty() && s.view().rows[0].arrows);
+    s.Move(-2);
+    CHECK(s.Toggle(-1) == Effect::Changed);  // wraps to Spain, the highlight stays
+    CHECK(s.view().rows[0].value == "Spain (3)" && s.view().rows[0].icon == "cgfs16/img/flag/es.dds");
+    CHECK(s.view().total_rows == 5 && s.view().selected_row == 0);
+    s.Move(1);
+    CHECK(s.Toggle(1) == Effect::None);
+    s.Advance();
+    for (const char* c : {"N", "O", "U", " ", "c", "a"}) s.Type(c);
+    CHECK(s.view().total_rows == 3 && s.view().rows[2].label == "Camp Nou");
+    CHECK(menu_session::Matches("espana penarol", "Pe\xC3\x91" "arol") && menu_session::Matches("saint denis", "Saint-Denis"));
+    CHECK(!menu_session::Matches("espana", "francia"));
+}
+
+static void TestPickerCountries() {
+    Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
+    s.Select("STADIUMADD");
+    s.Advance();
+    s.Move(-2);
+    CHECK(s.Advance() == Effect::Selected);
+    CHECK(s.view().total_rows == 3 && s.view().rows[1].label == "Argentina" && s.view().rows[1].value == "2");
+    CHECK(s.view().rows[0].icon.empty() && s.view().rows[1].icon == "cgfs16/img/flag/ar.dds");
+    s.Move(2);
+    CHECK(s.Back() == Effect::Cancelled && s.view().rows[0].value == "All (5)" && s.view().selected_row == 0);
+    s.Advance();
+    s.Move(1);
+    CHECK(s.Advance() == Effect::Selected);  // Argentina: on its first stadium
+    CHECK(s.view().total_rows == 4 && s.view().selected_row == 2 && s.view().rows[0].value == "Argentina (2)");
+    s.Move(-2);
+    s.Advance();
+    CHECK(s.view().selected_row == 1);  // opens on the current country
+}
+
+static void TestPickerBackChain() {
+    Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
+    s.Select("STADIUMADD");
+    s.Advance();
+    s.Move(3);
+    CHECK(Highlighted(s)->label == "Camp Nou");
+    s.Advance();
+    CHECK(s.view().in_entry && s.view().rows.size() == 3 && s.view().rows[0].value == "ESP - C");  // no Quitar
+    CHECK(s.Back() == Effect::Cancelled && Highlighted(s)->label == "Camp Nou");
+    CHECK(s.Back() == Effect::Cancelled && Highlighted(s)->name == "STADIUMADD");
+    CHECK(s.Back() == Effect::Exit && !s.changed());
+}
+
+static void TestPickerTyping() {
+    Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
+    s.Select("STADIUMADD");
+    s.Advance();
+    s.Move(-1);
+    CHECK(!s.typing());
+    s.Type("x");  // not in the field
+    CHECK(s.query().empty());
+    CHECK(s.Advance() == Effect::Selected && s.typing() && s.view().typing && s.view().osk_visible);
+    s.Type("r");
+    CHECK(!s.view().osk_visible && s.query() == "r" && Highlighted(s)->value == "r");
+    s.Type("|");
+    s.Type("\n");
+    CHECK(s.query() == "r");
+    s.Type("\xC3\xB1");
+    s.Erase();
+    CHECK(s.query() == "r");  // the whole character went
+    s.Erase();
+    s.Erase();
+    CHECK(s.query().empty());
+    for (int i = 0; i < 35; ++i) s.Type("\xC3\xB1");
+    CHECK(s.query().size() == 60);  // 30 characters
+    CHECK(s.view().total_rows == 3 && s.view().rows[2].name == "STADIUMPICKNONE");
+    CHECK(s.Tabs(1) == Effect::None && s.typing());
+    CHECK(s.Back() == Effect::Cancelled && !s.typing() && s.query().size() == 60);
+    CHECK(s.view().total_rows == 3 && Highlighted(s)->name == "STADIUMSEARCH");
+}
+
+static void TestPickerOsk() {
+    Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
+    s.Select("STADIUMADD");
+    s.Advance();
+    s.Move(-1);
+    s.Advance();
+    CHECK(s.view().osk_focus == 0);
+    s.Toggle(-1);
+    CHECK(s.view().osk_focus == 9);
+    s.Toggle(1);
+    s.Move(-1);
+    CHECK(s.view().osk_focus == 30);
+    s.Move(1);
+    s.Toggle(1);
+    CHECK(s.Advance() == Effect::Selected && s.query() == "b" && s.view().osk_visible);
+    s.Type("a");
+    CHECK(!s.view().osk_visible);
+    s.Move(1);
+    CHECK(s.view().osk_visible && s.view().osk_focus == 1);  // the first arrow only shows it
+    s.Move(-1);                                               // 31
+    s.Toggle(-1);
+    s.Toggle(-1);
+    CHECK(s.view().osk_focus == menu_session::kOskDone);
+    CHECK(s.Advance() == Effect::Selected && !s.typing() && s.query() == "ba");
+    s.Advance();
+    s.Move(-1);
+    s.Toggle(-1);
+    s.Toggle(-1);
+    CHECK(s.view().osk_focus == menu_session::kOskErase);
+    s.Advance();
+    CHECK(s.query() == "b" && s.typing());
+}
+
+static void TestPickerWholeCatalog() {
+    std::string menu = "TABS=STADIUM\nROWS_STADIUM=STADIUM\nLIST_STADIUM=STADIUM\x1dG\t*\tAll\t900";
+    for (int i = 0; i < 900; ++i) {
+        const std::string n = std::to_string(i);
+        menu += "\nS\tS" + n + "\tS" + n + "\tESP\tS\ts" + n + "\t";
+    }
+    Session s = OpenSession(menu, "eng", SavedAt(0));
+    s.Advance();
+    CHECK(s.view().total_rows == 902);
+    bool sound = true;
+    for (int i = 0; i < 200; ++i) {
+        CHECK(s.Move(1) == Effect::Moved);
+        sound = sound && WindowSound(s.view(), s.view().selected_row) && s.view().rows.size() == 12;
+    }
+    CHECK(sound && Highlighted(s)->label == "S200");
+}
+
+static void TestPickerNoCatalog() {
+    Session s = OpenSession(std::string(kNavMenu), "eng", SavedAt(0));
+    s.Select("STADIUMADD");
+    CHECK(s.Advance() == Effect::Selected && s.view().total_rows == 3 && s.view().selected_row == 0);
+    CHECK(s.Advance() == Effect::None && s.Toggle(1) == Effect::None);
+    s.Move(2);
+    CHECK(s.Advance() == Effect::None);
+    CHECK(s.Back() == Effect::Cancelled && Highlighted(s)->name == "STADIUMADD");
+    // no tab at all
+    Session none = OpenSession("TABS=", "eng", SavedAt(0));
+    CHECK(!none.view().notice.empty() && none.Move(1) == Effect::None && none.Toggle(1) == Effect::None);
+    CHECK(none.Advance() == Effect::None && none.Tabs(1) == Effect::None && none.Back() == Effect::Exit);
+}
+
+
 // ---------------------------------------------------------------------------------------------------------
 // The Rich panel's document (rich_rml.h), from real views of the golden menus.
 // ---------------------------------------------------------------------------------------------------------
@@ -2071,6 +2412,19 @@ int main() {
     TestRichViewWindowInList();
     TestPreparedReuseEqualsFreshBuild();
     TestRichViewNoData();
+    TestEditGolden();
+    TestSessionToggleWraps();
+    TestSessionNoChangeNoRecord();
+    TestSessionBehindKeepsChoice();
+    TestSessionTabDiscardsEdit();
+    TestSessionBackRestoresWindow();
+    TestPickerFilters();
+    TestPickerCountries();
+    TestPickerBackChain();
+    TestPickerTyping();
+    TestPickerOsk();
+    TestPickerWholeCatalog();
+    TestPickerNoCatalog();
     TestRmlEscape();
     TestBuildDocumentShowsTabsRowsDesc();
     TestBuildDocumentNotice();
