@@ -3,8 +3,8 @@
 // Not with a WH_KEYBOARD_LL hook: Windows never calls one that lives in a process that registered raw keyboard input,
 // as FIFA does (prueba 26: hook installed, no key ever came; reproduced with a minimal program 2026-12-22: 0 of 10
 // events hooked, 5 of 5 presses polled).
-// A polled key also reaches FIFA. FIFA reports what it does with it as KEY|<code>, and the core ignores those while
-// a text key is down or was typed a moment ago (RichState::last_typed_ms).
+// rich_keyblock.h keeps the same keys from FIFA. What still gets through FIFA reports as KEY|<code>, and the core
+// ignores those while a text key is down or was typed a moment ago (RichState::last_typed_ms).
 //
 // This header: the rules, pure (tested by bridge_core_test.cpp). rich_typing.cpp: the thread and the devices.
 #pragma once

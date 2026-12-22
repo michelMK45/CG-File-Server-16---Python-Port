@@ -49,6 +49,14 @@ inline std::string Hex(rich_theme::Rgb c) {
 }
 
 // Black or white, whichever reads on `background`.
+// `amount` (0..1) of `b` over `a`: the table's stripes and heading, from the theme's own colours
+inline rich_theme::Rgb Mix(rich_theme::Rgb a, rich_theme::Rgb b, double amount) {
+    const auto mix = [amount](unsigned char x, unsigned char y) {
+        return static_cast<unsigned char>(x + (y - x) * amount + 0.5);
+    };
+    return {mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)};
+}
+
 inline rich_theme::Rgb TextOn(rich_theme::Rgb background) {
     return rich_theme::detail::Luminance(background) > 0.6 ? rich_theme::Rgb{0, 0, 0}
                                                            : rich_theme::Rgb{255, 255, 255};
@@ -169,7 +177,15 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     const int key_h = (std::max)((std::min)((rows_top + rows_h - osk_top) / key_rows, key_w * 5 / 4), 1);
     const double key_font = (std::min)(key_h * 0.6, key_w * 0.6);
     const double tab_font = (std::min)(font * 0.9, tab_h * 0.5);
-    const double row_font = (std::min)(font * 0.8, row_h * 0.6);
+    // a list's entries are a table under the tab's other rows: a separator (half a line) and a heading (one line)
+    bool table = false;
+    bool table_flags = false;  // a stadium without one keeps its place: the names line up
+    for (const menu_model::ViewRow& row : view.rows) {
+        table = table || row.entry >= 0;
+        table_flags = table_flags || (row.entry >= 0 && !row.icon.empty());
+    }
+    const int line_h = table ? (std::max)(rows_h * 2 / (2 * menu_model::kVisibleRows + 3), 1) : row_h;
+    const double row_font = (std::min)(font * 0.8, line_h * 0.6);
     const double desc_font = font * 0.7;
 
     const int cell_w = view.columns > 0 ? (std::max)((pw - 2 * pad) / view.columns, 1) : 0;
@@ -197,11 +213,21 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += ".tab.current { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
     d += "#rows { position: absolute; left: " + Px(pad) + "; top: " + Px(rows_top) + "; width: " + Px(rows_w) +
          "; height: " + Px(rows_h) + "; font-size: " + PxF(row_font) + "; overflow: hidden; }\n";
-    d += ".row { height: " + Px(row_h) + "; line-height: " + Px(row_h) +
+    d += ".row { height: " + Px(line_h) + "; line-height: " + Px(line_h) +
          "; padding: 0 0.5em; white-space: nowrap; overflow: hidden; }\n";
+    if (table) {
+        d += ".sep { height: " + Px((std::max)(line_h / 4, 1)) + "; margin-bottom: " + Px((std::max)(line_h / 4 - 2, 1)) +
+             "; border-bottom: 2px " + header + "; }\n";
+        d += ".head { background-color: " + Hex(Mix(theme.panel, theme.header, 0.25)) + "; color: " +
+             Hex(TextOn(Mix(theme.panel, theme.header, 0.25))) + "; }\n";
+        d += ".odd { background-color: " + Hex(Mix(theme.panel, theme.header, 0.08)) + "; }\n";
+        d += ".num { float: left; width: 2.5em; margin-right: 0.8em; text-align: center; }\n";
+        d += ".name { float: left; width: 88%; overflow: hidden; }\n";
+    }
     d += ".row.selected { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
-    d += ".label { float: left; width: 60%; overflow: hidden; }\n";
-    d += ".value { float: right; width: 38%; text-align: right; overflow: hidden; }\n";
+    d += ".label { float: left; width: 38%; overflow: hidden; }\n";
+    d += ".label.alone { width: 100%; }\n";
+    d += ".value { float: right; width: 60%; text-align: right; overflow: hidden; }\n";
     d += "#imagebox { position: absolute; left: " + Px(img_left) + "; top: " + Px(rows_top) + "; width: " +
          Px(img_w) + "; height: " + Px(img_h) + "; border: 2px " + header + "; }\n";
     // the box's own size (not 100%): the picture is stretched to the 16:9 box whatever the file's size
@@ -244,6 +270,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     } else if (!view.rows.empty()) {
         const menu_model::ViewRow* selected = nullptr;
         d += view.columns > 0 ? "<div id=\"grid\">" : "<div id=\"rows\">";
+        bool headed = false;
         for (const menu_model::ViewRow& row : view.rows) {
             if (row.selected && !selected) selected = &row;
             if (view.columns > 0) {
@@ -254,8 +281,24 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
                 d += EscapeRml(row.label + " (" + row.value + ")") + "</div>";
                 continue;
             }
+            if (row.entry >= 0) {
+                if (!headed) {
+                    if (&row != &view.rows.front()) d += "<div class=\"sep\"></div>";
+                    d += "<div class=\"row head\"><div class=\"num\">#</div><div class=\"name\">" +
+                         EscapeRml(view.tabs[static_cast<std::size_t>(view.current_tab)]) + "</div></div>";
+                    headed = true;
+                }
+                d += row.selected ? "<div class=\"row selected\">" : row.entry % 2 == 0 ? "<div class=\"row odd\">" : "<div class=\"row\">";
+                d += "<div class=\"num\">" + std::to_string(row.entry + 1) + "</div><div class=\"name\">";
+                if (!row.icon.empty())
+                    d += "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>";
+                else if (table_flags)
+                    d += "<div class=\"flag\"></div>";
+                d += EscapeRml(row.label) + "</div></div>";
+                continue;
+            }
             d += row.selected ? "<div class=\"row selected\">" : "<div class=\"row\">";
-            d += "<div class=\"label\">";
+            d += row.value.empty() && !row.arrows && !view.typing ? "<div class=\"label alone\">" : "<div class=\"label\">";
             if (!row.icon.empty()) d += "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>";
             d += EscapeRml(row.label) + "</div>";
             const bool arrows = row.selected && row.arrows;

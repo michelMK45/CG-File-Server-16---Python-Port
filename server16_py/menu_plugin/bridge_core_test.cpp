@@ -24,6 +24,7 @@
 #include "rich_texts.h"
 #include "rich_theme.h"
 #include "rich_tokens.h"
+#include "rich_keyblock.h"
 #include "rich_typing.h"
 
 namespace {
@@ -2211,6 +2212,41 @@ static void TestTypingPoller() {
     CHECK(!step('B', false, true, true, 6000));   // pressed before the field opened
 }
 
+static void TestKeyBlock() {
+    for (unsigned dik : {0x21u, 0x1Eu, 0x27u, 0x39u, 0x01u, 0x1Cu, 0x0Eu, 0x0Bu}) CHECK(rich_keyblock::TextScan(dik));  // F A ; space Esc Enter Back 0
+    for (unsigned dik : {0xC8u, 0xD0u, 0xCBu, 0xCDu, 0x58u, 0x3Bu, 0x0Fu, 0x2Au, 0x1Du, 0x38u})
+        CHECK(!rich_keyblock::TextScan(dik));  // arrows, F12, F1, Tab, Shift, Ctrl, Alt
+    rich_keyblock::DownFilter k;
+    CHECK(!k.Drop(0x1C, true, false) && !k.Drop(0x1C, false, true));  // FIFA saw the press: the release too
+    CHECK(k.Drop(0x21, true, true) && k.Drop(0x21, true, true) && k.Drop(0x21, false, false));  // neither
+    CHECK(!k.Drop(0x21, false, false));
+}
+
+static void TestStadiumTable() {
+    Session s = OpenSession(kPickMenu, "eng", SavedAt(0));
+    s.Select("STADIUMADD");
+    s.Advance();
+    s.Move(1);
+    s.Advance();  // Camp Nou or another: a new entry
+    const std::string name = s.view().rows[0].value;
+    s.Select("STADIUMSAVE");
+    s.Advance();
+    const menu_model::View& v = s.view();
+    int entries = 0;
+    for (const menu_model::ViewRow& row : v.rows) {
+        if (row.entry < 0) continue;
+        CHECK(row.entry == entries++);
+        CHECK(row.icon.empty() || row.label.find(" - ") == std::string::npos);
+    }
+    CHECK(entries > 0 && !v.rows.back().icon.empty());
+    const std::string d = rich_rml::BuildDocument(v, rich_theme::Default(), 2560, 1361);
+    const size_t sep = d.find("<div class=\"sep\">"), head = d.find("<div class=\"row head\">");
+    CHECK(sep != std::string::npos && head > sep && d.find("<div class=\"row head\">", head + 1) == std::string::npos);
+    CHECK(d.find("<div class=\"num\">1</div><div class=\"name\">") > head);
+    s.Advance();  // an opened entry is no table
+    CHECK(rich_rml::BuildDocument(s.view(), rich_theme::Default(), 2560, 1361).find("class=\"num\"") == std::string::npos);
+}
+
 static void TestRichHoldRepeats() {
     RichMenu m(ManyRowsMenu(64));
     m.r.last_frame_ms = 1000;
@@ -2580,10 +2616,10 @@ static void TestBuildDocumentShowsTabsRowsDesc() {
     CHECK(d0.compare(0, 5, "<rml>") == 0 && d0.find("</rml>") != std::string::npos);
     CHECK(Count(d0, "class=\"tab") == 1 && Count(d0, "class=\"tab current\"") == 1);
     CHECK(d0.find(">Estadio</div>") != std::string::npos);
-    CHECK(Count(d0, "class=\"row") == 6 && Count(d0, "class=\"row selected\"") == 1);
+    CHECK(Count(d0, "class=\"row") == 7 && Count(d0, "class=\"row selected\"") == 1);
     CHECK(d0.find("<div class=\"row selected\"><div class=\"label\">Asignar a</div><div class=\"value\">Torneo (12)</div>") !=
           std::string::npos);
-    CHECK(d0.find("<div class=\"label\">Maracanã</div><div class=\"value\"></div>") != std::string::npos);
+    CHECK(d0.find("<div class=\"num\">3</div><div class=\"name\">Maracanã</div>") != std::string::npos);
     CHECK(d0.find("id=\"desc\">A quién se asignan los estadios, como en el overlay (F12): equipo local, ronda o "
                   "torneo.<br/>Datos de la app") != std::string::npos);
     CHECK(d0.find("id=\"imagebox\"") != std::string::npos);
@@ -2595,7 +2631,7 @@ static void TestBuildDocumentShowsTabsRowsDesc() {
     const menu_model::View v3 = GoldenView("stadium", 0, 3);
     const std::string d3 = rich_rml::BuildDocument(v3, theme, 1920, 1080);
     CHECK(Count(d3, "class=\"row selected\"") == 1);
-    CHECK(d3.find("<div class=\"row selected\"><div class=\"label\">San Siro</div>") != std::string::npos);
+    CHECK(d3.find("<div class=\"row selected\"><div class=\"num\">1</div><div class=\"name\">San Siro</div>") != std::string::npos);
     CHECK(Count(d3, "id=\"image\"") == 1 && d3.find("<img id=\"image\" src=\"cgfs16/img/std/san_siro.dds\"/>") != std::string::npos);
     CHECK(d3.find("data-src") == std::string::npos);
     CHECK(Count(d3, "<img") == 1 && Count(d0, "<img") == 0);  // only the selected row's image, only when it has one
@@ -2612,7 +2648,7 @@ static void TestBuildDocumentShowsTabsRowsDesc() {
     const menu_model::View big = GoldenView("big", 0, 40, 30);
     CHECK(big.total_rows > menu_model::kVisibleRows && static_cast<int>(big.rows.size()) == menu_model::kVisibleRows);
     const std::string db = rich_rml::BuildDocument(big, theme, 1280, 720);
-    CHECK(Count(db, "class=\"row") == menu_model::kVisibleRows && Count(db, "class=\"row selected\"") == 1);
+    CHECK(Count(db, "class=\"row") == menu_model::kVisibleRows + 1 && Count(db, "class=\"row selected\"") == 1);
     CHECK(Count(db, "class=\"tab") == 2 && db.find("class=\"tab current\">Stadium</div>") != std::string::npos);
     const menu_model::View big1 = GoldenView("big", 1, 0);
     const std::string db1 = rich_rml::BuildDocument(big1, theme, 1280, 720);
@@ -2653,7 +2689,22 @@ static void TestBuildDocumentNotice() {
     CHECK(e.compare(0, 5, "<rml>") == 0 && Count(e, "class=\"row") == 0);
 }
 
-int main() {
+// the panel's document for a look in a browser: bridge_core_test.exe --dump <menu.txt> <out>
+static int DumpDocument(const char* in, const char* out) {
+    std::ifstream file(in, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    FakeFiles f;
+    bridge::MenuState st;
+    f.files[kMenuTxt] = text;
+    Ask(f, st, "OPEN");
+    Session s(menu_model::Parse(text), "spa", SavedAt(0), st.stadiums, st.groups);
+    s.Move(3);
+    std::ofstream(out, std::ios::binary) << rich_rml::BuildDocument(s.view(), rich_theme::Default(), 2000, 1063);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 4 && std::string(argv[1]) == "--dump") return DumpDocument(argv[2], argv[3]);
     TestRenderVectors();
     TestTextsFind();
     TestRenderFallsBackToEnglish();
@@ -2717,6 +2768,8 @@ int main() {
     TestRichCloseDropsChanges();
     TestTypingTakes();
     TestTypingPoller();
+    TestKeyBlock();
+    TestStadiumTable();
     TestRichHoldRepeats();
     TestCountryGrid();
     TestRichStallKeepsChanges();

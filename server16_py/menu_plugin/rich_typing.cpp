@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "rich_keyblock.h"
 #include "rich_rml_dx11.h"  // rich::Log
 #include "rich_typing.h"
 
@@ -87,6 +88,7 @@ DWORD WINAPI TypingThread(LPVOID) {
                         reading = true;
                         g_active = true;
                         poller.Reset();
+                        rich_keyblock::Block(true);
                         rich::Log("[Rich] typing on");
                     }
                     typed += Pass(poller);
@@ -102,6 +104,7 @@ DWORD WINAPI TypingThread(LPVOID) {
             }
             Sleep(kPassMs);
         }
+        rich_keyblock::Block(false);  // the last key was released: FIFA never sees its end either
         g_active = false;
     }
 }

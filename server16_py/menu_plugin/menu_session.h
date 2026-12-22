@@ -409,6 +409,14 @@ private:
             v.image = m_.ImageOf(id);
             v.arrows = Changeable(id);
             if (mode_ == Mode::List) v.entry = m_.rows[id].position;
+            if (v.entry >= 0) {  // a stadium of the list: its flag, and its name without the country it says
+                for (const Stadium& st : stadiums_) {
+                    if (st.name != v.label) continue;
+                    v.icon = Flag(st.group);
+                    if (!v.icon.empty()) v.label = st.title;
+                    break;
+                }
+            }
             return v;
         }
         const std::string n = m_.rows[m_.tabs[static_cast<std::size_t>(tab_)].entry].name;
