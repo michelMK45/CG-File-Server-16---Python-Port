@@ -56,20 +56,6 @@ inline std::string Hex(rich_theme::Rgb c) {
     return buf;
 }
 
-// Black or white, whichever reads on `background`.
-// `amount` (0..1) of `b` over `a`: the table's stripes and heading, from the theme's own colours
-inline rich_theme::Rgb Mix(rich_theme::Rgb a, rich_theme::Rgb b, double amount) {
-    const auto mix = [amount](unsigned char x, unsigned char y) {
-        return static_cast<unsigned char>(x + (y - x) * amount + 0.5);
-    };
-    return {mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)};
-}
-
-inline rich_theme::Rgb TextOn(rich_theme::Rgb background) {
-    return rich_theme::detail::Luminance(background) > 0.6 ? rich_theme::Rgb{0, 0, 0}
-                                                           : rich_theme::Rgb{255, 255, 255};
-}
-
 namespace detail {
 
 // Length of the valid UTF-8 sequence at s[i] (2..4), or 0 when it is not one (ASCII is handled by the caller).
@@ -212,11 +198,10 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     const int track_h = view.pinned > 0 ? (std::min)(shown * line_h, rows_top + rows_h - track_top) : rows_h;
     const int thumb_h = lines > shown ? (std::max)(track_h * shown / lines, (std::min)(line_h, track_h)) : 0;
 
-    const std::string header = Hex(theme.header);
-    // the tab strip and the on-screen keys: between the panel and the title, which may be the highlight itself
-    const rich_theme::Rgb band = Mix(theme.panel, theme.header, 0.25);
-    const std::string strip = Hex(band), on_strip = Hex(TextOn(band));
-    const std::string highlight = Hex(theme.highlight), on_highlight = Hex(TextOn(theme.highlight));
+    const std::string strip = Hex(theme.band), on_strip = Hex(theme.text), line = Hex(theme.line);
+    const std::string highlight = Hex(theme.highlight), on_highlight = Hex(theme.on_highlight);
+    // the picture's side (and the on-screen keys'), from the tab strip to the description
+    const int side_left = img_left - (std::max)(pad / 8, 1);
 
     std::string d;
     d.reserve(6144);
@@ -245,10 +230,9 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
          "; padding: 0 0.5em; white-space: nowrap; overflow: hidden; }\n";
     if (table) {
         d += ".sep { height: " + Px(sep_h) + "; margin-bottom: " + Px(sep_gap) +
-             "; border-bottom: 2px " + header + "; }\n";
-        d += ".head { background-color: " + Hex(Mix(theme.panel, theme.header, 0.25)) + "; color: " +
-             Hex(TextOn(Mix(theme.panel, theme.header, 0.25))) + "; }\n";
-        d += ".odd { background-color: " + Hex(Mix(theme.panel, theme.header, 0.08)) + "; }\n";
+             "; border-bottom: 2px " + line + "; }\n";
+        d += ".head { background-color: " + strip + "; color: " + on_strip + "; }\n";
+        d += ".odd { background-color: " + Hex(theme.stripe) + "; }\n";
         d += ".num { float: left; width: 2.5em; margin-right: 0.8em; text-align: center; }\n";
         d += ".name { float: left; width: 88%; overflow: hidden; }\n";
     }
@@ -257,8 +241,11 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += ".label.alone { width: 100%; }\n";
     d += ".value { float: right; width: 60%; text-align: right; overflow: hidden; }\n";
     d += ".prev { padding: 0 0.7em 0 1.2em; }\n.next { padding: 0 0.5em 0 0.7em; }\n";  // wide enough for the mouse
+    d += "#side { position: absolute; left: " + Px(side_left) + "; top: " + Px(tab_h) + "; width: " +
+         Px((std::max)(pw - side_left, 1)) + "; height: " + Px((std::max)(desc_top - pad / 2 - tab_h, 1)) +
+         "; background-color: " + Hex(theme.card) + "; }\n";
     d += "#imagebox { position: absolute; left: " + Px(img_left) + "; top: " + Px(rows_top) + "; width: " +
-         Px(img_w) + "; height: " + Px(img_h) + "; border: 2px " + header + "; }\n";
+         Px(img_w) + "; height: " + Px(img_h) + "; border: 2px " + line + "; }\n";
     // the box's own size (not 100%): the picture is stretched to the 16:9 box whatever the file's size
     d += "#image { display: block; width: " + Px(img_w) + "; height: " + Px(img_h) + "; }\n";
     d += "#desc { position: absolute; left: " + Px(pad) + "; top: " + Px(desc_top) + "; width: " +
@@ -304,6 +291,7 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
         d += "<div id=\"notice\">" + EscapeRml(view.notice) + "</div>\n";
     } else if (!view.rows.empty()) {
         const menu_model::ViewRow* selected = nullptr;
+        if (view.columns == 0) d += "<div id=\"side\"></div>\n";
         d += view.columns > 0 ? "<div id=\"grid\">" : "<div id=\"rows\">";
         bool headed = false;
         for (const menu_model::ViewRow& row : view.rows) {

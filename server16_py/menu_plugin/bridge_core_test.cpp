@@ -1310,7 +1310,7 @@ static void TestThemeFromPixelsBgra() {
     CHECK(t.sampled);
     CHECK(SameRgb(t.header, {0x1B, 0x3B, 0x6F}));
     CHECK(SameRgb(t.panel, {0x0E, 0x1A, 0x2B}));
-    CHECK(SameRgb(t.text, {0xFF, 0xFF, 0xFF}));                      // dark panel -> white text
+    CHECK(SameRgb(t.text, {0xF0, 0xF2, 0xF8}));                      // dark panel -> light text
     CHECK(SameRgb(t.highlight, {0x1B, 0x3B, 0x6F}));                 // the title bar's colour
     const rich_theme::Theme s = rich_theme::FromPixels(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, header, panel);
     CHECK(s.sampled && SameRgb(s.header, {0x1B, 0x3B, 0x6F}));
@@ -1323,7 +1323,7 @@ static void TestThemeFromPixelsRgbaLightPanel() {
     CHECK(t.sampled);
     CHECK(SameRgb(t.header, {0x1B, 0x3B, 0x6F}));
     CHECK(SameRgb(t.panel, {0xEE, 0xEE, 0xEE}));
-    CHECK(SameRgb(t.text, {0x00, 0x00, 0x00}));                      // light panel -> black text
+    CHECK(SameRgb(t.text, {0x19, 0x1D, 0x2A}));                      // light panel -> dark text
     CHECK(rich_theme::FromPixels(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, header, panel).sampled);
 }
 
@@ -1336,7 +1336,7 @@ static void TestThemeFromPixelUnknownFormat() {
     CHECK(SameRgb(t.header, d.header) && SameRgb(t.panel, d.panel) && SameRgb(t.text, d.text) &&
           SameRgb(t.highlight, d.highlight));
     CHECK(SameRgb(d.header, {0x05, 0x04, 0x02}) && SameRgb(d.panel, {0xDD, 0xDD, 0xDD}) &&
-          SameRgb(d.text, {0x00, 0x00, 0x00}) && SameRgb(d.highlight, {0x34, 0x41, 0x5A}));
+          SameRgb(d.text, {0x19, 0x1D, 0x2A}) && SameRgb(d.highlight, {0x34, 0x41, 0x5A}));
 }
 
 // The rule of EWCM's Rich UI: the title bar's colour, replaced when it would not read on the panel.
@@ -1352,6 +1352,35 @@ static void TestHighlightFollowsTheTheme() {
         const rich_theme::Rgb h = rich_theme::Highlight(c, c);
         CHECK(std::abs(h.r - c.r) >= 32 || std::abs(h.g - c.g) >= 32 || std::abs(h.b - c.b) >= 32);
     }
+}
+
+// The rest of the palette, against EWCM's own screen in the purple theme (title #6C3FCD, lists #DED3F1).
+static void TestPaletteOfThePurpleTheme() {
+    const rich_theme::Theme t = rich_theme::Palette({0x6C, 0x3F, 0xCD}, {0xDE, 0xD3, 0xF1});
+    CHECK(SameRgb(t.highlight, {0x6C, 0x3F, 0xCD}) && SameRgb(t.on_highlight, {0xFF, 0xFF, 0xFF}));
+    CHECK(SameRgb(t.panel, {0xDE, 0xD3, 0xF1}) && SameRgb(t.text, {0x19, 0x1D, 0x2A}));
+    CHECK(SameRgb(t.stripe, {0xE5, 0xDC, 0xF4}));  // 20 % white
+    CHECK(SameRgb(t.card, {0xF0, 0xEC, 0xF9}));    // 56 % white: its right-hand side
+    CHECK(SameRgb(t.band, {0xC2, 0xAE, 0xE8}));    // 25 % title
+    // dark panels: stripes a little lighter, the card darker; a black one is replaced
+    const rich_theme::Theme d = rich_theme::Palette({0xD4, 0xAF, 0x37}, {0x20, 0x28, 0x3C});
+    CHECK(SameRgb(d.on_highlight, {0x1C, 0x20, 0x2E}) && SameRgb(d.text, {0xF0, 0xF2, 0xF8}));
+    CHECK(SameRgb(d.stripe, {0x2B, 0x33, 0x46}) && SameRgb(d.card, {0x19, 0x1F, 0x2F}));
+    CHECK(SameRgb(rich_theme::Palette({0xD4, 0xAF, 0x37}, {0x02, 0x02, 0x02}).panel, {0x1B, 0x20, 0x2C}));
+}
+
+// The panel's colour is the one most of its texels have: FIFA's rows (its selected one, their text) can be on it.
+static void TestPanelColourIsTheCommonOne() {
+    std::vector<unsigned char> px;
+    const auto add = [&px](int n, unsigned char r, unsigned char g, unsigned char b) {
+        for (int i = 0; i < n; ++i) px.insert(px.end(), {r, g, b, 0xFF});
+    };
+    add(40, 0x70, 0x41, 0xD3);  // the selected row, all of one colour and read first
+    for (unsigned char i = 0; i < 60; ++i) add(1, 0xDC + i % 4, 0xD2 + i % 3, 0xF0 + i % 2);  // the panel, a bit see-through
+    add(10, 0x00, 0x00, 0x00);
+    const unsigned char* p = rich_theme::Common(px.data(), px.size() / 4);
+    CHECK(p[0] >= 0xDC && p[0] <= 0xDF && p[1] >= 0xD2 && p[1] <= 0xD4 && p[2] >= 0xF0);
+    CHECK(rich_theme::Common(px.data(), 1) == px.data());
 }
 
 static void TestStyleOfMenuText() {
@@ -2886,7 +2915,7 @@ static void TestBuildDocumentShowsTabsRowsDesc() {
     CHECK(d0.find("id=\"imagebox\"") != std::string::npos);
     CHECK(d0.find("id=\"image\"") == std::string::npos);  // the selected row has no image
     CHECK(d0.find("id=\"notice\"") == std::string::npos);
-    CHECK(d0.find(rich_rml::Hex(theme.header)) != std::string::npos);
+    CHECK(d0.find(rich_rml::Hex(theme.line)) != std::string::npos);
     CHECK(d0.find(rich_rml::Hex(theme.highlight)) != std::string::npos);
 
     const menu_model::View v3 = GoldenView("stadium", 0, 3);
@@ -3063,6 +3092,8 @@ int main(int argc, char** argv) {
     TestImageRelativePath();
     TestThemeFromPixelsBgra();
     TestThemeFromPixelsRgbaLightPanel();
+    TestPaletteOfThePurpleTheme();
+    TestPanelColourIsTheCommonOne();
     TestHighlightFollowsTheTheme();
     TestThemeFromPixelUnknownFormat();
     TestStyleOfMenuText();

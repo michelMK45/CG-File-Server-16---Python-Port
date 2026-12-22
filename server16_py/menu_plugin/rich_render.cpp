@@ -16,7 +16,7 @@
 //     (no RmlUi Update/Render, no state swap).
 //   - The view: SyncShared copies RichState::view (built on FIFA's Apt thread by rich_core, never here) only
 //     while RichShouldDraw holds and only when view_version changed since the last copy.
-//   - Drawing frames: once per open, rich_theme::kSampleDelayMs after the first one, two backbuffer texels are
+//   - Drawing frames: once per open, rich_theme::kSampleDelayMs after the first one, a few backbuffer texels are
 //     sampled for the theme (until then: the last open's colours); the document
 //     (rich_rml::BuildDocument: tab strip, rows, image box, description) is rebuilt only when the copied view's
 //     version, the theme or the backbuffer size changed; Update + Render run inside the plugin's own
@@ -62,9 +62,11 @@ namespace {
 using PresentFn = HRESULT(WINAPI*)(IDXGISwapChain*, UINT, UINT);
 constexpr int kPresentSlot = 8;
 
-// Theme texels in FIFA's 1280x720 units: its title bar, left of the title, and the middle of its base panel (which the
-// host hides only after `themed`).
-constexpr double kHeaderX = 200, kHeaderY = 73, kPanelX = 640, kPanelY = 348;
+// Theme texels in FIFA's 1280x720 units: its title bar, left of the title, and a grid over its base panel (which the
+// host hides only after `themed`), whose rows may show on it (rich_theme::Common).
+constexpr double kHeaderX = 200, kHeaderY = 73;
+constexpr int kPanelCols = 16, kPanelRows = 24;
+constexpr double kPanelX = 165, kPanelY = 107, kPanelStepX = 62, kPanelStepY = 21;
 // FIFA may still be fading the R3 screen in at the first drawn frame: the theme is sampled once more after this.
 
 // ---- shared with the host ---------------------------------------------------------------------------------
@@ -456,15 +458,16 @@ const char* InitRml(IDXGISwapChain* sc, HRESULT* hr) {
 
 // ---- drawing ------------------------------------------------------------------------------------------------
 
-// Two texels (header, panel) copied through a 2x1 staging texture; formats FromPixels cannot read, and
+// The texels (header, panel grid) copied through a one-line staging texture; formats FromPixels cannot read, and
 // multisampled backbuffers, keep Default().
 HRESULT SampleTheme(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* bb, const D3D11_TEXTURE2D_DESC& d) {
-    unsigned char px[8] = {};
+    constexpr int kTexels = 1 + kPanelCols * kPanelRows;
+    unsigned char px[kTexels * 4] = {};
     const DXGI_FORMAT fmt = d.Format;
     const bool readable = d.SampleDesc.Count == 1 && rich_theme::FromPixels(fmt, px, px + 4).sampled;
     if (readable) {
         D3D11_TEXTURE2D_DESC sd = {};
-        sd.Width = 2;
+        sd.Width = kTexels;
         sd.Height = 1;
         sd.MipLevels = 1;
         sd.ArraySize = 1;
@@ -486,16 +489,19 @@ HRESULT SampleTheme(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D
             b.back = 1;
             return b;
         };
-        const D3D11_BOX header = box(kHeaderX, kHeaderY), panel = box(kPanelX, kPanelY);
+        const D3D11_BOX header = box(kHeaderX, kHeaderY);
         ctx->CopySubresourceRegion(staging.p, 0, 0, 0, 0, bb, 0, &header);
-        ctx->CopySubresourceRegion(staging.p, 0, 1, 0, 0, bb, 0, &panel);
+        for (int i = 0; i < kPanelCols * kPanelRows; ++i) {
+            const D3D11_BOX panel = box(kPanelX + i % kPanelCols * kPanelStepX, kPanelY + i / kPanelCols * kPanelStepY);
+            ctx->CopySubresourceRegion(staging.p, 0, 1 + i, 0, 0, bb, 0, &panel);
+        }
         D3D11_MAPPED_SUBRESOURCE m = {};
         hr = ctx->Map(staging.p, 0, D3D11_MAP_READ, 0, &m);
         if (FAILED(hr)) return hr;
         std::memcpy(px, m.pData, sizeof(px));
         ctx->Unmap(staging.p, 0);
     }
-    g_theme = rich_theme::FromPixels(fmt, px, px + 4);
+    g_theme = rich_theme::FromPixels(fmt, px, rich_theme::Common(px + 4, kTexels - 1));
     Log("[Rich] theme fmt=%d header=%s panel=%s sampled=%d", static_cast<int>(fmt),
         rich_rml::Hex(g_theme.header).c_str(), rich_rml::Hex(g_theme.panel).c_str(), g_theme.sampled ? 1 : 0);
     g_theme_dirty = true;  // the document's colours follow the theme
