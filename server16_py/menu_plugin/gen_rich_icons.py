@@ -1,5 +1,5 @@
-"""Generates rich_icons.h: the controller buttons the Rich menu shows, from resources/buttons/gamepad (the F12 menu's
-own), as RGBA pixels inside the plugin (the .asi is copied alone).
+"""Generates rich_icons.h: the pictures the Rich menu shows from inside the plugin: the controller buttons of
+resources/buttons/gamepad (the F12 menu's own) and the one of the 'Server 16 is not running' notice, as RGBA pixels inside the plugin (the .asi is copied alone).
 
     python server16_py/menu_plugin/gen_rich_icons.py      # rewrites rich_icons.h next to this file
 
@@ -13,7 +13,11 @@ from PIL import Image
 
 _HERE = Path(__file__).resolve().parent
 HEADER_PATH = _HERE / "rich_icons.h"
-ICONS = ("lb", "rb")
+ICONS = {  # the document's <img src> -> file under resources
+    "button/lb": "buttons/gamepad/lb.png",
+    "button/rb": "buttons/gamepad/rb.png",
+    "icon/disconnected": "disconnected.png",
+}
 
 
 def generate() -> str:
@@ -21,14 +25,15 @@ def generate() -> str:
     out += ["struct Icon {", "    const char* source;  // the document's <img src>", "    int width, height;",
             "    const unsigned char* rgba;  // straight alpha", "};", ""]
     table = []
-    for name in ICONS:
-        with Image.open(_HERE.parent.parent / "resources" / "buttons" / "gamepad" / f"{name}.png") as image:
+    for source, file in ICONS.items():
+        name = source.rpartition("/")[2]
+        with Image.open(_HERE.parent.parent / "resources" / file) as image:
             rgba = image.convert("RGBA")
         data = rgba.tobytes()
         out.append(f"inline constexpr unsigned char k_{name}[] = {{")
         out += ["    " + ",".join(str(b) for b in data[i:i + 32]) + "," for i in range(0, len(data), 32)]
         out += ["};", ""]
-        table.append(f'    {{"button/{name}", {rgba.width}, {rgba.height}, k_{name}}},')
+        table.append(f'    {{"{source}", {rgba.width}, {rgba.height}, k_{name}}},')
     out += ["inline constexpr Icon kIcons[] = {", *table, "};", "", "}  // namespace rich_icons", ""]
     return "\n".join(out)
 

@@ -267,8 +267,10 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += ".key.focus { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
     d += "#track, #thumb { position: absolute; width: " + Px(bar_w) + "; }\n#track { background-color: " + strip +
          "; }\n#thumb { background-color: " + highlight + "; }\n";
-    d += "#notice { position: absolute; left: " + Px(pad) + "; top: " + Px(ph * 2 / 5) + "; width: " +
+    d += "#notice { position: absolute; left: " + Px(pad) + "; top: " + Px(ph * 3 / 10) + "; width: " +
          Px((std::max)(pw - 2 * pad, 1)) + "; text-align: center; }\n";
+    d += "#notice div { margin-top: " + Px(ph / 20) + "; }\n#notice img { width: " + Px(ph / 4) + "; height: " + Px(ph / 4) +
+         "; }\n";
     d += "</style>\n</head>\n<body id=\"panel\">\n";
 
     const auto hint = [&view](const char* button, const char* arrow) {  // both can be clicked
@@ -288,7 +290,9 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += "</div>\n";
 
     if (!view.notice.empty()) {
-        d += "<div id=\"notice\">" + EscapeRml(view.notice) + "</div>\n";
+        d += "<div id=\"notice\">" + EscapeRml(view.notice);
+        if (!view.notice_icon.empty()) d += "<div><img src=\"" + EscapeRml(view.notice_icon) + "\"/></div>";
+        d += "</div>\n";
     } else if (!view.rows.empty()) {
         const menu_model::ViewRow* selected = nullptr;
         if (view.columns == 0) d += "<div id=\"side\"></div>\n";
