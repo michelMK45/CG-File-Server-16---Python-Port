@@ -157,7 +157,9 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     const int rows_w = (std::max)((pw - 3 * pad) * 2 / 3, 1);
     const int img_left = pad + rows_w + pad;
     const int img_w = (std::max)(pw - img_left - pad, 1);
-    const int img_h = (std::max)((std::min)(img_w * 9 / 16, rows_h), 1);
+    // with the on-screen keyboard under it the picture leaves it 2/5 of the height (ultrawide: a wide picture box)
+    const int img_max = view.osk_visible ? rows_h * 3 / 5 - pad : rows_h;
+    const int img_h = (std::max)((std::min)(img_w * 9 / 16, img_max), 1);
     const int desc_top = rows_top + rows_h + pad;
     const int desc_h = (std::max)(ph - desc_top - pad, 1);
     // the on-screen keyboard: under the image box

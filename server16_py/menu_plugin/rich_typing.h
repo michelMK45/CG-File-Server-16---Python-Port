@@ -36,18 +36,35 @@ public:
             held_.erase(vk);
             return down_.erase(vk) != 0;
         }
-        if (held_.count(vk) != 0 || !Takes(vk, ctrl, alt, win)) return false;
+        if (draining_) return down_.count(vk) != 0;
+        if (held_.count(vk) != 0) return false;
+        if (down_.count(vk) == 0 && !Takes(vk, ctrl, alt, win)) {
+            held_.insert(vk);  // went to FIFA (Ctrl+V): so do its repeats, whatever modifier is released first
+            return false;
+        }
         down_.insert(vk);
         *typed = true;
         return true;
     }
 
+    // the field closed: no new keys, only the rest (repeats, key-up) of the ones already eaten
+    void Drain(bool on) { draining_ = on; }
+    bool Idle() const { return down_.empty(); }
+
 private:
+    bool draining_ = false;
     std::set<unsigned> held_, down_;
 };
 
 // the hook exists while the field takes text (bridge::RichWantsTyping) and FIFA is the window in front
 inline bool HookNeeded(bool wants, bool foreground) { return wants && foreground; }
+
+// the field closed with a key still down (a held Esc or Enter): the hook stays to eat its repeats, which FIFA would
+// take for a new press, until it is released; at most kDrainMs after the last eaten event (a key-up can get lost)
+constexpr unsigned long long kDrainMs = 2000;
+inline bool DrainNeeded(bool idle, bool foreground, unsigned long long last_eaten_ms, unsigned long long now_ms) {
+    return !idle && foreground && now_ms - last_eaten_ms < kDrainMs;
+}
 
 // wants: bridge::RichWantsTyping now; typed: applies one key (both called on the typing thread, never in the hook)
 bool Start(std::function<bool()> wants, std::function<void(const bridge::TypedKey&)> typed);

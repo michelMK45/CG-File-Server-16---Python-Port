@@ -66,6 +66,7 @@ namespace bridge {
 constexpr const char* kRichProtocol = "rich-1";
 constexpr unsigned long long kRichTickTimeoutMs = 2000;  // the host ticks every ~500 ms; silence = menu gone
 constexpr unsigned long long kRichTypedEchoMs = 150;     // a typed key FIFA may still report as a menu key
+constexpr unsigned long long kRichChangedTimeoutMs = 2000;  // the same with unsaved changes: a disk hitch must not lose them
 constexpr unsigned long long kRichFrameTimeoutMs = 500;  // FIFA presents every ~16 ms; silence = hook not reached
 
 struct RichState {
@@ -100,8 +101,9 @@ struct TypedKey {
 };
 
 // The renderer is ready but its hook has not run for kRichFrameTimeoutMs: nothing would be drawn.
-inline bool RichFramesStale(const RichState& rich, unsigned long long now_ms) {
-    return rich.renderer_ready && now_ms > rich.last_frame_ms && now_ms - rich.last_frame_ms > kRichFrameTimeoutMs;
+inline bool RichFramesStale(const RichState& rich, unsigned long long now_ms,
+                            unsigned long long timeout_ms = kRichFrameTimeoutMs) {
+    return rich.renderer_ready && now_ms > rich.last_frame_ms && now_ms - rich.last_frame_ms > timeout_ms;
 }
 
 // The renderer draws only once the host has ticked (shown) and while it keeps ticking.
@@ -342,7 +344,9 @@ inline std::string AnswerRich(std::string_view request, const MenuState& menu, R
     const std::string_view sub = args.substr(0, args.find('|'));
     if (sub == "open") return rich_detail::Open(args, menu, rich, now_ms);
     if (sub == "tick") {
-        if (!rich.open || rich.failed || RichFramesStale(rich, now_ms)) {
+        const bool changed = rich.session && rich.session->changed();
+        if (!rich.open || rich.failed ||
+            RichFramesStale(rich, now_ms, changed ? kRichChangedTimeoutMs : kRichFrameTimeoutMs)) {
             rich_detail::Drop(rich, "the panel is not drawn any more");
             return "OFF";
         }

@@ -28,6 +28,7 @@ HANDLE g_wake = nullptr;
 HHOOK g_hook = nullptr;              // typing thread only, as everything below
 rich_typing::KeyFilter g_filter;
 std::vector<RawKey> g_queue;
+unsigned long long g_last_eaten_ms = 0;
 
 bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
@@ -42,7 +43,10 @@ LRESULT CALLBACK HookProc(int code, WPARAM wparam, LPARAM lparam) {
             g_queue.push_back({k.vkCode, k.scanCode, Down(VK_SHIFT), ctrl && alt, (GetKeyState(VK_CAPITAL) & 1) != 0});
             PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0);
         }
-        if (eat) return 1;
+        if (eat) {
+            g_last_eaten_ms = GetTickCount64();
+            return 1;
+        }
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
@@ -113,15 +117,19 @@ DWORD WINAPI TypingThread(LPVOID) {
     PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);  // makes this thread's message queue
     for (;;) {
         WaitForSingleObject(g_wake, INFINITE);
-        for (bool wants = true; wants;) {
+        for (;;) {
+            bool wants = false;
             try {
                 Apply();
                 wants = g_wants();
             } catch (...) {
-                wants = false;
             }
-            SetHook(rich_typing::HookNeeded(wants, FifaInFront()), wants);
-            if (!wants) break;
+            const bool front = FifaInFront();
+            const bool drain =
+                !wants && g_hook && rich_typing::DrainNeeded(g_filter.Idle(), front, g_last_eaten_ms, GetTickCount64());
+            g_filter.Drain(!wants);
+            SetHook(rich_typing::HookNeeded(wants, front) || drain, wants);
+            if (!wants && !drain) break;
             MsgWaitForMultipleObjects(0, nullptr, FALSE, kCheckMs, QS_ALLINPUT);
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             }

@@ -2202,6 +2202,41 @@ static void TestTypingKeyUpFollowsKeyDown() {
     CHECK(!k.Event(0x26, true, false, false, false, &typed) && !typed);
 }
 
+static void TestTypingDrainsHeldKeys() {
+    // Esc closed the field and is still down: its repeats and its key-up are not a new Esc for FIFA
+    rich_typing::KeyFilter k;
+    bool typed = false;
+    CHECK(k.Event(0x1B, true, false, false, false, &typed) && typed && !k.Idle());
+    k.Drain(true);
+    CHECK(k.Event(0x1B, true, false, false, false, &typed) && !typed);
+    CHECK(!k.Event('A', true, false, false, false, &typed) && !typed);  // a new key is FIFA's
+    CHECK(k.Event(0x1B, false, false, false, false, &typed) && k.Idle());
+    CHECK(!k.Event(0x1B, true, false, false, false, &typed) && !typed);
+    CHECK(rich_typing::DrainNeeded(false, true, 1000, 1000 + rich_typing::kDrainMs - 1));
+    CHECK(!rich_typing::DrainNeeded(true, true, 1000, 1001));                               // nothing held
+    CHECK(!rich_typing::DrainNeeded(false, false, 1000, 1001));                             // FIFA not in front
+    CHECK(!rich_typing::DrainNeeded(false, true, 1000, 1000 + rich_typing::kDrainMs));      // a lost key-up
+    // Ctrl+V went to FIFA; Ctrl released first, V repeats: still FIFA's, its key-up too
+    rich_typing::KeyFilter v;
+    CHECK(!v.Event('V', true, true, false, false, &typed));
+    CHECK(!v.Event('V', true, false, false, false, &typed) && !typed);
+    CHECK(!v.Event('V', false, false, false, false, &typed));
+}
+
+static void TestRichStallKeepsChanges() {
+    RichMenu m(kNavMenu);
+    const auto tick = [&](unsigned long long now) { return AskRich(m.f, m.s, m.r, "RICH|tick", now); };
+    m.r.last_frame_ms = 1000;
+    m.Open("0", 1000);
+    m.Key(101, 1000);
+    m.Key(39, 1000);
+    CHECK(tick(1000 + bridge::kRichFrameTimeoutMs + 200) == "OK" && m.r.session->changed());  // a hitch
+    CHECK(tick(1000 + bridge::kRichChangedTimeoutMs + 1) == "OFF" && !m.r.session);
+    m.r.last_frame_ms = 9000;
+    m.Open("0", 9000);
+    CHECK(tick(9000 + bridge::kRichFrameTimeoutMs + 200) == "OFF");  // nothing to lose: the native rows at once
+}
+
 static void TestTypingLifetime() {
     CHECK(rich_typing::HookNeeded(true, true));
     CHECK(!rich_typing::HookNeeded(true, false) && !rich_typing::HookNeeded(false, true));
@@ -2236,7 +2271,7 @@ static void TestBuildDocumentEditing() {
     CHECK(typed.find("<div class=\"value\">&lt;b|</div>") != std::string::npos && count(typed, "<div class=\"key") == 0);
     // the keys stay inside the panel
     s.Move(1);
-    const int sizes[][2] = {{1280, 720}, {2560, 1440}, {2560, 1361}, {1024, 768}};
+    const int sizes[][2] = {{1280, 720}, {2560, 1440}, {2560, 1361}, {1024, 768}, {2560, 1080}, {3440, 1440}, {5120, 1440}};
     for (const auto& size : sizes) {
         const std::string d = rich_rml::BuildDocument(s.view(), theme, size[0], size[1]);
         const rich_rml::Rect p = rich_rml::PanelRect(size[0], size[1]);
@@ -2244,6 +2279,8 @@ static void TestBuildDocumentEditing() {
         const size_t last = d.rfind("<div class=\"key");
         left = std::atoi(d.c_str() + d.find("left: ", last) + 6);
         top = std::atoi(d.c_str() + d.find("top: ", last) + 5);
+        const int key_h = std::atoi(d.c_str() + d.find("; height: ", d.find(".key {")) + 10);
+        CHECK(key_h >= (p.bottom - p.top) / 30);  // readable, ultrawide included
         CHECK(left > 0 && left < p.right - p.left && top > 0 && top < (p.bottom - p.top) * 3 / 4);
     }
 }
@@ -2650,6 +2687,8 @@ int main() {
     TestRichCloseDropsChanges();
     TestTypingTakes();
     TestTypingKeyUpFollowsKeyDown();
+    TestTypingDrainsHeldKeys();
+    TestRichStallKeepsChanges();
     TestTypingLifetime();
     TestThemeKeptUntilSample();
     TestBuildDocumentEditing();
