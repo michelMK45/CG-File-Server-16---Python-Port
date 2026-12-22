@@ -5262,7 +5262,7 @@ class UIMixin:
         self._setup_progress_label.pack(side="left", padx=(8, 0))
         btn_row = tk.Frame(footer, bg=self.card)
         btn_row.pack(fill="x")
-        ttk.Button(btn_row, text=self.tr("button.refresh"), command=self.refresh_setup_tab).pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ttk.Button(btn_row, text=self.tr("button.refresh"), command=self._refresh_setup_clicked).pack(side="left", fill="x", expand=True, padx=(0, 6))
         self._run_setup_btn = ttk.Button(btn_row, text=self.tr("button.run_setup"), command=self._run_setup)
         self._run_setup_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self._regen_bh_btn = ttk.Button(btn_row, text=self.tr("button.regen_bh"), command=self._run_regen_bh, state="disabled")
@@ -5333,10 +5333,17 @@ class UIMixin:
             ).pack(side="left")
             dot = tk.Label(row, text="○", bg=self.card, fg=self.muted, font=("Bahnschrift", 11), width=2)
             dot.pack(side="left")
-            tk.Label(row, text=self.tr(label_key), bg=self.card, fg=self.fg, font=("Bahnschrift", 10), anchor="w").pack(side="left", fill="x", expand=True)
+            # packed before the name: a long name is what gets cut, never the status
             status_lbl = tk.Label(row, text=self.tr("setup.status.not_applicable"), bg=self.card, fg=self.muted, font=("Bahnschrift", 9), anchor="e")
             status_lbl.pack(side="right", padx=(4, 4))
+            tk.Label(row, text=self.tr(label_key), bg=self.card, fg=self.fg, font=("Bahnschrift", 10), anchor="w").pack(side="left", fill="x", expand=True)
             self._setup_status_vars[item_key] = (dot, status_lbl)
+
+        def hint(parent: tk.Frame, label_key: str) -> None:
+            tk.Label(
+                parent, text=self.tr(label_key), bg=self.card, fg=self.muted,
+                font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
+            ).pack(fill="x", pady=(4, 0))
 
         # Left column: prerequisites + everything with an install checkbox (FSW
         # sources, the two optional extras). Right column: status-only info (user
@@ -5361,24 +5368,24 @@ class UIMixin:
         source_row(left_col, "setup.item.fsw_scoreboard", "fsw_scoreboard")
         source_row(left_col, "setup.item.fsw_tvlogo", "fsw_tvlogo")
 
-        # The CGFS16 menu inside FIFA 16's own UI (R3 on the match hub), from the bundled package
-        # resources/ingame/mod (ingame_menu_install.py), and the plugin that draws it. Run Setup installs or updates both; the button
-        # below removes it (and puts back the game files it changed).
-        section(left_col, "setup.section.ingame_menu")
+        # Our FIFA Plugin Loader plugins, all copied from bin/ to <game>/plugins/ by Run Setup.
+        section(left_col, "setup.section.server_plugins")
+        hint(left_col, "setup.hint.server_plugins")
+        # SERVER16_Menu.asi and the R3 screen it draws on (resources/ingame/mod, ingame_menu_install.py).
+        # The button removes both and puts back the game files the screen changed.
         source_row(left_col, "setup.item.ingame_menu", "ingame_menu")
         _ingame_row = tk.Frame(left_col, bg=self.card)
-        _ingame_row.pack(fill="x", pady=(2, 0))
+        _ingame_row.pack(fill="x", pady=(2, 6))
         self._uninstall_ingame_menu_btn = ttk.Button(
             _ingame_row, text=self.tr("button.uninstall_ingame_menu"), command=self._uninstall_ingame_menu,
             state="disabled",
         )
         self._uninstall_ingame_menu_btn.pack(side="left")
-        # A FIFA UI theme (FIP's theme switcher) replaces kickoffhub.big and the nav flows the menu
-        # hooks into, so the R3 entry disappears; the safe order is uninstall menu -> theme -> menu.
-        tk.Label(
-            left_col, text=self.tr("setup.hint.ingame_menu_theme"), bg=self.card, fg=self.gold,
-            font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
-        ).pack(fill="x", pady=(4, 0))
+        # SERVER16_Ropes.asi (net_ropes.py): hides the goal-net ropes per stadium (6th net value).
+        # Optional, so unchecked.
+        source_row(left_col, "setup.item.ropes_plugin", "ropes_plugin")
+        self._setup_install_vars["ropes_plugin"].set(False)
+        hint(left_col, "setup.hint.ropes_plugin")
 
         # SERVER 16 Safe Loading (safe_loading.py): FIFA's Play Match greyed while the stadium copies. Its own
         # hook in the same KickOffHub as the menu's R3, installed apart (works with or without the menu).
@@ -5392,20 +5399,7 @@ class UIMixin:
             state="disabled",
         )
         self._uninstall_safe_loading_btn.pack(side="left")
-        tk.Label(
-            left_col, text=self.tr("setup.hint.safe_loading"), bg=self.card, fg=self.muted,
-            font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
-        ).pack(fill="x", pady=(4, 0))
-
-        # SERVER16_Ropes.asi (net_ropes.py): FIFA Plugin Loader plugin that hides the goal-net ropes per
-        # stadium (6th net value). Optional, so unchecked; Run Setup copies bin/ -> <game>/plugins/.
-        section(left_col, "setup.section.ropes_plugin")
-        source_row(left_col, "setup.item.ropes_plugin", "ropes_plugin")
-        self._setup_install_vars["ropes_plugin"].set(False)
-        tk.Label(
-            left_col, text=self.tr("setup.hint.ropes_plugin"), bg=self.card, fg=self.muted,
-            font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
-        ).pack(fill="x", pady=(4, 0))
+        hint(left_col, "setup.hint.safe_loading")
 
         section(right_col, "setup.section.user_folders")
         status_row(right_col, "setup.item.gbd_stadium", "gbd_stadium")
@@ -5821,6 +5815,12 @@ class UIMixin:
         else:
             dot.configure(text="●", fg=self.error)
             lbl.configure(text=text, fg=self.error)
+
+    def _refresh_setup_clicked(self) -> None:
+        """The Refresh button: the rows, plus a new scan of the BH index (~2 s, in a worker). The other
+        callers of refresh_setup_tab do not need the scan."""
+        self.refresh_setup_tab()
+        self._start_bh_check("Refresh")
 
     def refresh_setup_tab(self) -> None:
         if not self._setup_status_vars:

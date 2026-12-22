@@ -6,6 +6,7 @@ import tkinter as tk
 import unittest
 import unittest.mock
 from pathlib import Path
+from tkinter import ttk
 from types import SimpleNamespace
 
 from server16_py import ingame_menu_install
@@ -118,12 +119,34 @@ class SetupGeneralTabTests(unittest.TestCase):
                     if isinstance(w, tk.Label) and str(w.cget("text")).startswith("setup.section.")]
 
         self.assertEqual(section_titles(left), [
-            "setup.section.prerequisites", "setup.section.fsw_sources", "setup.section.ingame_menu",
-            "setup.section.safe_loading", "setup.section.ropes_plugin", "setup.section.extra_assets",
+            "setup.section.prerequisites", "setup.section.fsw_sources", "setup.section.server_plugins",
+            "setup.section.safe_loading", "setup.section.extra_assets",
             "setup.section.extra_revmod",
         ])
         self.assertEqual(section_titles(right), ["setup.section.user_folders", "setup.section.dest_folders"])
         self.assertIn("dest_lua", self.app._setup_status_vars)
+
+    def test_the_server_plugins_share_one_section(self) -> None:
+        labels = self.labels()
+        start, end = labels.index("setup.section.server_plugins"), labels.index("setup.section.safe_loading")
+        for item in ("setup.item.ingame_menu", "setup.item.ropes_plugin", "setup.hint.server_plugins"):
+            self.assertTrue(start < labels.index(item) < end, item)
+
+    def test_the_refresh_button_scans_the_bh_index_again(self) -> None:
+        def buttons(widget: tk.Misc) -> list[ttk.Button]:
+            out = [widget] if isinstance(widget, ttk.Button) else []
+            for child in widget.winfo_children():
+                out += buttons(child)
+            return out
+
+        reasons: list[str] = []
+        self.app._start_bh_check = reasons.append
+        self.app.refresh_setup_tab()             # what other code calls: no scan
+        self.assertEqual(reasons, [])
+        (self.exedir / "FSW" / "settings.ini").write_text("[Modules]\n", encoding="utf-8")
+        next(b for b in buttons(self.root) if b.cget("text") == "button.refresh").invoke()
+        self.assertEqual(len(reasons), 1)
+        self.assertFalse(self.app._setup_install_vars["settings_ini"].get())   # and the rows are read again
 
     def test_settings_ini_is_unchecked_when_the_file_exists(self) -> None:
         (self.exedir / "FSW" / "settings.ini").write_text("[Modules]\n", encoding="utf-8")
@@ -212,13 +235,13 @@ class SetupLocaleTests(unittest.TestCase):
         for lang in ("en", "es", "pt"):
             catalog = json.loads((LOCALES / f"{lang}.json").read_text(encoding="utf-8"))
             for key in ("setup.section.extra_assets", "setup.section.extra_revmod", "setup.item.fsw_netmesh",
-                        "setup.section.ingame_menu", "setup.item.ingame_menu", "button.uninstall_ingame_menu",
+                        "setup.section.server_plugins", "setup.hint.server_plugins", "setup.item.ingame_menu", "button.uninstall_ingame_menu",
                         "setup.status.ingame_installed", "setup.status.ingame_update",
                         "setup.status.ingame_not_installed", "setup.status.ingame_no_package",
                         "setup.status.ingame_no_r3", "setup.status.ingame_plugin_no_loader",
                         "setup.status.ingame_plugin_disabled", "progress.setup.ingame_menu",
                         "message.ingame_menu.fifa_running", "message.ingame_menu.confirm_uninstall",
-                        "setup.section.ropes_plugin", "setup.item.ropes_plugin", "setup.hint.ropes_plugin",
+                        "setup.item.ropes_plugin", "setup.hint.ropes_plugin",
                         "setup.status.ropes_installed", "setup.status.ropes_outdated",
                         "setup.status.ropes_disabled", "setup.status.ropes_missing",
                         "setup.status.ropes_no_loader", "setup.status.ropes_not_bundled",
