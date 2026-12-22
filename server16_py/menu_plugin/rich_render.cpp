@@ -34,6 +34,7 @@
 // failing image path (capped).
 
 #include "rich_render.h"
+#include "rich_typing.h"
 
 #include <d3d11.h>
 #include <dxgi.h>
@@ -149,6 +150,8 @@ bool ReadFile(const std::wstring& path, std::vector<unsigned char>* out) {
 // TryEnter only: CGFS16Call may hold the lock while it reads menu files. Runs every hooked frame, so it also
 // publishes last_frame_ms (RICH|open / tick answer off when the hook stops being reached).
 void SyncShared() {
+    static bridge::Hold held = bridge::Hold::None;  // the pressed direction at the last frame; read before the lock
+    const bool down = rich_typing::HoldDown(held);
     if (!TryEnterCriticalSection(g_lock)) return;
     const unsigned long long now = GetTickCount64();
     g_state->last_frame_ms = now;
@@ -156,6 +159,14 @@ void SyncShared() {
     if (g_publish_failed) g_state->failed = true;
     g_publish_ready = g_publish_failed = false;
     g_snap.draw = g_init == Init::Ready && bridge::RichShouldDraw(*g_state, now);
+    if (g_state->hold == held) {
+        try {
+            bridge::RichRepeat(*g_state, down, now);
+        } catch (...) {
+            g_state->hold = bridge::Hold::None;
+        }
+    }
+    held = g_state->hold;
     // the view is valid only while drawing; copied when it changed (a copy that cannot allocate keeps the old one)
     if (g_snap.draw && (!g_have_view || g_state->view_version != g_view_version)) {
         try {

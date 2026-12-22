@@ -2190,37 +2190,72 @@ static void TestTypingTakes() {
     CHECK(!Takes(0x0D, false, true, false) && !Takes(0x1B, true, true, false));  // Alt+Enter is FIFA's / Windows'
 }
 
-static void TestTypingKeyUpFollowsKeyDown() {
-    rich_typing::KeyFilter k;
-    bool typed = false;
-    k.Held(0x0D);  // the Enter that opened the field, still down
-    CHECK(!k.Event(0x0D, true, false, false, false, &typed) && !typed);
-    CHECK(!k.Event(0x0D, false, false, false, false, &typed) && !typed);
-    CHECK(k.Event(0x0D, true, false, false, false, &typed) && typed);
-    CHECK(k.Event(0x0D, false, false, false, false, &typed) && !typed);
-    CHECK(!k.Event('A', false, false, false, false, &typed));  // its key-down went to FIFA: so does the key-up
-    CHECK(!k.Event(0x26, true, false, false, false, &typed) && !typed);
+static void TestTypingPoller() {
+    rich_typing::KeyPoller k;
+    const auto step = [&](unsigned vk, bool down, bool tapped, bool takes, unsigned long long now) {
+        const bool typed = k.Step(vk, down, tapped, takes, now);
+        k.EndPass();
+        return typed;
+    };
+    k.Reset();
+    CHECK(!step(0x0D, true, true, true, 0) && !step(0x0D, true, true, true, 2000));  // the Enter that opened the field
+    CHECK(!step(0x0D, false, false, true, 2010) && step(0x0D, true, true, true, 2020));
+    CHECK(step('A', true, true, true, 3000) && !step('A', true, true, true, 3400));
+    CHECK(step('A', true, true, true, 3450) && !step('A', true, true, true, 3480) && step('A', true, true, true, 3490));
+    CHECK(!step('A', false, true, true, 3500));   // the released key's own flag is no new press
+    CHECK(!step('A', false, false, true, 3510));
+    CHECK(step('B', false, true, true, 3520));    // a tap between two looks
+    CHECK(!step('V', true, true, false, 4000) && !step('V', true, true, true, 5000));  // Ctrl+V, Ctrl released first
+    CHECK(!step('V', false, false, true, 5010));
+    k.Reset();
+    CHECK(!step('B', false, true, true, 6000));   // pressed before the field opened
 }
 
-static void TestTypingDrainsHeldKeys() {
-    // Esc closed the field and is still down: its repeats and its key-up are not a new Esc for FIFA
-    rich_typing::KeyFilter k;
-    bool typed = false;
-    CHECK(k.Event(0x1B, true, false, false, false, &typed) && typed && !k.Idle());
-    k.Drain(true);
-    CHECK(k.Event(0x1B, true, false, false, false, &typed) && !typed);
-    CHECK(!k.Event('A', true, false, false, false, &typed) && !typed);  // a new key is FIFA's
-    CHECK(k.Event(0x1B, false, false, false, false, &typed) && k.Idle());
-    CHECK(!k.Event(0x1B, true, false, false, false, &typed) && !typed);
-    CHECK(rich_typing::DrainNeeded(false, true, 1000, 1000 + rich_typing::kDrainMs - 1));
-    CHECK(!rich_typing::DrainNeeded(true, true, 1000, 1001));                               // nothing held
-    CHECK(!rich_typing::DrainNeeded(false, false, 1000, 1001));                             // FIFA not in front
-    CHECK(!rich_typing::DrainNeeded(false, true, 1000, 1000 + rich_typing::kDrainMs));      // a lost key-up
-    // Ctrl+V went to FIFA; Ctrl released first, V repeats: still FIFA's, its key-up too
-    rich_typing::KeyFilter v;
-    CHECK(!v.Event('V', true, true, false, false, &typed));
-    CHECK(!v.Event('V', true, false, false, false, &typed) && !typed);
-    CHECK(!v.Event('V', false, false, false, false, &typed));
+static void TestRichHoldRepeats() {
+    RichMenu m(ManyRowsMenu(64));
+    m.r.last_frame_ms = 1000;
+    m.Open("0", 1000);
+    CHECK(m.Key(40, 1000) == "SND|IMMEDIATE_MOVE_CURSOR" && m.r.row == 1);
+    bridge::RichRepeat(m.r, true, 1000 + bridge::kRichRepeatDelayMs - 1);
+    CHECK(m.r.row == 1);
+    CHECK(m.Key(40, 1200) == "SND|IMMEDIATE_MOVE_CURSOR" && m.r.row == 2);  // FIFA's slow repeat, until ours starts
+    const int version = m.r.view_version;
+    for (int i = 0; i < 10; ++i)
+        bridge::RichRepeat(m.r, true, 1000 + bridge::kRichRepeatDelayMs + i * bridge::kRichRepeatMs);
+    CHECK(m.r.row == 12 && m.r.view_version == version + 10);
+    CHECK(m.Key(40, 1800) == "SND|IMMEDIATE_MOVE_CURSOR" && m.r.row == 12);
+    CHECK(m.Key(1040, 1800) == "OK");  // FIFA's release codes do not matter: the device does
+    bridge::RichRepeat(m.r, false, 1810);
+    bridge::RichRepeat(m.r, true, 2900);
+    CHECK(m.r.row == 12 && m.r.hold == bridge::Hold::None);
+    m.Key(40, 2900);
+    m.Key(27, 2910);  // left the menu with it held
+    bridge::RichRepeat(m.r, true, 2950 + bridge::kRichRepeatDelayMs);
+    CHECK(m.r.hold == bridge::Hold::None);
+}
+
+static void TestCountryGrid() {
+    std::vector<menu_session::Group> groups;
+    for (int i = 0; i < 80; ++i) groups.push_back({"G" + std::to_string(i), "Country " + std::to_string(i), "1"});
+    FakeFiles f;
+    bridge::MenuState st;
+    f.files[kMenuTxt] = kPickMenu;
+    Ask(f, st, "OPEN");
+    Session s(menu_model::Parse(kPickMenu), "eng", SavedAt(0), st.stadiums, groups);
+    s.Advance();
+    s.Move(-2);
+    CHECK(s.view().columns == 0);
+    s.Advance();
+    CHECK(s.view().columns == 6 && s.view().rows.size() == 72 && s.view().total_rows == 80);
+    CHECK(s.Toggle(-1) == Effect::None && s.Toggle(1) == Effect::Moved && s.view().selected_row == 1);
+    CHECK(s.Move(1) == Effect::Moved && s.view().selected_row == 7);
+    CHECK(s.Move(12) == Effect::Moved && s.view().selected_row == 79 && s.view().first_visible == 12);  // short last line
+    CHECK(s.view().rows.size() == 68 && s.Move(1) == Effect::None && s.Toggle(1) == Effect::None);
+    const rich_theme::Theme theme = rich_theme::Default();
+    const std::string d = rich_rml::BuildDocument(s.view(), theme, 2560, 1361);
+    CHECK(d.find("<div id=\"grid\">") != std::string::npos && d.find("<div id=\"imagebox\">") == std::string::npos);
+    CHECK(d.find("<div class=\"cell selected\"") != std::string::npos && d.find("Country 79 (1)</div>") != std::string::npos);
+    CHECK(s.Advance() == Effect::Selected && s.view().columns == 0 && s.view().rows[0].value == "Country 79 (1)");
 }
 
 static void TestRichStallKeepsChanges() {
@@ -2235,11 +2270,6 @@ static void TestRichStallKeepsChanges() {
     m.r.last_frame_ms = 9000;
     m.Open("0", 9000);
     CHECK(tick(9000 + bridge::kRichFrameTimeoutMs + 200) == "OFF");  // nothing to lose: the native rows at once
-}
-
-static void TestTypingLifetime() {
-    CHECK(rich_typing::HookNeeded(true, true));
-    CHECK(!rich_typing::HookNeeded(true, false) && !rich_typing::HookNeeded(false, true));
 }
 
 static void TestThemeKeptUntilSample() {
@@ -2389,10 +2419,10 @@ static void TestPickerCountries() {
     CHECK(s.Advance() == Effect::Selected);
     CHECK(s.view().total_rows == 3 && s.view().rows[1].label == "Argentina" && s.view().rows[1].value == "2");
     CHECK(s.view().rows[0].icon.empty() && s.view().rows[1].icon == "cgfs16/img/flag/ar.dds");
-    s.Move(2);
+    s.Toggle(1);
     CHECK(s.Back() == Effect::Cancelled && s.view().rows[0].value == "All (5)" && s.view().selected_row == 0);
     s.Advance();
-    s.Move(1);
+    s.Toggle(1);
     CHECK(s.Advance() == Effect::Selected);  // Argentina: on its first stadium
     CHECK(s.view().total_rows == 4 && s.view().selected_row == 2 && s.view().rows[0].value == "Argentina (2)");
     s.Move(-2);
@@ -2686,10 +2716,10 @@ int main() {
     TestRichReadOnlyWithoutSeq();
     TestRichCloseDropsChanges();
     TestTypingTakes();
-    TestTypingKeyUpFollowsKeyDown();
-    TestTypingDrainsHeldKeys();
+    TestTypingPoller();
+    TestRichHoldRepeats();
+    TestCountryGrid();
     TestRichStallKeepsChanges();
-    TestTypingLifetime();
     TestThemeKeptUntilSample();
     TestBuildDocumentEditing();
     TestSessionToggleWraps();

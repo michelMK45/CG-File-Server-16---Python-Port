@@ -172,6 +172,8 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     const double row_font = (std::min)(font * 0.8, row_h * 0.6);
     const double desc_font = font * 0.7;
 
+    const int cell_w = view.columns > 0 ? (std::max)((pw - 2 * pad) / view.columns, 1) : 0;
+
     const std::string header = Hex(theme.header), on_header = Hex(TextOn(theme.header));
     const std::string highlight = Hex(theme.highlight), on_highlight = Hex(TextOn(theme.highlight));
 
@@ -207,6 +209,14 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
     d += "#desc { position: absolute; left: " + Px(pad) + "; top: " + Px(desc_top) + "; width: " +
          Px((std::max)(pw - 2 * pad, 1)) + "; height: " + Px(desc_h) + "; font-size: " + PxF(desc_font) +
          "; overflow: hidden; }\n";
+    if (view.columns > 0) {  // the countries: the panel's whole width, no picture
+        d += "#grid { position: absolute; left: " + Px(pad) + "; top: " + Px(rows_top) + "; width: " +
+             Px((std::max)(pw - 2 * pad, 1)) + "; height: " + Px(rows_h) + "; overflow: hidden; }\n";
+        d += ".cell { position: absolute; width: " + Px((std::max)(cell_w - row_h / 3 - 2, 1)) + "; height: " + Px(row_h) +
+             "; line-height: " + Px(row_h) + "; padding-left: " + Px(row_h / 3) + "; font-size: " +
+             PxF((std::min)(row_font * 0.9, cell_w * 0.075)) + "; white-space: nowrap; overflow: hidden; }\n";
+        d += ".cell.selected { background-color: " + highlight + "; color: " + on_highlight + "; }\n";
+    }
     d += ".flag { display: inline-block; width: " + Px(row_h * 3 / 4) + "; height: " + Px(row_h / 2) +
          "; margin-right: 0.4em; vertical-align: middle; }\n";
     d += ".key { position: absolute; text-align: center; background-color: " + header + "; color: " + on_header +
@@ -233,9 +243,17 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
         d += "<div id=\"notice\">" + EscapeRml(view.notice) + "</div>\n";
     } else if (!view.rows.empty()) {
         const menu_model::ViewRow* selected = nullptr;
-        d += "<div id=\"rows\">";
+        d += view.columns > 0 ? "<div id=\"grid\">" : "<div id=\"rows\">";
         for (const menu_model::ViewRow& row : view.rows) {
             if (row.selected && !selected) selected = &row;
+            if (view.columns > 0) {
+                const int i = static_cast<int>(&row - view.rows.data());
+                d += std::string("<div class=\"") + (row.selected ? "cell selected" : "cell") + "\" style=\"left: " +
+                     Px(i % view.columns * cell_w) + "; top: " + Px(i / view.columns * row_h) + ";\">";
+                if (!row.icon.empty()) d += "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>";
+                d += EscapeRml(row.label + " (" + row.value + ")") + "</div>";
+                continue;
+            }
             d += row.selected ? "<div class=\"row selected\">" : "<div class=\"row\">";
             d += "<div class=\"label\">";
             if (!row.icon.empty()) d += "<img class=\"flag\" src=\"" + EscapeRml(row.icon) + "\"/>";
@@ -246,10 +264,12 @@ inline std::string BuildDocument(const menu_model::View& view, const rich_theme:
             d += "</div>";
         }
         d += "</div>\n";
-        d += "<div id=\"imagebox\">";
-        if (selected && !selected->image.empty())
-            d += "<img id=\"image\" src=\"" + EscapeRml(selected->image) + "\"/>";
-        d += "</div>\n";
+        if (view.columns == 0) {
+            d += "<div id=\"imagebox\">";
+            if (selected && !selected->image.empty())
+                d += "<img id=\"image\" src=\"" + EscapeRml(selected->image) + "\"/>";
+            d += "</div>\n";
+        }
         d += "<div id=\"desc\">" + (selected ? EscapeRmlLines(selected->desc) : std::string()) + "</div>\n";
     }
     if (view.osk_visible) {

@@ -8,6 +8,7 @@
 // Pure: no Windows, no files, no clock. Everything is inline.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <map>
 #include <string>
@@ -27,6 +28,7 @@ constexpr std::size_t kMaxEntries = 64;  // a list's stadiums, as the app (MAX_S
 constexpr int kMaxQuery = 30;            // characters of the search, as the native menu
 
 // the on-screen keyboard: 4 rows of 10
+constexpr int kGridColumns = 6;  // the countries: 12 lines of 6 on screen at once
 constexpr int kOskColumns = 10;
 constexpr int kOskKeys = 40;
 constexpr int kOskSpace = 37, kOskErase = 38, kOskDone = 39;
@@ -113,6 +115,7 @@ public:
     // UP / DOWN (and a page of rows): clamped
     Effect Move(int delta) {
         if (typing_) return OskMove(0, delta > 0 ? 1 : -1);
+        if (mode_ == Mode::Countries) return GridMove(delta);
         const int to = menu_model::detail::Clamp(row_ + delta, 0, Count() > 0 ? Count() - 1 : 0);
         if (to == row_) return Effect::None;
         row_ = to;
@@ -134,6 +137,7 @@ public:
     // LEFT / RIGHT on the row: wraps, as FIFA's toggle
     Effect Toggle(int dir) {
         if (typing_) return OskMove(dir, 0);
+        if (mode_ == Mode::Countries) return GridTo(row_ + (dir > 0 ? 1 : -1));
         if (mode_ == Mode::Picker) {
             const int n = static_cast<int>(groups_.size());
             if (row_ != 0 || n < 2) return Effect::None;
@@ -369,6 +373,20 @@ private:
     }
     bool Changeable(int id) const { return m_.rows[id].L.size() > 1; }  // the edited stadium has one value
 
+    // the countries' grid: rows of kGridColumns cells
+    Effect GridTo(int to) {
+        if (to < 0 || to >= Count() || to == row_) return Effect::None;
+        row_ = to;
+        Compose();
+        return Effect::Moved;
+    }
+    Effect GridMove(int lines) {
+        const int last = (Count() - 1) / kGridColumns, line = row_ / kGridColumns;
+        const int to = menu_model::detail::Clamp(line + lines, 0, last);
+        if (Count() == 0 || to == line) return Effect::None;
+        return GridTo((std::min)(to * kGridColumns + row_ % kGridColumns, Count() - 1));  // the last line may be short
+    }
+
     int Count() const {
         if (mode_ == Mode::Countries) return static_cast<int>(groups_.size());
         if (mode_ == Mode::Picker) return kPickHead + (hits_.empty() ? 1 : static_cast<int>(hits_.size()));
@@ -441,10 +459,12 @@ private:
         v.entry = v.in_entry ? editing_ : -1;
         v.total_rows = Count();
         row_ = menu_model::detail::Clamp(row_, 0, v.total_rows > 0 ? v.total_rows - 1 : 0);
-        first_ = menu_model::detail::FirstVisible(first_, row_, v.total_rows);
+        v.columns = mode_ == Mode::Countries ? kGridColumns : 0;
+        const int cells = v.columns > 0 ? v.columns : 1;  // per line
+        first_ = cells * menu_model::detail::FirstVisible(first_ / cells, row_ / cells, (v.total_rows + cells - 1) / cells);
         v.selected_row = row_;
         v.first_visible = first_;
-        for (int i = first_; i < v.total_rows && i < first_ + menu_model::kVisibleRows; ++i) {
+        for (int i = first_; i < v.total_rows && i < first_ + menu_model::kVisibleRows * cells; ++i) {
             v.rows.push_back(RowAt(i));
             v.rows.back().selected = i == row_;
         }

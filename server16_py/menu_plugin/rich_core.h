@@ -69,6 +69,11 @@ constexpr unsigned long long kRichTypedEchoMs = 150;     // a typed key FIFA may
 constexpr unsigned long long kRichChangedTimeoutMs = 2000;  // the same with unsaved changes: a disk hitch must not lose them
 constexpr unsigned long long kRichFrameTimeoutMs = 500;  // FIFA presents every ~16 ms; silence = hook not reached
 
+// a direction (or page key) that may be held: the panel repeats it itself, FIFA's own repeat is slow
+enum class Hold { None, Up, Down, Left, Right, PageUp, PageDown };
+constexpr unsigned long long kRichRepeatDelayMs = 400;  // as the F12 menu's country change (0.40 s, then every tick)
+constexpr unsigned long long kRichRepeatMs = 40;
+
 struct RichState {
     bool open = false, failed = false, renderer_ready = false;
     int row = 0;                       // the highlighted row (nav.row; the panel draws `view`, not this)
@@ -91,6 +96,9 @@ struct RichState {
     menu_model::Saved pending_saved;   // `saved` once pending_record is written
     std::string pending_record;        // a record to write (AnswerMenu does, in the same request)
     unsigned long long last_typed_ms = 0;  // the last TypedKey
+    Hold hold = Hold::None;            // the direction pressed last, while it may still be held (RichRepeat)
+    unsigned long long hold_next_ms = 0;
+    bool hold_repeating = false;
     std::string log;                   // a line for the plugin's log (the caller takes it)
 };
 
@@ -188,6 +196,8 @@ inline std::string Open(std::string_view args, const MenuState& menu, RichState&
     rich.model = menu_model::Parse(menu.text);
     rich.nav = menu_model::Nav();
     rich.last_typed_ms = 0;
+    rich.hold = Hold::None;
+    rich.hold_repeating = false;
     if (editable) {
         rich.session = std::make_unique<menu_session::Session>(rich.model, rich.lang, rich.saved, menu.stadiums,
                                                                menu.groups);
@@ -212,20 +222,44 @@ inline std::string Exit(RichState& rich) {
     return "EXIT|" + std::to_string(rich.pending_record.empty() ? rich.saved.seq : rich.pending_saved.seq);
 }
 
+inline Hold HoldOf(const RichState& rich, long long code) {
+    static constexpr std::pair<const char*, Hold> kHolds[] = {{"UI_UP", Hold::Up},     {"UI_DOWN", Hold::Down},
+                                                              {"UI_LEFT", Hold::Left}, {"UI_RIGHT", Hold::Right},
+                                                              {"L2", Hold::PageUp},    {"R2", Hold::PageDown}};
+    for (const auto& h : kHolds) {
+        if (HasKey(rich, h.first, code)) return h.second;
+    }
+    return Hold::None;
+}
+
+inline menu_session::Effect Go(menu_session::Session& s, Hold hold) {
+    switch (hold) {
+    case Hold::Up: return s.Move(-1);
+    case Hold::Down: return s.Move(1);
+    case Hold::Left: return s.Toggle(-1);
+    case Hold::Right: return s.Toggle(1);
+    case Hold::PageUp: return s.typing() ? menu_session::Effect::None : s.Move(-menu_model::kVisibleRows);
+    case Hold::PageDown: return s.typing() ? menu_session::Effect::None : s.Move(menu_model::kVisibleRows);
+    default: return menu_session::Effect::None;
+    }
+}
+
 inline std::string SessionKey(long long code, RichState& rich, unsigned long long now_ms) {
     using menu_session::Effect;
     // a key typed in the search is not a menu key too, should FIFA have seen it
     if (rich.last_typed_ms != 0 && now_ms - rich.last_typed_ms < kRichTypedEchoMs) return "OK";
     menu_session::Session& s = *rich.session;
     Effect effect = Effect::None;
-    if (HasKey(rich, "UI_UP", code)) {
-        effect = s.Move(-1);
-    } else if (HasKey(rich, "UI_DOWN", code)) {
-        effect = s.Move(1);
-    } else if (HasKey(rich, "L2", code) || HasKey(rich, "R2", code)) {
-        if (!s.typing()) effect = s.Move(HasKey(rich, "R2", code) ? menu_model::kVisibleRows : -menu_model::kVisibleRows);
-    } else if (HasKey(rich, "UI_LEFT", code) || HasKey(rich, "UI_RIGHT", code)) {
-        effect = s.Toggle(HasKey(rich, "UI_RIGHT", code) ? 1 : -1);
+    const Hold hold = HoldOf(rich, code);
+    if (hold == Hold::None && IsMappedKey(rich, code)) rich.hold = Hold::None;
+    if (hold != Hold::None) {
+        if (hold == rich.hold && rich.hold_repeating) return "SND|IMMEDIATE_MOVE_CURSOR";  // FIFA's own repeat: only heard
+        effect = Go(s, hold);
+        if (hold != rich.hold) {
+            rich.hold = hold;
+            rich.hold_next_ms = now_ms + kRichRepeatDelayMs;
+            rich.hold_repeating = false;
+        }
     } else if (HasKey(rich, "L1", code) || HasKey(rich, "R1", code)) {
         effect = s.Tabs(HasKey(rich, "R1", code) ? 1 : -1);
     } else if (HasKey(rich, "ADVANCE", code)) {
@@ -319,7 +353,21 @@ inline std::string Key(std::string_view args, RichState& rich, unsigned long lon
 
 }  // namespace rich_detail
 
-// One key of the PC keyboard, taken by the plugin's hook while RichWantsTyping.
+// Every frame while a direction is pressed: down = it is physically held (rich_typing::HoldDown). Repeats it.
+inline void RichRepeat(RichState& rich, bool down, unsigned long long now_ms) {
+    if (rich.hold == Hold::None) return;
+    if (!down || !rich.session || !RichShouldDraw(rich, now_ms)) {
+        rich.hold = Hold::None;
+        rich.hold_repeating = false;
+        return;
+    }
+    if (now_ms < rich.hold_next_ms) return;
+    rich.hold_repeating = true;
+    rich.hold_next_ms = now_ms + kRichRepeatMs;
+    if (rich_detail::Go(*rich.session, rich.hold) != menu_session::Effect::None) rich_detail::Publish(rich);
+}
+
+// One key of the PC keyboard, read by the plugin while RichWantsTyping.
 inline void RichTyped(RichState& rich, const TypedKey& key, unsigned long long now_ms) {
     if (!rich.open || !rich.session || !rich.session->typing()) return;
     if (key.kind == TypedKey::Char) {

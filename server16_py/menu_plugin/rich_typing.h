@@ -1,13 +1,16 @@
-// rich_typing.h - the PC keyboard for the Rich menu's search field. FIFA gives its menus no characters (prueba 23),
-// so while the field is active the plugin reads them itself with a low-level keyboard hook, as the F12 menu's search
-// does (app_overlay.py _keyboard_proc). A permanent hook made FIFA's menus sluggish (docs/bugs-overlay-input.md):
-// this one exists only while the field takes text and FIFA is in front, and its procedure only queues the key.
+// rich_typing.h - the PC keyboard for the Rich menu. FIFA gives its menus no characters (prueba 23), so while the
+// search field is active the plugin reads the keys itself, by polling GetAsyncKeyState from its own thread.
+// Not with a WH_KEYBOARD_LL hook: Windows never calls one that lives in a process that registered raw keyboard input,
+// as FIFA does (prueba 26: hook installed, no key ever came; reproduced with a minimal program 2026-12-22: 0 of 10
+// events hooked, 5 of 5 presses polled).
+// A polled key also reaches FIFA. FIFA reports what it does with it as KEY|<code>, and the core ignores those while
+// a text key is down or was typed a moment ago (RichState::last_typed_ms).
 //
-// This header: the rules, pure (tested by bridge_core_test.cpp). rich_typing.cpp: the thread and the hook.
+// This header: the rules, pure (tested by bridge_core_test.cpp). rich_typing.cpp: the thread and the devices.
 #pragma once
 
+#include <array>
 #include <functional>
-#include <set>
 
 #include "menu_protocol.h"
 
@@ -24,51 +27,53 @@ inline bool Takes(unsigned vk, bool ctrl, bool alt, bool win) {
            (vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDF) || vk == 0xE2;
 }
 
-// what the hook does with each key event: a key-up is eaten only when its key-down was; a key already down when the
-// hook was installed (the Enter that opened the field, repeating) is left alone until it is released
-class KeyFilter {
+// key levels in, typed keys out: one per press, then repeats while it is held
+class KeyPoller {
 public:
-    void Held(unsigned vk) { held_.insert(vk); }
-    // true: eat the event; *typed: it is a key to apply (a key-down)
-    bool Event(unsigned vk, bool down, bool ctrl, bool alt, bool win, bool* typed) {
-        *typed = false;
+    static constexpr unsigned long long kRepeatDelayMs = 450, kRepeatMs = 40;
+
+    // the field opened: a key already down (the Enter that opened it) counts from its next press
+    void Reset() { keys_ = {}; fresh_ = true; }
+    // after every key was given once
+    void EndPass() { fresh_ = false; }
+    // down: the key is down now; tapped: it went down since the last look (a press shorter than a pass);
+    // takes: Takes() with the modifiers of now, asked only of a new press
+    bool Step(unsigned vk, bool down, bool tapped, bool takes, unsigned long long now) {
+        State& k = keys_[vk & 0xFF];
         if (!down) {
-            held_.erase(vk);
-            return down_.erase(vk) != 0;
+            const bool was = k.down;
+            k = State();
+            return !was && tapped && takes && !fresh_;
         }
-        if (draining_) return down_.count(vk) != 0;
-        if (held_.count(vk) != 0) return false;
-        if (down_.count(vk) == 0 && !Takes(vk, ctrl, alt, win)) {
-            held_.insert(vk);  // went to FIFA (Ctrl+V): so do its repeats, whatever modifier is released first
-            return false;
+        if (!k.down) {
+            k.down = true;
+            k.taken = takes && !fresh_;
+            k.next = now + kRepeatDelayMs;
+            return k.taken;
         }
-        down_.insert(vk);
-        *typed = true;
+        if (!k.taken || now < k.next) return false;
+        k.next = now + kRepeatMs;
         return true;
     }
 
-    // the field closed: no new keys, only the rest (repeats, key-up) of the ones already eaten
-    void Drain(bool on) { draining_ = on; }
-    bool Idle() const { return down_.empty(); }
-
 private:
-    bool draining_ = false;
-    std::set<unsigned> held_, down_;
+    struct State {
+        bool down = false, taken = false;
+        unsigned long long next = 0;
+    };
+    std::array<State, 256> keys_{};
+    bool fresh_ = true;
 };
 
-// the hook exists while the field takes text (bridge::RichWantsTyping) and FIFA is the window in front
-inline bool HookNeeded(bool wants, bool foreground) { return wants && foreground; }
-
-// the field closed with a key still down (a held Esc or Enter): the hook stays to eat its repeats, which FIFA would
-// take for a new press, until it is released; at most kDrainMs after the last eaten event (a key-up can get lost)
-constexpr unsigned long long kDrainMs = 2000;
-inline bool DrainNeeded(bool idle, bool foreground, unsigned long long last_eaten_ms, unsigned long long now_ms) {
-    return !idle && foreground && now_ms - last_eaten_ms < kDrainMs;
-}
-
-// wants: bridge::RichWantsTyping now; typed: applies one key (both called on the typing thread, never in the hook)
+// wants: bridge::RichWantsTyping now; typed: applies one key (both called on the typing thread)
 bool Start(std::function<bool()> wants, std::function<void(const bridge::TypedKey&)> typed);
 // after every request of the host: wakes the thread when the field became active (cheap, never waits)
 void Wake();
+// the thread reads keys, or waits for the last ones to be released after the field closed
+bool Active();
+// a key Takes() accepts is physically down
+bool TextKeyDown();
+// the direction is physically held: the keyboard's arrow, or an XInput pad's cross, left stick or trigger
+bool HoldDown(bridge::Hold hold);
 
 }  // namespace rich_typing

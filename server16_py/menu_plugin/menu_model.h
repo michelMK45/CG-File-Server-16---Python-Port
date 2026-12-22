@@ -83,6 +83,7 @@ struct View {
     std::vector<ViewRow> rows;      // the window: at most kVisibleRows of the total_rows, from first_visible
     int first_visible = 0;          // position (in all the rows) of rows[0]
     int total_rows = 0;             // all the rows of the tab (or entry)
+    int columns = 0;                // > 0: the rows are cells of a grid (the countries), left to right
     int selected_row = 0;           // position of the selected row in ALL the rows (absolute, not window-relative)
     bool typing = false;            // the search field takes text (the selected row is it)
     bool osk_visible = false;       // the on-screen keyboard is shown
@@ -668,7 +669,7 @@ inline std::uint64_t HashView(const View& v) {
     std::uint64_t h = 14695981039346656037ull;
     for (const std::string& t : v.tabs) Hash(h, t);
     Hash(h, std::to_string(v.current_tab) + (v.in_entry ? "+" : "-") + std::to_string(v.entry));
-    Hash(h, std::to_string(v.first_visible) + "/" + std::to_string(v.total_rows));
+    Hash(h, std::to_string(v.first_visible) + "/" + std::to_string(v.total_rows) + "/" + std::to_string(v.columns));
     Hash(h, std::string(v.typing ? "t" : "-") + (v.osk_visible ? "k" : "-") + std::to_string(v.osk_focus));
     for (const ViewRow& r : v.rows) {
         Hash(h, r.name);

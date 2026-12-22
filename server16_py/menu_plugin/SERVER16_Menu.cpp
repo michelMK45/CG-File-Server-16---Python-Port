@@ -347,6 +347,11 @@ void* CGFS16Call(void*, void*, void*, void*) {
             bool typing = false;
             {
                 MenuLock lock;
+                // FIFA also got the key being typed: whatever it makes of it is not a menu key
+                if (request.compare(0, 4, "KEY|") == 0 && g_rich_state.open &&
+                    (rich_typing::Active() || bridge::RichWantsTyping(g_rich_state, GetTickCount64())) &&
+                    rich_typing::TextKeyDown())
+                    g_rich_state.last_typed_ms = GetTickCount64();
                 answer = bridge::AnswerMenu(request, g_files, g_menu_state, g_data_dir, g_rich_state,
                                             GetTickCount64());
                 line.swap(g_rich_state.log);
@@ -447,7 +452,7 @@ void StartRichRenderer() {
         style == "rich" && !on ? " ([Menu] RichRenderer=0)" : "");
     if (!on) return;
     rich::Bind(&g_menu_lock, &g_rich_state);
-    // the search field's PC keyboard (its own thread; the hook exists only while the field is active)
+    // the search field's PC keyboard (its own thread, asleep unless the field is active)
     const bool typing = rich_typing::Start(
         [] {
             MenuLock lock;
