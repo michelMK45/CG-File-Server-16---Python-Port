@@ -501,6 +501,8 @@
   "tooltip.module.chants": "Plays the support chants, crowd reactions and goal club songs configured in the Chants settings. Away Chants and Away Club Song need this on.",
   "module.away_chants": "Away Chants",
   "tooltip.module.away_chants": "Also plays the away team's chants during the match, and its reaction when it scores. Needs Chants.",
+  "module.simultaneous_chants": "Simultaneous Chants",
+  "tooltip.module.simultaneous_chants": "Home and away crowds sing at the same time, the away one quieter. Turn it off for the old system, where the away crowd only sings in the home crowd's pauses (Prob. Away Crowd). Needs Chants and Away Chants.",
   "module.away_club_song": "Away Club Song",
   "tooltip.module.away_club_song": "Plays the away team's club song when it scores (the home team's song always plays). Needs Chants.",
   "tooltip.module.team_entrance": "Plays the entrance anthem assigned to the team during the pre-match walkout, until kick-off.",

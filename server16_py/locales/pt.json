@@ -656,6 +656,8 @@
   "tooltip.module.chants": "Reproduz os chants da torcida, as reações do público e os hinos de gol configurados nas configurações de Chants. Chants do visitante e Hino do visitante precisam dele ativado.",
   "module.away_chants": "Chants do visitante",
   "tooltip.module.away_chants": "Reproduz também os chants do time visitante durante a partida e a reação quando ele marca. Requer Chants.",
+  "module.simultaneous_chants": "Chants simultâneos",
+  "tooltip.module.simultaneous_chants": "As torcidas mandante e visitante cantam ao mesmo tempo, a visitante mais baixa. Desative para voltar ao sistema antigo, em que a visitante só canta nas pausas da mandante (Prob. Torcida visitante). Requer Chants e Chants do visitante.",
   "module.away_club_song": "Hino do visitante",
   "tooltip.module.away_club_song": "Reproduz o hino do clube visitante quando ele marca (o do mandante sempre toca). Requer Chants.",
   "tooltip.module.team_entrance": "Reproduz o hino de entrada atribuído ao time durante a entrada em campo, até o pontapé inicial.",

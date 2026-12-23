@@ -501,6 +501,8 @@
   "tooltip.module.chants": "播放助威设置中配置的助威歌声、观众反应与进球队歌。客队助威和客队队歌需要开启本模块。",
   "module.away_chants": "客队助威",
   "tooltip.module.away_chants": "比赛中也播放客队的助威声，并在客队进球时播放其反应音效。需要开启「助威声」。",
+  "module.simultaneous_chants": "同时助威",
+  "tooltip.module.simultaneous_chants": "主客队球迷同时助威，客队音量较低。关闭后恢复旧方式：客队只在主队助威的间歇中播放（客队观众概率）。需要开启「助威声」和「客队助威」。",
   "module.away_club_song": "客队队歌",
   "tooltip.module.away_club_song": "客队进球时播放客队的队歌（主队队歌始终会播放）。需要开启「助威声」。",
   "tooltip.module.team_entrance": "在赛前球员入场阶段播放分配给该球队的进场曲，直到开球。",

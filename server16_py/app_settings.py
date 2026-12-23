@@ -192,14 +192,16 @@ class SettingsMixin:
         return False
 
     def _load_module_states(self) -> None:
-        for late_module in ("TeamEntrance", "TournamentEntrance", "EntranceCam", "Goalposts", "NetMesh", "StadiumName"):
+        for late_module in ("TeamEntrance", "TournamentEntrance", "EntranceCam", "Goalposts", "NetMesh", "StadiumName", "SimultaneousChants"):
             if self.settings_ini.read(late_module, "Modules") not in {"0", "1"}:
                 # Existing installations predate these modules (StadiumName: the switch only
                 # started controlling anything after the stadium-name patch was built, so an
                 # old settings.ini may lack it). Enable them by default (an existing
                 # [stadiumentrancecam] / [stadiumgoalpost] assignment, or the custom stadium
-                # name, must keep working after an upgrade) without creating settings.ini
-                # before FIFA has been linked. An explicit 0/1 is never touched.
+                # name, must keep working after an upgrade; SimultaneousChants does nothing
+                # without AwayChants, and off brings the old alternating system back)
+                # without creating settings.ini before FIFA has been linked. An explicit
+                # 0/1 is never touched.
                 if self.fifaEXE != "default" or self.settings_ini.path.exists():
                     self.settings_ini.write(late_module, "1", "Modules")
                     self.settings_ini.save()

@@ -7,7 +7,7 @@ from __future__ import annotations
 MODULE_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("stadium", ("Stadium", "EntranceCam", "Goalposts", "NetMesh", "StadiumNet")),
     ("ui", ("TvLogo", "ScoreBoard", "StadiumName", "Movies")),
-    ("sound", ("Chants", "AwayChants", "AwayClubSong", "TeamEntrance", "TournamentEntrance")),
+    ("sound", ("Chants", "AwayChants", "SimultaneousChants", "AwayClubSong", "TeamEntrance", "TournamentEntrance")),
     ("game", ("Ball", "Adboard", "Referee", "Wipe")),
     ("other", ("Autorun", "DiscordRPC")),
 )
@@ -26,6 +26,7 @@ MODULE_SLUGS: dict[str, str] = {
     "Movies": "movies",
     "Chants": "chants",
     "AwayChants": "away_chants",
+    "SimultaneousChants": "simultaneous_chants",
     "AwayClubSong": "away_club_song",
     "TeamEntrance": "team_entrance",
     "TournamentEntrance": "tournament_entrance",

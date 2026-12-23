@@ -99,6 +99,7 @@ chronology is in `docs/history/<same name>.md` — grep it for `**Part N` only w
 | Kit Mixer (Team = `kit_classic*`, Custom Simple, Custom Advanced), `KitExtractorHost`, league logos | `docs/kit-mixer-and-extractor.md` |
 | substitution limit hook | `docs/substitution-hook.md` |
 | Team Entrance / Support-chants guard | `docs/team-entrance.md`, then `docs/bugs-entrance.md` |
+| home/away crowds at the same time (`away_crowd.py`, `SimultaneousChants` module) | `docs/simultaneous-chants.md` |
 | `scoreboardstdname` / stadium name on pre-match screen | `docs/bugs-scoreboardstdname.md` |
 | F12/kit hotkeys, custom bindings (`input_bindings.py`), mouse/keyboard hooks | `docs/bugs-overlay-input.md` |
 | Gamepads tab, HidHide, ViGEmBus | `docs/gamepads-hidhide-vigembus.md` |

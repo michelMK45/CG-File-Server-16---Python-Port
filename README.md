@@ -51,7 +51,7 @@ The ordered step-by-step version, including the Assets Extractor and troubleshoo
 - **In-game interactive overlay** — an RmlUi menu rendered on top of FIFA 16 (even in exclusive fullscreen), navigable with keyboard, controller or mouse, with live previews and a manual in-game stadium picker.
 - **Stadium management** — folders or `.zip`/`.rar` archives, multi-stadium rotations, previews, goalpost model/texture packs (now with 11 models and extra colors), goal net mesh packs, shared entrance cameras, net values, custom pre-match stadium names and per-stadium gameplay cameras.
 - **Scoreboards, TV logos & movies** — per round, tournament, derby or home team, with embedded video preview for movies.
-- **Chants & audio** — per-team chants, held goal songs, random goal-song/entrance-anthem variants and a Team Entrance walkout anthem (overridable per tournament or round).
+- **Chants & audio** — per-team chants, home and away crowds singing at the same time, held goal songs, random goal-song/entrance-anthem variants and a Team Entrance walkout anthem (overridable per tournament or round).
 - **Kits** — a **Team** tab that mixes shirt, shorts and socks from a team's own kits (several named combinations per team), Kit Sets with F7–F11 in-game hotkeys (Custom Simple, including the F11 *Team combination* mode) and a full Kit Mixer for jersey/shorts/numbers/thumbnail/name color (Custom Advanced).
 - **Team Kits editor in the overlay** — a PES-style home/away kit editor in the F12 menu, usable with keyboard or gamepad (hold **Select** to open it directly).
 - **Custom input bindings** — rebind the overlay, Team Kits and kit hotkey keys, plus gamepad combos, from Settings > Controls.

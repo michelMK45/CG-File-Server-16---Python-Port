@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .away_crowd import AwayCrowd, crowd_mood
 from .memory_access import Memory
 
 if TYPE_CHECKING:
@@ -244,6 +245,7 @@ class ChantsRuntime:
         self._clock_diag_frozen_key: tuple | None = None
         self._clock_diag_stats_last: tuple[int, ...] | None = None
         self._live_match = LiveMatchTracker()
+        self._away_crowd = AwayCrowd(self, lambda: MciAudioPlayer())
 
     @staticmethod
     def _safe_float(raw: str, default: float = 0.05) -> float:
@@ -381,12 +383,51 @@ class ChantsRuntime:
     def _parse_chants_config(self, raw: str) -> list[str]:
         return [part.strip() for part in raw.split(",")] if raw else []
 
-    def _pick_random_track(self, folder: Path, last_track: Path | None = None) -> Path | None:
+    def _pick_random_track(
+        self, folder: Path, last_track: Path | None = None, exclude: Path | None = None
+    ) -> Path | None:
+        """`exclude` (what the other crowd is singing) is only returned when
+        the folder holds nothing else."""
         files = sorted(folder.glob("*.mp3"))
         if not files:
             return None
+        files = [f for f in files if f != exclude] or files
         candidates = [f for f in files if f != last_track] if len(files) > 1 else files
         return self.app._chants_rng.choice(candidates)
+
+    def home_track(self) -> Path | None:
+        """The file the home crowd has open, None between chants."""
+        app = self.app
+        return app._chants_last_track if app._chants_player is not None else None
+
+    def _crowd_fatigue_factor(self) -> float:
+        """The crowd tires after 20 minutes without a goal."""
+        app = self.app
+        time_since_goal = time.time() - app._chants_last_goal_time if app._chants_last_goal_time > 0 else 0.0
+        if time_since_goal > 1200:
+            return max(0.70, 1.0 - ((time_since_goal - 1200) / 1200) * 0.30)
+        return 1.0
+
+    def home_crowd_volume(self, home_chants: str, score_diff: int) -> float:
+        """How loud the home crowd is now or, between chants, will be. No
+        limit (1.0) when the home team has no chants to compare with."""
+        app = self.app
+        if app._chants_player is not None and app._chants_target_volume > 0:
+            return app._chants_target_volume
+        parts = self._parse_chants_config(home_chants)
+        if len(parts) < 6:
+            return 1.0
+        _subdir, volume_index = crowd_mood(score_diff)
+        return max(0.02, self._safe_float(parts[volume_index], 0.05) * self._crowd_fatigue_factor())
+
+    def _simultaneous_chants(self) -> bool:
+        app = self.app
+        return app.module_enabled("AwayChants") and app.module_enabled("SimultaneousChants")
+
+    def _stop_away_crowd(self, fade_ms: int = 400) -> None:
+        if self._away_crowd.is_playing():
+            self.fade_players([self._away_crowd.fade_out()], fade_ms)
+        self._away_crowd.stop()
 
     def _player_state(self) -> str:
         app = self.app
@@ -581,16 +622,26 @@ class ChantsRuntime:
         return " ".join(changed) if changed else "="
 
     def fade_player(self, player: MciAudioPlayer, start: float, end: float, duration_ms: int) -> None:
+        self.fade_players([(player, start, end)], duration_ms)
+
+    def fade_players(self, fades: list[tuple[MciAudioPlayer, float, float]], duration_ms: int) -> None:
+        """Run several (player, start, end) fades over the same stretch of
+        time. A player that stops answering is dropped from the fade."""
         steps = 20
         if duration_ms <= 0:
-            player.set_volume(end)
+            for player, _start, end in fades:
+                player.set_volume(end)
             return
+        active = list(fades)
         sleep_time = max(0.01, duration_ms / 1000 / steps)
         for step in range(steps + 1):
-            volume = start + ((end - start) * step / steps)
-            try:
-                player.set_volume(volume)
-            except Exception:
+            for fade in list(active):
+                player, start, end = fade
+                try:
+                    player.set_volume(start + ((end - start) * step / steps))
+                except Exception:
+                    active.remove(fade)
+            if not active:
                 break
             time.sleep(sleep_time)
 
@@ -733,6 +784,7 @@ class ChantsRuntime:
                 # Handle reset request from Tkinter thread safely
                 if getattr(app, "_chants_reset_requested", False):
                     app._chants_reset_requested = False
+                    self._stop_away_crowd()
                     if app._chants_player is not None:
                         try:
                             current_vol = app._chants_target_volume if app._chants_target_volume > 0 else 0.05
@@ -773,11 +825,25 @@ class ChantsRuntime:
                     if non_running_reads >= 3:
                         app.matchstarted = False
                         # Only pause if not already paused by a sub-function
-                        if app._chants_player is not None and app._chants_player.is_playing() and not app._chants_paused:
-                            start_volume = app._chants_target_volume if app._chants_target_volume > 0 else 0.05
-                            self.fade_player(app._chants_player, start_volume, 0, 500)
-                            app._chants_player.pause()
-                            app._chants_paused = True
+                        home_playing = (
+                            app._chants_player is not None
+                            and app._chants_player.is_playing()
+                            and not app._chants_paused
+                        )
+                        away_playing = self._away_crowd.is_playing()
+                        if home_playing or away_playing:
+                            fades = []
+                            if home_playing:
+                                start_volume = app._chants_target_volume if app._chants_target_volume > 0 else 0.05
+                                fades.append((app._chants_player, start_volume, 0))
+                            if away_playing:
+                                fades.append(self._away_crowd.fade_out())
+                            self.fade_players(fades, 500)
+                            if home_playing:
+                                app._chants_player.pause()
+                                app._chants_paused = True
+                            if away_playing:
+                                self._away_crowd.pause()
                             app._set_display_async("audio_crowd_mode", "Paused")
                             app._set_display_async("audio_next", "Resume on return")
                     time.sleep(0.5)
@@ -842,11 +908,17 @@ class ChantsRuntime:
                     time.sleep(0.2)
                     continue
 
-                # Resume paused player when game resumes
+                # Resume paused players when game resumes
+                fades = []
                 if app._chants_paused and app._chants_player is not None and app._chants_player.is_paused():
                     app._chants_player.resume()
-                    self.fade_player(app._chants_player, 0, max(app._chants_target_volume, 0.04), 300)
+                    fades.append((app._chants_player, 0, max(app._chants_target_volume, 0.04)))
                     app._chants_paused = False
+                if self._away_crowd.is_paused():
+                    self._away_crowd.resume()
+                    fades.append(self._away_crowd.fade_in())
+                if fades:
+                    self.fade_players(fades, 300)
                     app._set_display_async("audio_crowd_mode", "Resumed")
                     app._set_display_async("audio_next", "Keep crowd running")
 
@@ -857,9 +929,16 @@ class ChantsRuntime:
                 previous_home, previous_away = app._last_chants_score_snapshot
 
                 if (score_home, score_away) != (previous_home, previous_away):
-                    # Stop current player on goal
+                    # Stop both crowds on goal
+                    fades = []
                     if app._chants_player is not None:
-                        self.fade_player(app._chants_player, 0.05, 0, 500)
+                        fades.append((app._chants_player, 0.05, 0))
+                    if self._away_crowd.is_playing():
+                        fades.append(self._away_crowd.fade_out())
+                    if fades:
+                        self.fade_players(fades, 500)
+                    self._away_crowd.stop()
+                    if app._chants_player is not None:
                         app._chants_player.stop()
                         app._chants_player.close()
                         app._chants_player = None
@@ -884,6 +963,12 @@ class ChantsRuntime:
                     continue
 
                 app._last_chants_score_snapshot = (score_home, score_away)
+
+                simultaneous = self._simultaneous_chants()
+                if not simultaneous:
+                    self._stop_away_crowd()
+                elif time.time() >= cooldown_until:
+                    self._away_crowd.tick(home_chants, away_chants, score_home, score_away)
 
                 if time.time() < cooldown_until or not home_chants:
                     app._set_display_async("audio_crowd_mode", "Cooldown" if time.time() < cooldown_until else "Awaiting home chants")
@@ -916,10 +1001,11 @@ class ChantsRuntime:
 
                 if time.time() < next_chant_after:
                     remaining = max(0.0, next_chant_after - time.time())
-                    # Try away chants during home crowd pause
+                    # Old system: try away chants during home crowd pause
                     _home_parts = self._parse_chants_config(home_chants) if home_chants else []
                     away_prob = self._safe_float(_home_parts[9], 0.35) if len(_home_parts) > 9 else 0.35
                     if (remaining > 0.5
+                            and not simultaneous
                             and away_chants
                             and app.module_enabled("AwayChants")
                             and app._chants_rng.random() < away_prob):
@@ -942,12 +1028,7 @@ class ChantsRuntime:
                 folder = parts[0].replace("/", "\\").strip("\\")
                 chants_root = app.exedir / "FSW" / "Chants" / folder
                 score_diff = score_home - score_away
-                if score_diff >= -2:
-                    subdir = "Support"
-                    volume_index = 1 if score_diff == 0 else 2 if score_diff > 0 else 3 if score_diff == -1 else 4
-                else:
-                    subdir = "Complaint"
-                    volume_index = 5
+                subdir, volume_index = crowd_mood(score_diff)
 
                 chants_dir = chants_root / subdir
                 if not chants_dir.exists():
@@ -956,7 +1037,9 @@ class ChantsRuntime:
                     continue
 
                 last_played = getattr(app, "_chants_last_track", None)
-                track = self._pick_random_track(chants_dir, last_track=last_played)
+                track = self._pick_random_track(
+                    chants_dir, last_track=last_played, exclude=self._away_crowd.track
+                )
                 if track is None:
                     app._set_display_async("audio_next", f"No tracks in {subdir}")
                     time.sleep(0.5)
@@ -979,13 +1062,7 @@ class ChantsRuntime:
                     time.sleep(0.5)
                     continue
 
-                # Crowd fatigue after 20 min without goal
-                time_since_goal = time.time() - app._chants_last_goal_time if app._chants_last_goal_time > 0 else 0.0
-                if time_since_goal > 1200:
-                    fatigue_factor = max(0.70, 1.0 - ((time_since_goal - 1200) / 1200) * 0.30)
-                else:
-                    fatigue_factor = 1.0
-                volume = max(0.02, volume * fatigue_factor)
+                volume = max(0.02, volume * self._crowd_fatigue_factor())
 
                 # Play home chant using app._chants_player
                 app._chants_target_volume = volume
@@ -1006,6 +1083,7 @@ class ChantsRuntime:
                 app.log("Chants monitor error", exc, exc_info=sys.exc_info())
             time.sleep(0.5)
 
+        self._away_crowd.stop()
         chants_memory.close()
         app.chants_thread_started = False
         app.log("Chants monitor stopped")

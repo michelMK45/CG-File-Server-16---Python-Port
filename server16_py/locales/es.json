@@ -643,6 +643,8 @@
   "tooltip.module.chants": "Reproduce los chants de la afición, las reacciones del público y los himnos de gol configurados en los ajustes de Chants. Chants visitante e Himno visitante necesitan que esté activado.",
   "module.away_chants": "Chants visitante",
   "tooltip.module.away_chants": "Reproduce además los chants del equipo visitante durante el partido y su reacción cuando marca. Requiere Chants.",
+  "module.simultaneous_chants": "Chants simultáneos",
+  "tooltip.module.simultaneous_chants": "Las aficiones local y visitante cantan a la vez, la visitante más baja. Desactívalo para volver al sistema anterior, en el que la visitante solo canta en las pausas de la local (Prob. Público visitante). Requiere Chants y Chants visitante.",
   "module.away_club_song": "Himno visitante",
   "tooltip.module.away_club_song": "Reproduce el himno del club visitante cuando marca (el del local suena siempre). Requiere Chants.",
   "tooltip.module.team_entrance": "Reproduce el himno de entrada asignado al equipo durante la salida de los jugadores al campo, hasta el saque inicial.",
