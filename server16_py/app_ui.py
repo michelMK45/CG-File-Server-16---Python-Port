@@ -5262,7 +5262,7 @@ class UIMixin:
         self._setup_progress_label.pack(side="left", padx=(8, 0))
         btn_row = tk.Frame(footer, bg=self.card)
         btn_row.pack(fill="x")
-        ttk.Button(btn_row, text=self.tr("button.refresh"), command=self.refresh_setup_tab).pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ttk.Button(btn_row, text=self.tr("button.refresh"), command=self._refresh_setup_clicked).pack(side="left", fill="x", expand=True, padx=(0, 6))
         self._run_setup_btn = ttk.Button(btn_row, text=self.tr("button.run_setup"), command=self._run_setup)
         self._run_setup_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self._regen_bh_btn = ttk.Button(btn_row, text=self.tr("button.regen_bh"), command=self._run_regen_bh, state="disabled")
@@ -5333,10 +5333,17 @@ class UIMixin:
             ).pack(side="left")
             dot = tk.Label(row, text="○", bg=self.card, fg=self.muted, font=("Bahnschrift", 11), width=2)
             dot.pack(side="left")
-            tk.Label(row, text=self.tr(label_key), bg=self.card, fg=self.fg, font=("Bahnschrift", 10), anchor="w").pack(side="left", fill="x", expand=True)
+            # packed before the name: a long name is what gets cut, never the status
             status_lbl = tk.Label(row, text=self.tr("setup.status.not_applicable"), bg=self.card, fg=self.muted, font=("Bahnschrift", 9), anchor="e")
             status_lbl.pack(side="right", padx=(4, 4))
+            tk.Label(row, text=self.tr(label_key), bg=self.card, fg=self.fg, font=("Bahnschrift", 10), anchor="w").pack(side="left", fill="x", expand=True)
             self._setup_status_vars[item_key] = (dot, status_lbl)
+
+        def hint(parent: tk.Frame, label_key: str) -> None:
+            tk.Label(
+                parent, text=self.tr(label_key), bg=self.card, fg=self.muted,
+                font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
+            ).pack(fill="x", pady=(4, 0))
 
         # Left column: prerequisites + everything with an install checkbox (FSW
         # sources, the two optional extras). Right column: status-only info (user
@@ -5361,24 +5368,28 @@ class UIMixin:
         source_row(left_col, "setup.item.fsw_scoreboard", "fsw_scoreboard")
         source_row(left_col, "setup.item.fsw_tvlogo", "fsw_tvlogo")
 
-        # The CGFS16 menu inside FIFA 16's own UI (R3 on the match hub), from the bundled package
-        # resources/ingame/mod (ingame_menu_install.py). Run Setup installs or updates it; the button
-        # below removes it (and puts back the game files it changed).
-        section(left_col, "setup.section.ingame_menu")
+        # Our FIFA Plugin Loader plugins, all copied from bin/ to <game>/plugins/ by Run Setup.
+        section(left_col, "setup.section.server_plugins")
+        hint(left_col, "setup.hint.server_plugins")
+        # SERVER16_Menu.asi and the R3 screen it draws on (resources/ingame/mod, ingame_menu_install.py).
+        # The button removes both and puts back the game files the screen changed.
         source_row(left_col, "setup.item.ingame_menu", "ingame_menu")
         _ingame_row = tk.Frame(left_col, bg=self.card)
-        _ingame_row.pack(fill="x", pady=(2, 0))
+        _ingame_row.pack(fill="x", pady=(2, 6))
         self._uninstall_ingame_menu_btn = ttk.Button(
             _ingame_row, text=self.tr("button.uninstall_ingame_menu"), command=self._uninstall_ingame_menu,
             state="disabled",
         )
         self._uninstall_ingame_menu_btn.pack(side="left")
-        # A FIFA UI theme (FIP's theme switcher) replaces kickoffhub.big and the nav flows the menu
-        # hooks into, so the R3 entry disappears; the safe order is uninstall menu -> theme -> menu.
-        tk.Label(
-            left_col, text=self.tr("setup.hint.ingame_menu_theme"), bg=self.card, fg=self.gold,
-            font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
-        ).pack(fill="x", pady=(4, 0))
+        # SERVER16_Ropes.asi (net_ropes.py): hides the goal-net ropes per stadium (6th net value).
+        # Optional, so unchecked.
+        source_row(left_col, "setup.item.ropes_plugin", "ropes_plugin")
+        self._setup_install_vars["ropes_plugin"].set(False)
+        hint(left_col, "setup.hint.ropes_plugin")
+        # SERVER16_Subs.asi (l9_extender.py): substitutions per team and match. Optional, so unchecked.
+        source_row(left_col, "setup.item.subs_plugin", "subs_plugin")
+        self._setup_install_vars["subs_plugin"].set(False)
+        hint(left_col, "setup.hint.subs_plugin")
 
         # SERVER 16 Safe Loading (safe_loading.py): FIFA's Play Match greyed while the stadium copies. Its own
         # hook in the same KickOffHub as the menu's R3, installed apart (works with or without the menu).
@@ -5392,20 +5403,7 @@ class UIMixin:
             state="disabled",
         )
         self._uninstall_safe_loading_btn.pack(side="left")
-        tk.Label(
-            left_col, text=self.tr("setup.hint.safe_loading"), bg=self.card, fg=self.muted,
-            font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
-        ).pack(fill="x", pady=(4, 0))
-
-        # SERVER16_Ropes.asi (net_ropes.py): FIFA Plugin Loader plugin that hides the goal-net ropes per
-        # stadium (6th net value). Optional, so unchecked; Run Setup copies bin/ -> <game>/plugins/.
-        section(left_col, "setup.section.ropes_plugin")
-        source_row(left_col, "setup.item.ropes_plugin", "ropes_plugin")
-        self._setup_install_vars["ropes_plugin"].set(False)
-        tk.Label(
-            left_col, text=self.tr("setup.hint.ropes_plugin"), bg=self.card, fg=self.muted,
-            font=("Bahnschrift", 9), anchor="w", justify="left", wraplength=340,
-        ).pack(fill="x", pady=(4, 0))
+        hint(left_col, "setup.hint.safe_loading")
 
         section(right_col, "setup.section.user_folders")
         status_row(right_col, "setup.item.gbd_stadium", "gbd_stadium")
@@ -5822,6 +5820,12 @@ class UIMixin:
             dot.configure(text="●", fg=self.error)
             lbl.configure(text=text, fg=self.error)
 
+    def _refresh_setup_clicked(self) -> None:
+        """The Refresh button: the rows, plus a new scan of the BH index (~2 s, in a worker). The other
+        callers of refresh_setup_tab do not need the scan."""
+        self.refresh_setup_tab()
+        self._start_bh_check("Refresh")
+
     def refresh_setup_tab(self) -> None:
         if not self._setup_status_vars:
             return
@@ -5902,7 +5906,7 @@ class UIMixin:
         self._refresh_bh_status(_set)
         self._refresh_ingame_menu_status(_set)
         self._refresh_safe_loading_status(_set)
-        self._refresh_ropes_plugin_status(_set)
+        self._refresh_server_plugin_status(_set)
 
         # Destination folders
         for key, path in (
@@ -6008,6 +6012,7 @@ class UIMixin:
         do_ingame_menu = install_vars.get("ingame_menu", tk.BooleanVar(value=False)).get()
         do_safe_loading = install_vars.get("safe_loading", tk.BooleanVar(value=False)).get()
         do_ropes_plugin = install_vars.get("ropes_plugin", tk.BooleanVar(value=False)).get()
+        do_subs_plugin = install_vars.get("subs_plugin", tk.BooleanVar(value=False)).get()
 
         btn = getattr(self, "_run_setup_btn", None)
         if btn:
@@ -6070,6 +6075,9 @@ class UIMixin:
                 if do_ropes_plugin:
                     self._install_ropes_plugin_blocking()
 
+                if do_subs_plugin:
+                    self._install_subs_plugin_blocking()
+
                 _set_pb(10)
                 self.after(0, self._set_setup_progress, self.tr("progress.setup.extracting"))
                 self.log("Extracting FSW sources from game archives...")
@@ -6115,6 +6123,11 @@ class UIMixin:
                 pb["value"] = 0
             self._set_setup_progress("")
             self.refresh_setup_tab()
+            if do_subs_plugin:
+                self._refresh_extender_state()   # the dashboard's substitutions row now goes through the plugin
+                if self._l9_wechsel_active():
+                    self.log("Substitutions plugin: dinput8 L9's own [Wechsel] is on too; confirm the substitutions "
+                             "on the Dashboard to switch it off")
             if btn:
                 btn.configure(state="normal")
             if _setup_succeeded[0]:
@@ -6125,50 +6138,67 @@ class UIMixin:
 
         threading.Thread(target=_work, daemon=True).start()
 
-    # --- SERVER16_Ropes.asi, goal-net ropes plugin (net_ropes.py) ------------------------------------
-    def _refresh_ropes_plugin_status(self, set_status) -> None:
-        from . import net_ropes
+    # --- SERVER16_Ropes.asi (net_ropes.py) and SERVER16_Subs.asi (l9_extender.py) --------------------
+    def _refresh_server_plugin_status(self, set_status) -> None:
+        from . import net_ropes, plugin_loader
 
-        if not hasattr(self, "fifaEXE") or self.fifaEXE == "default":
-            set_status("ropes_plugin", None, self.tr("setup.status.not_applicable"))
-            return
-        bundled = net_ropes.bundled_plugin(self.resource_dir)
-        state = net_ropes.plugin_state(self.exedir, bundled)
-        if state == net_ropes.STATE_INSTALLED:
-            set_status("ropes_plugin", True, self.tr("setup.status.ropes_installed"))
-        elif bundled is None and state == net_ropes.STATE_MISSING:
-            set_status("ropes_plugin", None, self.tr("setup.status.ropes_not_bundled"))
-        else:
-            set_status("ropes_plugin", None, self.tr(f"setup.status.ropes_{state}"))
+        subs = l9_extender.SUBS_PLUGIN_NAME
+        subs_bundled = plugin_loader.bundled_plugin(self.resource_dir, subs)
+        ropes_bundled = net_ropes.bundled_plugin(self.resource_dir)
+        linked = hasattr(self, "fifaEXE") and self.fifaEXE != "default"
+        for key, bundled, state_of in (
+            ("ropes_plugin", ropes_bundled, lambda: net_ropes.plugin_state(self.exedir, ropes_bundled)),
+            ("subs_plugin", subs_bundled, lambda: plugin_loader.plugin_state(self.exedir, subs, subs_bundled)),
+        ):
+            if not linked:
+                set_status(key, None, self.tr("setup.status.not_applicable"))
+                continue
+            state = state_of()
+            if bundled is None and state == plugin_loader.STATE_MISSING:
+                state = "not_bundled"
+            set_status(key, True if state == plugin_loader.STATE_INSTALLED else None,
+                       self.tr(f"setup.status.plugin_{state}"))
 
-    def _ropes_plugin_fifa_running(self) -> None:
+    def _server_plugin_fifa_running(self, file_name: str) -> None:
         from tkinter import messagebox
 
-        messagebox.showwarning(self.tr("message.fifa16"), self.tr("message.ropes_plugin.fifa_running"))
+        messagebox.showwarning(self.tr("message.fifa16"), self.tr("message.server_plugin.fifa_running", file=file_name))
 
     def _install_ropes_plugin_blocking(self) -> bool:
-        """Installs or updates plugins/SERVER16_Ropes.asi (worker thread of Run Setup). Never raises."""
         from . import net_ropes
 
-        bundled = net_ropes.bundled_plugin(self.resource_dir)
+        return self._install_server_plugin_blocking(
+            "Ropes plugin", net_ropes.PLUGIN_FILE, net_ropes.bundled_plugin(self.resource_dir),
+            lambda bundled: net_ropes.install_plugin(self.exedir, bundled))
+
+    def _install_subs_plugin_blocking(self) -> bool:
+        from . import plugin_loader
+
+        name = l9_extender.SUBS_PLUGIN_NAME
+        return self._install_server_plugin_blocking(
+            "Substitutions plugin", name, plugin_loader.bundled_plugin(self.resource_dir, name),
+            lambda bundled: plugin_loader.install_plugin(self.exedir, name, bundled))
+
+    def _install_server_plugin_blocking(self, label: str, file_name: str, bundled, install) -> bool:
+        """Installs or updates plugins/<file_name> (worker thread of Run Setup). Never raises."""
         if bundled is None:
-            self.log(f"Ropes plugin: {net_ropes.PLUGIN_FILE} is not bundled with this build, not installed")
+            self.log(f"{label}: {file_name} is not bundled with this build, not installed")
             return False
         try:
-            target = net_ropes.install_plugin(self.exedir, bundled)
+            target = install(bundled)
         except PermissionError:
-            self.log("Ropes plugin: not installed, FIFA 16 has it loaded (close FIFA and run Setup again)")
-            self.after(0, self._ropes_plugin_fifa_running)
+            self.log(f"{label}: not installed, FIFA 16 has it loaded (close FIFA and run Setup again)")
+            self.after(0, self._server_plugin_fifa_running, file_name)
             return False
         except OSError as exc:
-            self.log(f"Ropes plugin: install failed ({exc})")
+            self.log(f"{label}: install failed ({exc})")
             return False
-        self.log(f"Ropes plugin: installed {target}")
+        self.log(f"{label}: installed {target}")
         return True
 
     # --- CGFS16 menu inside FIFA 16's UI (ingame_menu_install.py) ---------------------------------
     def _refresh_ingame_menu_status(self, set_status) -> None:
-        from .ingame_menu_install import status
+        from .ingame_menu_install import PLUGIN_DISABLED, PLUGIN_NO_LOADER, PLUGIN_OK, status
 
         st = status(self.exedir)
         btn = getattr(self, "_uninstall_ingame_menu_btn", None)
@@ -6179,7 +6209,9 @@ class UIMixin:
             set_status("ingame_menu", None, self.tr(key))
         elif st.without_r3:
             set_status("ingame_menu", None, self.tr("setup.status.ingame_no_r3"))
-        elif st.bundled and not st.up_to_date:
+        elif st.plugin in (PLUGIN_NO_LOADER, PLUGIN_DISABLED):
+            set_status("ingame_menu", None, self.tr(f"setup.status.ingame_plugin_{st.plugin}"))
+        elif st.bundled and (not st.up_to_date or st.plugin != PLUGIN_OK):
             set_status("ingame_menu", None, self.tr("setup.status.ingame_update").format(build=st.bundled))
         else:
             set_status("ingame_menu", True, self.tr("setup.status.ingame_installed").format(build=st.installed))
@@ -6209,8 +6241,8 @@ class UIMixin:
 
     def _repair_ingame_menu_blocking(self, why: str) -> bool:
         """Installs the in-game menu again if something replaced its files since it was installed -- a FIFA
-        theme brings its own KickOffHub and nav flows, which drops R3 (ingame_menu_install.drift). Worker
-        thread; does nothing while FIFA runs (the files can only change with it closed). Never raises.
+        theme brings its own KickOffHub and nav flows, which drops R3 (ingame_menu_install.drift) -- or this app has a newer build
+        of it or of its plugin. Worker thread; does nothing while FIFA runs (the files can only change with it closed). Never raises.
         True if it repaired."""
         from .ingame_menu_install import FifaRunning, repair
 

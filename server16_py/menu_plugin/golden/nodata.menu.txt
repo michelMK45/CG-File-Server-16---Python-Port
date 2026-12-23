@@ -1,0 +1,16 @@
+SOURCE=CG Server 16
+STAMP=2026-11-10 22:00:00
+ACK=0
+LANG=eng
+STYLE=rich
+TAB_STADIUM={{tab_stadium}}
+TAB_SCOREBOARD={{tab_scoreboard}}
+TAB_TVLOGO={{tab_tvlogo}}
+TAB_MOVIES={{tab_movies}}
+TAB_KITS={{tab_kits}}
+TABS=G	*	Todos	3
+G	ARG	Argentina	1
+G	ESP	España	2
+S	ARG - Alpha	Alpha	ARG	A	alpha argentina arg	al.dds
+S	ESP - Bravo	Bravo	ESP	B	bravo espana spain esp	
+S	C	C	ESP	C	c espana spain esp	c.dds

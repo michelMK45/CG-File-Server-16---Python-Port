@@ -1,0 +1,11 @@
+#MENU=list
+#LANG=eng
+#SEQ=4
+ADD|C
+SAVE
+ADD|C
+SET|STADIUMPOLICE|8
+SAVE
+ROW|STADIUMENTRY2|C||Assigned. Press A to change its assets.\nPolice: 9. Pitch pattern: 0. Net colour: None (the stadium's own). \nApp data (CG Server 16, 2026-11-10 22:00:00)|c.dds
+ROW|STADIUMMATCH|Match stadium|Camp Nou|Which one of the list is used in every match of this assignment (kept until you change it). Picker/Random: as usual, the overlay's picker or a random one, depending on the app's setting.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+RECORD=CGFS16OUT|v1|5|LANG=0:eng|SV1_STADIUM=0:C|SV1_STADIUMPOLICE=3:4|SV1_STADIUMPITCH=0:0|SV1_STADIUMNET=0:None (the stadium's own)|SV2_STADIUM=0:C|SV2_STADIUMPOLICE=8:9|SV2_STADIUMPITCH=0:0|SV2_STADIUMNET=0:None (the stadium's own)|END

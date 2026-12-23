@@ -127,6 +127,33 @@ def ensure_asset_images(exedir: str | Path, assets: list[tuple[str, str, Path]])
 
 # --- movie previews: the packs' bootflowoutro.vp8, where the menu's MoviePlayer can play them -----------------
 
+# --- the country flags of the Rich menu's stadium picker (resources/rmlui/flags/<iso>.png) -----------------------
+
+def flag_image_rel(iso: str) -> str:
+    """SERVER16_Menu.asi's path for a flag (menu.txt FLAGS=<group>:<iso>)."""
+    return f"cgfs16/img/flag/{iso}.dds"
+
+
+def ensure_flag_images(exedir: str | Path, flags: list[tuple[str, Path]]) -> tuple[int, int]:
+    """[(iso, the app's PNG)] -> (made, available), as ensure_stadium_images; at the PNG's own size."""
+    made = available = 0
+    for iso, source in flags:
+        target = Path(exedir) / "data" / "ui" / flag_image_rel(iso)
+        try:
+            if not target.exists() or target.stat().st_mtime < Path(source).stat().st_mtime:
+                with Image.open(source) as image:
+                    data = dds_a8r8g8b8(image)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                tmp = target.with_suffix(".tmp")
+                tmp.write_bytes(data)
+                tmp.replace(target)
+                made += 1
+            available += 1
+        except Exception:  # noqa: BLE001 - no flag for that country, nothing else
+            continue
+    return made, available
+
+
 def movie_video_file(exedir: str | Path, name: str) -> Path:
     return Path(exedir) / MOVIE_DIR / (hashlib.sha1(name.encode("utf-8")).hexdigest()[:16] + ".vp8")
 

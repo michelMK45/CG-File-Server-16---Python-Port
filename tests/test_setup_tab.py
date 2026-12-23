@@ -4,9 +4,12 @@ import json
 import tempfile
 import tkinter as tk
 import unittest
+import unittest.mock
 from pathlib import Path
+from tkinter import ttk
 from types import SimpleNamespace
 
+from server16_py import ingame_menu_install
 from server16_py.app_ui import UIMixin
 from server16_py.app_bh_check import BhCheckMixin
 
@@ -116,12 +119,34 @@ class SetupGeneralTabTests(unittest.TestCase):
                     if isinstance(w, tk.Label) and str(w.cget("text")).startswith("setup.section.")]
 
         self.assertEqual(section_titles(left), [
-            "setup.section.prerequisites", "setup.section.fsw_sources", "setup.section.ingame_menu",
-            "setup.section.safe_loading", "setup.section.ropes_plugin", "setup.section.extra_assets",
+            "setup.section.prerequisites", "setup.section.fsw_sources", "setup.section.server_plugins",
+            "setup.section.safe_loading", "setup.section.extra_assets",
             "setup.section.extra_revmod",
         ])
         self.assertEqual(section_titles(right), ["setup.section.user_folders", "setup.section.dest_folders"])
         self.assertIn("dest_lua", self.app._setup_status_vars)
+
+    def test_the_server_plugins_share_one_section(self) -> None:
+        labels = self.labels()
+        start, end = labels.index("setup.section.server_plugins"), labels.index("setup.section.safe_loading")
+        for item in ("setup.item.ingame_menu", "setup.item.ropes_plugin", "setup.item.subs_plugin", "setup.hint.server_plugins"):
+            self.assertTrue(start < labels.index(item) < end, item)
+
+    def test_the_refresh_button_scans_the_bh_index_again(self) -> None:
+        def buttons(widget: tk.Misc) -> list[ttk.Button]:
+            out = [widget] if isinstance(widget, ttk.Button) else []
+            for child in widget.winfo_children():
+                out += buttons(child)
+            return out
+
+        reasons: list[str] = []
+        self.app._start_bh_check = reasons.append
+        self.app.refresh_setup_tab()             # what other code calls: no scan
+        self.assertEqual(reasons, [])
+        (self.exedir / "FSW" / "settings.ini").write_text("[Modules]\n", encoding="utf-8")
+        next(b for b in buttons(self.root) if b.cget("text") == "button.refresh").invoke()
+        self.assertEqual(len(reasons), 1)
+        self.assertFalse(self.app._setup_install_vars["settings_ini"].get())   # and the rows are read again
 
     def test_settings_ini_is_unchecked_when_the_file_exists(self) -> None:
         (self.exedir / "FSW" / "settings.ini").write_text("[Modules]\n", encoding="utf-8")
@@ -157,8 +182,17 @@ class SetupGeneralTabTests(unittest.TestCase):
         manifest.write_text(json.dumps({"created": {"x": {}}, "patched": {}, "hashes": [], "installed": "old"}),
                             encoding="utf-8")
         self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.ingame_plugin_no_loader")
+        with unittest.mock.patch.object(ingame_menu_install.plugin_loader, "asi_loader_installed", lambda d: True):
+            self.app.refresh_setup_tab()
         self.assertEqual(status.cget("text"), "setup.status.ingame_update")
         self.assertEqual(str(self.app._uninstall_ingame_menu_btn.cget("state")), "normal")
+        for plugin, key in (("no_loader", "ingame_plugin_no_loader"), ("disabled", "ingame_plugin_disabled"),
+                            ("missing", "ingame_update"), ("outdated", "ingame_update"), ("ok", "ingame_installed")):
+            st = ingame_menu_install.MenuStatus("b", "b", plugin=plugin)
+            with unittest.mock.patch.object(ingame_menu_install, "status", lambda exedir: st):
+                self.app.refresh_setup_tab()
+            self.assertEqual(status.cget("text"), f"setup.status.{key}")
 
     def test_safe_loading_row_is_optional_and_shows_its_install_state(self) -> None:
         self.assertFalse(self.app._setup_install_vars["safe_loading"].get())
@@ -178,22 +212,62 @@ class SetupGeneralTabTests(unittest.TestCase):
         self.assertFalse(self.app._setup_install_vars["ropes_plugin"].get())
         _dot, status = self.app._setup_status_vars["ropes_plugin"]
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_no_loader")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_no_loader")
         (self.exedir / "winmm.dll").write_bytes(b"MZ" + "FIFA Plugin Loader".encode("utf-16-le"))
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_not_bundled")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_not_bundled")
         bundled = self.app.resource_dir / "bin" / "SERVER16_Ropes.asi"
         bundled.parent.mkdir(parents=True)
         bundled.write_bytes(b"MZ v2")
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_missing")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_missing")
         (self.exedir / "plugins").mkdir()
         (self.exedir / "plugins" / "SERVER16_Ropes.asi").write_bytes(b"MZ v1")
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_outdated")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_outdated")
         (self.exedir / "plugins" / "SERVER16_Ropes.asi").write_bytes(b"MZ v2")
         self.app.refresh_setup_tab()
-        self.assertEqual(status.cget("text"), "setup.status.ropes_installed")
+        self.assertEqual(status.cget("text"), "setup.status.plugin_installed")
+
+
+    def test_subs_plugin_is_optional_installs_and_shows_its_state(self) -> None:
+        self.assertFalse(self.app._setup_install_vars["subs_plugin"].get())
+        logs: list[str] = []
+        self.app.log = logs.append
+        _dot, status = self.app._setup_status_vars["subs_plugin"]
+        (self.exedir / "winmm.dll").write_bytes(b"MZ" + "FIFA Plugin Loader".encode("utf-16-le"))
+        self.assertFalse(self.app._install_subs_plugin_blocking())   # not in this build
+        self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.plugin_not_bundled")
+        bundled = self.app.resource_dir / "bin" / "SERVER16_Subs.asi"
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(b"MZ v2")
+        installed = self.exedir / "plugins" / "SERVER16_Subs.asi"
+        self.assertTrue(self.app._install_subs_plugin_blocking())
+        self.assertEqual(installed.read_bytes(), b"MZ v2")
+        self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.plugin_installed")
+        # an older copy switched off in the Plugins tab is updated and stays off; its ini is not touched
+        off = installed.rename(installed.with_name("SERVER16_Subs.asi.disabled"))
+        off.write_bytes(b"MZ v1")
+        ini = installed.with_name("SERVER16_Subs.ini")
+        ini.write_text("[Substitutions]\nCount=7\n", encoding="utf-8")
+        self.assertTrue(self.app._install_subs_plugin_blocking())
+        self.assertEqual((off.read_bytes(), installed.exists()), (b"MZ v2", False))
+        self.assertIn("Count=7", ini.read_text(encoding="utf-8"))
+        self.app.refresh_setup_tab()
+        self.assertEqual(status.cget("text"), "setup.status.plugin_disabled")
+
+    def test_a_plugin_fifa_has_loaded_is_reported_by_name(self) -> None:
+        bundled = self.app.resource_dir / "bin" / "SERVER16_Subs.asi"
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(b"MZ")
+        self.app.log = lambda _line: None
+        posted: list[tuple] = []
+        self.app.after = lambda _ms, func, *args: posted.append((func, args))
+        with unittest.mock.patch("server16_py.plugin_loader.shutil.copyfile", side_effect=PermissionError):
+            self.assertFalse(self.app._install_subs_plugin_blocking())
+        self.assertEqual(posted, [(self.app._server_plugin_fifa_running, ("SERVER16_Subs.asi",))])
 
 
 class SetupLocaleTests(unittest.TestCase):
@@ -201,16 +275,18 @@ class SetupLocaleTests(unittest.TestCase):
         for lang in ("en", "es", "pt"):
             catalog = json.loads((LOCALES / f"{lang}.json").read_text(encoding="utf-8"))
             for key in ("setup.section.extra_assets", "setup.section.extra_revmod", "setup.item.fsw_netmesh",
-                        "setup.section.ingame_menu", "setup.item.ingame_menu", "button.uninstall_ingame_menu",
+                        "setup.section.server_plugins", "setup.hint.server_plugins", "setup.item.ingame_menu", "button.uninstall_ingame_menu",
                         "setup.status.ingame_installed", "setup.status.ingame_update",
                         "setup.status.ingame_not_installed", "setup.status.ingame_no_package",
-                        "setup.status.ingame_no_r3", "progress.setup.ingame_menu",
+                        "setup.status.ingame_no_r3", "setup.status.ingame_plugin_no_loader",
+                        "setup.status.ingame_plugin_disabled", "progress.setup.ingame_menu",
                         "message.ingame_menu.fifa_running", "message.ingame_menu.confirm_uninstall",
-                        "setup.section.ropes_plugin", "setup.item.ropes_plugin", "setup.hint.ropes_plugin",
-                        "setup.status.ropes_installed", "setup.status.ropes_outdated",
-                        "setup.status.ropes_disabled", "setup.status.ropes_missing",
-                        "setup.status.ropes_no_loader", "setup.status.ropes_not_bundled",
-                        "message.ropes_plugin.fifa_running",
+                        "setup.item.ropes_plugin", "setup.hint.ropes_plugin",
+                        "setup.item.subs_plugin", "setup.hint.subs_plugin",
+                        "setup.status.plugin_installed", "setup.status.plugin_outdated",
+                        "setup.status.plugin_disabled", "setup.status.plugin_missing",
+                        "setup.status.plugin_no_loader", "setup.status.plugin_not_bundled",
+                        "message.server_plugin.fifa_running",
                         "dialog.editor.net_ropes_warning.missing", "dialog.editor.net_ropes_warning.disabled",
                         "dialog.editor.net_ropes_warning.outdated", "dialog.editor.net_ropes_warning.no_loader",
                         "dialog.editor.field.net_ropes", "dialog.editor.net_ropes_hint",

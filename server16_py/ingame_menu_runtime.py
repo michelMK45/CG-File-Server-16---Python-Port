@@ -1,19 +1,16 @@
 """The CGFS16 menu inside FIFA 16's own interface (cgfs-ingame project): the app's side of the link.
 
-The menu (Customise > Edit Teams > CGFS16, and R3 on the pre-match KickOffHub) is a FIFA 16 screen of ours,
-a clone of FIFA's Game Settings (tabs, rows with < value >, an image). It talks to the app in two ways,
-both proven in-game (cgfs-ingame docs/fase3-conexion.md and docs/menu-pestanas.md):
+The menu (R3 on the pre-match KickOffHub) is drawn by the plugin SERVER16_Menu.asi (menu_plugin/) over a FIFA 16
+screen of ours that only forwards the keys to it (cgfs-ingame's menudata.py). It talks to the app through two files:
 
-  app -> menu   data/ui/cgfs16/data.big: a one-frame Apt movie the menu loads with loadMovie every time it
-                opens. Its data is one text of "KEY=value" lines (row values, the current selection, ACK,
-                and optionally the tab/row structure and images), written into a fixed template
-                (resources/ingame/data_template.big) by ingame_datafile.render. FIFA re-reads it on every
-                visit, so it can be rewritten while FIFA runs.
-  menu -> app   when the menu is left with BACK after a change, it leaves
-                "CGFS16OUT|v1|<seq>|NAME=<index>:<text>|...|END" in ActionScript memory; when the page
-                'game/screens/cgfs16/CGFS16Menu' is left, a worker thread scans FIFA's memory read-only for
-                the newest record (ingame_recordscan, ~3.5 s for ~3.7 GB the first time, then the regions
-                where records were seen first).
+  app -> menu   data/ui/cgfs16/menu.txt: one text of "KEY=value" lines (row values, the current selection,
+                ACK, and optionally the tab/row structure and images) cut into chunks of at most 16 KB
+                (ingame_datafile.menu_text), written atomically. The plugin reads it whole when the menu
+                opens, so it can be rewritten while FIFA runs.
+  menu -> app   when the menu is left with BACK after a change, the plugin writes
+                "CGFS16OUT|v1|<seq>|NAME=<index>:<text>|...|END" to
+                data/ui/cgfs16/menu_out/NNNNNNNN.txt and poll_saves (every poll_process tick, 500 ms) applies and
+                deletes it. A file older than the app's start (a save made while the app was closed) is dropped.
 
 What the rows mean here:
   Marcador / Logo TV   as the F12's ScoreBoards / TV Logos tabs: "Asignar a" (Home Team -> [HomeTeamScoreBoard] /
@@ -30,8 +27,9 @@ What the rows mean here:
                        "<stadium>,<police>,<pitch>,<net>" of the key) and "Estadio del partido" (Selector/Al azar or one of
                        them, saved in settings.ini [ForcedStadium] <section>_<key>: StadiumRuntime uses it for every
                        match of that assignment, before random or the picker, until Selector/Al azar again). A on "+ Agregar" or a stadium opens its assets, as the F12 overlay's stadium
-                       wizard: the stadium (every one of StadiumGBD, with its preview from ingame_images; locked
-                       when editing one), then STADIUM_OPTIONS: police, pitch pattern, net colour (the entry's
+                       wizard: the stadium (picked on "+ Agregar" from the catalog SERVER16_Menu.asi pages through, with
+                       filters País / Buscar / Letra and its preview from ingame_images; locked when editing
+                       one; the data names stadiums, never by position), then STADIUM_OPTIONS: police, pitch pattern, net colour (the entry's
                        triple, per scope) and goalpost model/texture, net mesh, entrance camera (their own
                        sections keyed by the stadium), each showing what that stadium has now. "Guardar" adds it
                        to the list (an assigned one keeps its place), "Quitar" takes an assigned one out (the key
@@ -61,14 +59,17 @@ from __future__ import annotations
 
 import datetime
 import re
+import os
 import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import ingame_datafile, ingame_images, ingame_menu_texts, ingame_recordscan
+from . import ingame_datafile, ingame_images, ingame_menu_texts, single_instance
+from . import ingame_recordscan   # parse / newest
 from .ingame_kits import InGameKits
-from .file_tools import _bundled_resource_path, discover_stadium_names
+from .file_tools import discover_stadium_names
+from .stadium_countries import FIFA_FLAGS, flag_path
 
 if TYPE_CHECKING:
     from .app import Server16App
@@ -76,8 +77,9 @@ if TYPE_CHECKING:
 MENU_PAGE = "game/screens/cgfs16/CGFS16Menu"
 SLOW_DATA_SECONDS = 0.25   # write_data runs on the Tk thread: slower than this is logged (match loading waits)
 MENU_MOVIE = Path("data/ui/game/screens/cgfs16/cgfs16menu.big")
-DATA_MOVIE = Path("data/ui/cgfs16/data.big")
-TEMPLATE = "ingame/data_template.big"
+MENU_DATA = Path("data/ui/cgfs16/menu.txt")     # app -> menu (SERVER16_Menu.asi serves it)
+SAVES_DIR = Path("data/ui/cgfs16/menu_out")      # menu -> app (SERVER16_Menu.asi writes one file per save)
+STALE_SLACK_SECONDS = 2.0   # a save file this much older than the app's start is from before it: dropped
 # the texts in Spanish (tests, docs); the menu gets them in the game's language (InGameMenuRuntime.t)
 DEFAULT_LABEL = "Por defecto (FIFA 16)"
 NOT_YET = "Próximamente"
@@ -154,11 +156,10 @@ class InGameMenuRuntime:
     def __init__(self, app: "Server16App") -> None:
         self.app = app
         self.last_seq = 0        # the newest menu save processed in this FIFA session
-        self.hot: list[tuple[int, int]] = []  # memory regions where save records were found
-        self.busy = False        # a scan is running in a worker thread
+        self._started = time.time()   # saves (menu_out files) older than this were made with the app closed
+        self._handled: set[str] = set()   # menu_out files handled but not deleted (locked): never read again
         self._pid: int | None = None
         self._written: str | None = None  # the last data text written (without its STAMP line)
-        self._template: bytes | None = None
         self._stadium_scopes: list[tuple[str, str, str]] = []   # the Estadio scopes the data was written with
         self._movie_scopes: list[tuple[str, str, str]] = []     # the Vídeos scopes
         self._pack_scopes: dict[str, list[tuple[str, str, str]]] = {}   # the Marcador / Logo TV scopes
@@ -166,6 +167,8 @@ class InGameMenuRuntime:
         self._images_started = False
         self.images_busy = False   # the previews are being made in a worker thread
         self.kits = InGameKits(self)   # the Equipaciones tab
+        self._catalog_cache: tuple | None = None   # (key, entries, chips) of the picker's stadium catalog
+        self.menu_on_screen = False   # FIFA is showing the menu's page (the F12 overlay stays closed over a Rich one)
 
     # --- language ----------------------------------------------------------------------------
     def language(self) -> str:
@@ -193,7 +196,6 @@ class InGameMenuRuntime:
         if pid != self._pid:
             self._pid = pid
             self.last_seq = 0
-            self.hot = []
             self._written = None
 
     def rows(self) -> tuple[dict[str, list[str]], dict[str, int]]:
@@ -370,12 +372,6 @@ class InGameMenuRuntime:
         if not names:
             return [f"TITLE_{STADIUM_ROW}=" + self.t("tab_stadium"), f"DESC_{STADIUM_ROW}=" + self.t("no_stadiums")], \
                    {STADIUM_ROW: ["-"]}, {STADIUM_ROW: 0}
-        exedir = Path(self.app.exedir)
-        # a stadium without its own preview gets the app's placeholder, as the F12 shows
-        # (_resolve_stadium_preview_path_or_default); anything else unknown: the menu's logo
-        placeholder = ingame_images.PLACEHOLDER_REL if (exedir / "data" / "ui" / ingame_images.PLACEHOLDER_REL).exists() else ""
-        images = [ingame_images.stadium_image_rel(n) if ingame_images.stadium_image_file(exedir, n).exists()
-                  else placeholder for n in names]
         options = [row for row, *_ in STADIUM_OPTIONS]
         r = STADIUM_ROW
         lines = [f"ROWS_{r}=" + "|".join([SCOPE_ROW, r] + options), f"PARENT_{r}={SCOPE_ROW}", f"LIST_{r}={r}",
@@ -387,11 +383,19 @@ class InGameMenuRuntime:
                  f"TITLE_{r}DEL=" + self.t("remove"), f"DESC_{r}DEL=" + self.t("remove_desc"),
                  f"TITLE_{r}MATCH=" + self.t("match"), f"DESC_{r}MATCH=" + self.t("match_desc"),
                  f"{r}MATCH_FIRST=" + self.t("random")]
-        if any(images):
-            lines.append(f"IMG_{r}=" + "|".join(images))
+        # the picker (+ Agregar): its rows' texts; the stadiums come page by page from SERVER16_Menu.asi (catalog())
+        lines += [f"TITLE_{r}GROUP=" + self.t("pick_country"), f"DESC_{r}GROUP=" + self.t("pick_country_desc"),
+                  f"TITLE_{r}SEARCH=" + self.t("pick_search"), f"DESC_{r}SEARCH=" + self.t("pick_search_desc"),
+                  f"{r}SEARCH_EMPTY=" + self.t("pick_search_empty"),
+                  f"TITLE_{r}PAGE=" + self.t("pick_page"), f"DESC_{r}PAGE=" + self.t("pick_page_desc"),
+                  f"DESC_{r}PICK=" + self.t("pick_desc"), f"{r}PICK_NONE=" + self.t("pick_none")]
         for g, (_label, section, key) in enumerate(scopes):
             assigned = self.listed_stadiums(section, key, names)
-            lines.append(f"{r}_LIST@{g}=" + "|".join(str(names.index(n)) for n in assigned))
+            # by name, never by position (the catalog's order depends on translated country names)
+            lines.append(f"{r}_LIST@{g}=" + "|".join(assigned))
+            images = [self.stadium_preview(n) for n in assigned]
+            if any(images):
+                lines.append(f"IMG_{r}LIST@{g}=" + "|".join(images))
             chosen = self.match_choice(section, key)
             if chosen in assigned:
                 lines.append(f"{r}MATCH_SEL@{g}={assigned.index(chosen) + 1}")
@@ -405,12 +409,55 @@ class InGameMenuRuntime:
             lines = [line for line in lines if not line.startswith(drop)]
             lines = [line.replace("_SEL@0.", "_SEL@", 1) if "_SEL@0." in line
                      else line.replace(f"{r}_LIST@0=", f"{r}_LIST=", 1).replace(f"{r}MATCH_SEL@0=", f"{r}MATCH_SEL=", 1)
+                     .replace(f"IMG_{r}LIST@0=", f"IMG_{r}LIST=", 1)
                      for line in lines]
             lines.append(f"TITLE_{r}=" + self.t("tab_stadium") + f" · {scopes[0][0]}")
             lines.append(f"ROWS_{r}=" + "|".join([r] + options))
-            return lines, dict(values_out, **{r: names}), {r: 0}
-        return lines, dict(values_out, **{SCOPE_ROW: [label for label, _s, _k in scopes], r: names}), \
-            {SCOPE_ROW: default, r: 0}
+            return lines, values_out, {}
+        return lines, dict(values_out, **{SCOPE_ROW: [label for label, _s, _k in scopes]}), {SCOPE_ROW: default}
+
+    def stadium_preview(self, name: str) -> str:
+        """The menu's picture of a stadium (relative to data/ui): its DDS when the images worker made it, else the
+        app's placeholder as the F12 shows (_resolve_stadium_preview_path_or_default), else "" (the menu's logo)."""
+        exedir = Path(self.app.exedir)
+        if ingame_images.stadium_image_file(exedir, name).exists():
+            return ingame_images.stadium_image_rel(name)
+        return ingame_images.PLACEHOLDER_REL if (exedir / "data" / "ui" / ingame_images.PLACEHOLDER_REL).exists() else ""
+
+    def catalog(self) -> str:
+        """The stadium catalog after the data in menu.txt (ingame_datafile.catalog_text), what SERVER16_Menu.asi
+        answers the picker's GROUPS / STADIUMS from: the F12's country groups ('*' = all first, labels in the
+        app's language) and every stadium the menu can assign, with its group, first letter, search text and
+        picture. "" without stadiums."""
+        from .stadium_catalog import assignments_from_ini, build_catalog, country_chips
+        names = self.stadium_names()
+        if not names:
+            return ""
+        translate = getattr(self.app, "tr", None) or (lambda key, **_k: key)
+        localization = getattr(self.app, "localization", None)
+        teams = getattr(getattr(self.app, "team_db", None), "team_cache", None)
+        teams = teams if isinstance(teams, dict) else {}
+        assignments = assignments_from_ini(getattr(self.app, "settings_ini", None))
+        # the team DB loads in a worker after start-up: a catalog built before it has no clubs to search by, so
+        # its arrival (and the [stadium] assignments that break club ties) rebuild it, as the F12's cache key does
+        cache_key = (tuple(names), getattr(localization, "language", None), len(teams),
+                     tuple(sorted((k, tuple(v)) for k, v in assignments.items())))
+        if self._catalog_cache is None or self._catalog_cache[0] != cache_key:
+            entries = build_catalog(names, assignments, teams, translate)
+            chips = country_chips(entries, translate, Path(self.app.exedir))
+            self._catalog_cache = (cache_key, entries, chips)
+        _key, entries, chips = self._catalog_cache
+        stadiums = [(e.name, e.title, e.group, ingame_datafile.first_letter(e.title), e.searchable,
+                     self.stadium_preview(e.name)) for e in entries]
+        groups = [("*" if chip.group is None else chip.group, chip.label, chip.count) for chip in chips]
+        return ingame_datafile.catalog_text(stadiums, groups)
+
+    def country_flags(self) -> list[tuple[str, str]]:
+        """[(country group, iso)] of the catalog's countries that have a flag; call after catalog()."""
+        if self._catalog_cache is None:
+            return []
+        groups = [chip.group for chip in self._catalog_cache[2]]
+        return [(group, FIFA_FLAGS[group]) for group in groups if group in FIFA_FLAGS]
 
     def listed_stadiums(self, section: str, key: str, names: list[str]) -> list[str]:
         """The stadiums assigned to this key that the menu can show (in StadiumGBD), in order, once each."""
@@ -507,7 +554,7 @@ class InGameMenuRuntime:
             images = self.option_images(row, values)
             if any(images):
                 lines.append(f"IMG_{row}=" + "|".join(images))
-            for g, name in enumerate(names):
+            for name in names:   # keyed by the stadium's name: "<scope>.<name>"
                 for s, entries in enumerate(entries_by_scope):
                     if kind == "triple":
                         entry = entries.get(name)
@@ -515,7 +562,7 @@ class InGameMenuRuntime:
                     else:
                         current = ini.read(name, where[1]).strip() or None
                     if current and current != "None" and current in values:
-                        lines.append(f"{row}_SEL@{s}.{g}={values.index(current)}")
+                        lines.append(f"{row}_SEL@{s}.{name}={values.index(current)}")
         return lines
 
     def movie_names(self) -> list[str]:
@@ -565,7 +612,11 @@ class InGameMenuRuntime:
                          else "" for n in names[1:]]
         placeholder = ingame_images.MOVIE_PLACEHOLDER_REL \
             if (exedir / "data" / "ui" / ingame_images.MOVIE_PLACEHOLDER_REL).exists() else ""
-        images = [""] + [placeholder if not v else "" for v in videos[1:]]
+        # a still of each movie (movie_still, made by start_images) under its video: seen while the video loads
+        # or if FIFA's player cannot play it; the placeholder for a pack without a video
+        images = [""] + [ingame_images.asset_image_rel("movie", n)
+                         if ingame_images.asset_image_file(exedir, "movie", n).exists()
+                         else (placeholder if not v else "") for n, v in zip(names[1:], videos[1:])]
         lines = [f"TITLE_{MOVIE_ROW}=" + self.t("tab_movies"), f"DESC_{MOVIE_ROW}=" + self.t("movies_desc")]
         if any(videos):
             lines.append(f"VID_{MOVIE_ROW}=" + "|".join(videos))
@@ -644,19 +695,19 @@ class InGameMenuRuntime:
                 if source is not None:
                     assets.append((kind, value, source))
         render = self._texture_renderer()
-        from .file_tools import asset_placeholder_path, resolve_movie_preview_path, stadium_preview_fallback_path
+        from .file_tools import (asset_placeholder_path, resolve_movie_preview_path, rmlui_content_dir,
+                                 stadium_preview_fallback_path)
         placeholder_source = stadium_preview_fallback_path()
         movie_placeholder = asset_placeholder_path("movie")
-        from .file_tools import resolve_asset_thumbnail_path
-        for row, (_scope, _title, attr, _sections, thumb, placeholder_kind, kind) in PACK_TABS.items():
+        # scoreboard / TV logo packs: the preview the app and the F12 show (render/thumbnail, else decoded from the
+        # pack's .big by scoreboard_preview / tvlogo_preview, cached in the app's own runtime folders); resolved
+        # in the worker: decoding a .big takes time
+        runtime_dir = Path(getattr(self.app, "base_dir", self.app.exedir)) / "runtime"
+        pack_folders = []
+        for row, (_scope, _title, attr, _sections, _thumb, _placeholder_kind, kind) in PACK_TABS.items():
             root = getattr(self.app, attr, None)
             for pack in self.pack_names(row) if root else []:
-                try:
-                    source = resolve_asset_thumbnail_path(Path(root) / pack, thumb)
-                except Exception:  # noqa: BLE001
-                    source = None
-                if source is not None:
-                    assets.append((kind, pack, source))
+                pack_folders.append((kind, pack, Path(root) / pack))
         pack_placeholders = [(asset_placeholder_path(PACK_TABS[row][5]), rel) for row, rel in PACK_PLACEHOLDERS.items()]
         movies_root = getattr(self.app, "Movies", None)
         movie_videos = []
@@ -665,8 +716,30 @@ class InGameMenuRuntime:
             if video is not None:
                 movie_videos.append((name, video))
 
+        resources = rmlui_content_dir()
+        flags = []
+        for group, iso in self.country_flags() if resources is not None else []:
+            source = flag_path(group, resources.parent)
+            if source is not None:
+                flags.append((iso, source))
+
+        def pack_preview(kind: str, folder: Path):
+            from . import movie_still, scoreboard_preview, tvlogo_preview
+            if kind == "scoreboard":
+                return scoreboard_preview.resolve_scoreboard_preview_path(folder, runtime_dir / "scoreboard_previews")
+            if kind == "tvlogo":
+                return tvlogo_preview.resolve_tvlogo_preview_path(folder, runtime_dir / "tvlogo_previews")
+            return movie_still.render_movie_still(folder, runtime_dir / "movie_previews")   # a movie's .vp8
+
         def work() -> None:
             try:
+                for kind, pack, folder in pack_folders + [("movie", n, v) for n, v in movie_videos]:
+                    try:
+                        source = pack_preview(kind, folder)
+                    except Exception:  # noqa: BLE001 -- a bad pack must never stop the others
+                        source = None
+                    if source is not None:
+                        assets.append((kind, pack, source))
                 made, available = ingame_images.ensure_stadium_images(exedir, names, resolve)
                 if placeholder_source is not None and ingame_images.ensure_placeholder(exedir, placeholder_source):
                     made += 1
@@ -676,6 +749,8 @@ class InGameMenuRuntime:
                 for source, rel in pack_placeholders:
                     if source is not None and ingame_images.ensure_placeholder(exedir, source, rel):
                         made += 1
+                more, more_available = ingame_images.ensure_flag_images(exedir, flags)
+                made, available = made + more, available + more_available
                 more, more_available = ingame_images.ensure_movie_videos(exedir, movie_videos)
                 made, available = made + more, available + more_available
                 for value in textures:   # after the stadiums: these take a subprocess each
@@ -702,7 +777,7 @@ class InGameMenuRuntime:
 
     # --- app -> menu ---------------------------------------------------------------------------
     def write_data(self, reason: str, force: bool = False) -> bool:
-        """Writes data.big if the data changed (or force). True if written. Runs on the Tk thread on every
+        """Writes menu.txt if the data changed (or force). True if written. Runs on the Tk thread on every
         page transition, also while a match loads: a slow one is logged with its time."""
         if not self.installed():
             return False
@@ -716,9 +791,12 @@ class InGameMenuRuntime:
 
     def _write_data(self, reason: str, force: bool) -> bool:
         values, selected = self.rows()
-        extra: list[str] = [f"LANG={self.language()}",   # the app's guess, for the log / diagnosis only
+        extra: list[str] = [f"LANG={self.language()}",   # the app's guess, for a FIFA that does not say its own
                             "INFO=" + self.t("info", source="CG Server 16", stamp=STAMP_SLOT),
                             "BEHIND=" + self.t("behind")]
+        lock = single_instance.held_name()
+        if lock:
+            extra.append(f"APP={lock}")   # gone = the app is closed: the plugin shows only a notice
         extra += [f"TAB_{tab}=" + self.t(key) for tab, key in TAB_TEXTS.items()]
         for row in PACK_TABS:
             pack_extra, pack_values, pack_selected = self.pack_lines(row)
@@ -741,32 +819,41 @@ class InGameMenuRuntime:
         text = ingame_datafile.encode(values, selected, source="CG Server 16", stamp=stamp, ack=self.last_seq)
         text = "\n".join([text] + [line.replace(STAMP_SLOT, stamp) if line.startswith("INFO=") else line
                                    for line in extra])
-        key = "\n".join(line for line in text.split("\n") if not line.startswith(("STAMP=", "INFO=")))
+        catalog = self.catalog()
+        ui = Path(self.app.exedir) / "data" / "ui"
+        flags = [f"{group}:{iso}" for group, iso in self.country_flags()
+                 if (ui / ingame_images.flag_image_rel(iso)).exists()]
+        if flags:   # the Rich menu's picker draws them (made by start_images)
+            text += "\nFLAGS=" + "|".join(flags)
+        key = "\n".join([line for line in text.split("\n") if not line.startswith(("STAMP=", "INFO="))] + [catalog])
         if key == self._written and not force:
             return False
-        if self._template is None:
-            path = _bundled_resource_path(TEMPLATE)
-            if path is None:
-                self.app.log("In-game menu: data template not found (resources/ingame/data_template.big)")
-                return False
-            self._template = path.read_bytes()
+        # the data text in chunks (ingame_datafile.menu_text), then the stadium catalog the picker pages through (SERVER16_Menu.asi, after "\x1d")
+        data = ingame_datafile.menu_file(text, catalog).encode("utf-8")
+        target = Path(self.app.exedir) / MENU_DATA
+        temp = target.with_name(target.name + ".tmp")
         try:
-            # in strings FIFA 16 can hold: one over ~64 KB crashed it on opening the menu (FIFA Infinity 9,
-            # 949 stadiums, 2026-11-14); ValueError when even CHUNKS of CHUNK_BYTES are not enough
-            data = ingame_datafile.render(self._template, text)
-        except ValueError as e:
-            self._written = key   # logged once per content, not on every page transition
-            self.app.log(f"In-game menu: data.big not written ({reason}): {e}")
-            return False
-        target = Path(self.app.exedir) / DATA_MOVIE
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp.write_bytes(data)
+            os.replace(temp, target)   # the plugin may be reading the old one: it opens with FILE_SHARE_DELETE
+        except OSError as e:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+            self.app.log(f"In-game menu: menu.txt not written ({reason}): {e}")
+            return False   # _written unchanged: the next transition tries again
         self._written = key
         shown = ", ".join(f"{row}={self.say(values[row][selected[row]])}" for row in DEFAULT_ROWS)
         stadium = f", stadium scopes={len(self._stadium_scopes)}" if self._stadium_scopes else ""
-        self.app.log(f"In-game menu: data.big written ({reason}): {shown}{stadium}, ack={self.last_seq}")
+        self.app.log(f"In-game menu: menu.txt written ({reason}): {shown}{stadium}, ack={self.last_seq}")
         self.start_images()
         return True
+
+    def app_started(self) -> None:
+        """At app start, before FIFA can be launched: menu.txt written now, so the menu never opens with a file
+        left by an older session (the first write otherwise only comes with FIFA's first page)."""
+        self.write_data("app start", force=True)
 
     def install_changed(self) -> None:
         """The menu was just installed, updated or removed (Setup tab): its data and previews start over."""
@@ -790,52 +877,58 @@ class InGameMenuRuntime:
         if not self.installed():
             return
         self.attached(pid)
+        self.menu_on_screen = page == MENU_PAGE
         if page == MENU_PAGE and previous != MENU_PAGE:
-            self.kits.menu_opened()   # FIFA has just read data.big
-        if previous == MENU_PAGE and page != MENU_PAGE and pid:
-            self._start_scan(pid)
+            self.kits.menu_opened()   # the menu has just read menu.txt (OPEN)
         elif page != MENU_PAGE:
             self.write_data("page " + (page or "?"))
 
-    def _start_scan(self, pid: int) -> None:
-        if self.busy:
-            return
-        self.busy = True
-        hot, newer_than = list(self.hot), self.last_seq
-
-        def work() -> None:
-            found = list(hot)
-            try:
-                records, mb, secs = ingame_recordscan.scan(pid, hot, newer_than, found)
-                self.app._worker_queue.put(("ingame_menu_scan", pid, records, found, mb, secs, None))
-            except Exception as exc:  # noqa: BLE001 - reported on the Tk thread
-                self.app._worker_queue.put(("ingame_menu_scan", pid, [], found, 0.0, 0.0, str(exc)))
-
-        threading.Thread(target=work, name="ingame-menu-scan", daemon=True).start()
-        self.app._schedule_worker_poll()
-
     # --- menu -> app ---------------------------------------------------------------------------
-    def on_scan_done(self, pid: int, records, found, mb: float, secs: float, error: str | None) -> None:
-        """The worker's result, on the Tk thread (_poll_worker_queue); never raises into the queue loop."""
-        self.busy = False
+    def poll_saves(self) -> int:
+        """From poll_process (Tk thread, every 500 ms): applies and deletes the menu's saves the plugin wrote to
+        menu_out, in file order, while FIFA is attached. Returns how many were applied; never raises."""
+        if not self._pid or not self.installed():
+            return 0
         try:
-            self._scan_done(pid, records, found, mb, secs, error)
-        except Exception as exc:  # noqa: BLE001
-            self.app.log(f"In-game menu: applying the menu's save failed: {exc}")
+            files = sorted((Path(self.app.exedir) / SAVES_DIR).glob("*.txt"))
+        except OSError:
+            return 0
+        self._handled &= {path.name for path in files}   # gone since: the plugin may use the name again
+        applied = 0
+        for path in files:
+            if path.name in self._handled:
+                continue
+            try:
+                mtime = path.stat().st_mtime
+                data = path.read_bytes()
+            except OSError:
+                continue   # gone or being replaced: the next tick
+            try:
+                if mtime < self._started - STALE_SLACK_SECONDS:
+                    self.app.log(f"In-game menu: dropped a save made while the app was closed ({path.name})")
+                    continue
+                top = ingame_recordscan.newest(ingame_recordscan.parse(data))
+                if not top:
+                    self.app.log(f"In-game menu: a save file could not be read ({path.name}, {len(data)} bytes)")
+                    continue
+                seq, fields = top
+                if seq <= self.last_seq:
+                    self.app.log(f"In-game menu: save #{seq} already applied ({path.name})")
+                    continue
+                self._apply_record(seq, fields, path.name)
+                applied += 1
+            except Exception as exc:  # noqa: BLE001 - one bad save must not stop the poll loop
+                self.app.log(f"In-game menu: applying the menu's save failed ({path.name}): {exc}")
+            finally:
+                try:
+                    path.unlink()
+                except OSError as exc:   # once: the name is skipped from now on (not re-read every 500 ms)
+                    self._handled.add(path.name)
+                    self.app.log(f"In-game menu: could not delete {path.name}: {exc}")
+        return applied
 
-    def _scan_done(self, pid: int, records, found, mb: float, secs: float, error: str | None) -> None:
-        if error:
-            self.app.log(f"In-game menu: memory scan failed: {error}")
-            return
-        if pid != self._pid:
-            return  # FIFA restarted meanwhile
-        self.hot = found
-        top = ingame_recordscan.newest(records)
-        if not top or top[0] <= self.last_seq:
-            self.app.log(f"In-game menu left without a new save ({mb:.0f} MB in {secs:.1f} s)")
-            return
-        seq, fields = top
-        self.app.log(f"In-game menu: save #{seq} read from FIFA ({mb:.0f} MB in {secs:.1f} s)")
+    def _apply_record(self, seq: int, fields, source: str) -> None:
+        self.app.log(f"In-game menu: save #{seq} read ({source})")
         fields = dict(fields)
         reported = ingame_menu_texts.normalize(fields.pop("LANG", (0, ""))[1])
         if reported and reported != self.record_lang:
@@ -851,7 +944,7 @@ class InGameMenuRuntime:
             self.app.apply_all_runtime()
 
     def apply(self, fields: dict[str, tuple[int, str]]) -> bool:
-        """Writes the menu's choices into settings.ini. The index refers to the lists in data.big; the text
+        """Writes the menu's choices into settings.ini. The index refers to the lists in menu.txt; the text
         decides if the lists moved since. True if settings.ini changed."""
         ini = self.app.settings_ini
         writes: list[tuple[str, str, str]] = []   # (key, value, section)

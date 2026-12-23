@@ -90,9 +90,6 @@ class SettingsMixin:
                 _, side, team_id, direction, detail, images = event
                 self._kit_cycle_task_running = False
                 self._show_team_combination_notification(side, team_id, direction, detail, images)
-            elif kind == "ingame_menu_scan":
-                _, pid, records, found, mb, secs, error = event
-                self.ingame_menu.on_scan_done(pid, records, found, mb, secs, error)
             elif kind == "ingame_menu_images":
                 _, made, available, error = event
                 self.ingame_menu.on_images_done(made, available, error)
@@ -108,7 +105,7 @@ class SettingsMixin:
                 self.log(f"Kit hotkey: failed to cycle kit for team {team_id} ({side}): {message}")
         ingame_menu = getattr(self, "ingame_menu", None)
         if (self._stadium_task_running or self._kit_cycle_task_running or not self._worker_queue.empty()
-                or (ingame_menu is not None and (ingame_menu.busy or ingame_menu.images_busy
+                or (ingame_menu is not None and (ingame_menu.images_busy
                                                  or getattr(getattr(ingame_menu, "kits", None), "pictures_busy", False)))):
             self._schedule_worker_poll()
 

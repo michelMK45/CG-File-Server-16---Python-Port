@@ -1,5 +1,6 @@
 // SERVER16_Subs.cpp - FIFA Plugin Loader plugin (plugins\SERVER16_Subs.asi): substitutions per team and
 // match, in every mode (kick-off, career, tournaments...). English ini and log.
+// Credits: NonoLoko made the substitutions unlock work; this plugin only packages it.
 //
 // It does exactly what dinput8 L9.120's L9-39 [Wechsel] does (same address, same bytes; see
 // subs_stub.h), without the rest of L9: Expanded World Career's own dinput8.dll already covers L9's
@@ -78,6 +79,7 @@ const char kDefaultIni[] =
     "; Works in every mode: kick-off, career, tournaments. Read once when FIFA starts:\r\n"
     "; restart FIFA after a change. What was applied: plugins\\SERVER16_Subs.log\r\n"
     "; Same patch as dinput8 L9's [Wechsel] (L9-39): do not switch both on.\r\n"
+    "; Credits: NonoLoko made the substitutions unlock work - this plugin only packages it.\r\n"
     "\r\n"
     "[Substitutions]\r\n"
     "; 1 = on, 0 = off (FIFA's own rules)\r\n"

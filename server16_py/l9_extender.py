@@ -64,6 +64,7 @@ SUBS_PLUGIN_DEFAULT_INI = (
     "; Works in every mode: kick-off, career, tournaments. Read once when FIFA starts:\r\n"
     "; restart FIFA after a change. What was applied: plugins\\SERVER16_Subs.log\r\n"
     "; Same patch as dinput8 L9's [Wechsel] (L9-39): do not switch both on.\r\n"
+    "; Credits: NonoLoko made the substitutions unlock work - this plugin only packages it.\r\n"
     "\r\n"
     "[Substitutions]\r\n"
     "; 1 = on, 0 = off (FIFA's own rules)\r\n"

@@ -4,6 +4,7 @@ import ctypes
 import tempfile
 import unittest
 import unittest.mock
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -190,9 +191,10 @@ class SetupInstallTests(unittest.TestCase):
             resource_dir=_make_bundle(self.root),
             exedir=_make_game(self.root),
             log=self.logs.append,
-            after=lambda delay, fn: self.after_calls.append(fn),
+            after=lambda delay, fn, *_args: self.after_calls.append(fn),
         )
-        self.app._ropes_plugin_fifa_running = lambda: None
+        self.app._install_server_plugin_blocking = partial(UIMixin._install_server_plugin_blocking, self.app)
+        self.app._server_plugin_fifa_running = lambda _file: None
 
     def run_install(self) -> bool:
         return UIMixin._install_ropes_plugin_blocking(self.app)

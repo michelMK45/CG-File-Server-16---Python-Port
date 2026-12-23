@@ -107,7 +107,7 @@ class InGameKits:
         return lines, values, selected
 
     def menu_opened(self) -> None:
-        """FIFA has just read data.big (the menu page came up): only the lists in it count from now on."""
+        """The menu has just read menu.txt (the menu page came up): only the lists in it count from now on."""
         self._seen = {team: {identity} for team, identity in self._current.items()}
 
     def jobs(self) -> list[Sources]:

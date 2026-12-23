@@ -1,0 +1,13 @@
+#MENU=packs
+#LANG=eng
+#SEQ=4
+ROW|SCOREBOARD|Scoreboard|UCL 2016|The scoreboard of that assignment. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/placeholder.dds
+SET|SCOREBOARDSCOPE|1
+ROW|SCOREBOARD|Scoreboard|Default (FIFA 16)|The scoreboard of that assignment. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+SET|SCOREBOARD|2
+ROW|SCOREBOARD|Scoreboard|Premier League|The scoreboard of that assignment. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/Premier League.dds
+ROW|SCOREBOARDSCOPE|Assign to|Derby (FC Barcelona - Real Madrid)|Who it is assigned to, as in the overlay (F12): home team, derby, default / friendly, round or tournament.\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/Premier League.dds
+TAB|1
+SET|TVLOGO|0
+ROW|TVLOGO|TV logo · Default / Friendly|Default (FIFA 16)|The TV logo of that assignment. Default: removes the assignment.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+RECORD=CGFS16OUT|v1|5|LANG=0:eng|SCOREBOARDSCOPE=1:Derby (FC Barcelona - Real Madrid)|SCOREBOARD=2:Premier League|TVLOGO=0:Default (FIFA 16)|MOVIESCOPE=1:Derby (FC Barcelona - Real Madrid)|MOVIES=1:Pack A|END

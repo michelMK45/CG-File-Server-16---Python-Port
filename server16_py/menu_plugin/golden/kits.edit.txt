@@ -1,0 +1,8 @@
+#MENU=kits
+#LANG=ger
+#SEQ=4
+SET|KITS|2
+ROW|KITS|Heim · FC Barcelona|Custom 1|In der App gespeicherte Trikot-Kombinationen (Kits > Team). Die Änderung gilt, wenn das Spiel lädt.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/kit/241_2.dds
+SET|KITSAWAY|1
+ROW|KITSAWAY|Auswärts · Real Madrid|Away 2001|Dieses Team hat noch keine Kombinationen: erstelle sie in der App (Kits > Team).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/kit/243_1.dds
+RECORD=CGFS16OUT|v1|5|LANG=0:ger|KITS=2:Custom 1|KITSAWAY=1:Away 2001|END

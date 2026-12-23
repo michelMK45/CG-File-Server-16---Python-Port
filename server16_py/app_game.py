@@ -103,6 +103,10 @@ class GameMixin:
                     self.fifa_session_report.start(int(self.memory.process_id or 0), self.log_path)
                 self._set_process_status(self.status_text("fifa_attached"), self.success)
                 self.update_page_name()
+                # The in-game CGFS16 menu's saves (SERVER16_Menu.asi writes them to data/ui/cgfs16/menu_out).
+                ingame_menu = getattr(self, "ingame_menu", None)
+                if ingame_menu is not None:
+                    ingame_menu.poll_saves()
             else:
                 self._sync_page_banner(self.tr("banner.process_not_running"))
                 self._set_process_status(self.status_text("waiting_fifa"), self.accent)
@@ -191,8 +195,7 @@ class GameMixin:
             return
         previous_page = self.lastpagename
         self.lastpagename = page_name
-        # The in-game CGFS16 menu: keep its data.big current and, when its page is left, read back
-        # what the user saved there (a worker thread; result through _worker_queue).
+        # The in-game CGFS16 menu: keep its menu.txt current (its saves: poll_saves in poll_process).
         ingame_menu = getattr(self, "ingame_menu", None)
         if ingame_menu is not None:
             try:

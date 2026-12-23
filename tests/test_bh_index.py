@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from server16_py.app_bh_check import BhCheckMixin
@@ -172,6 +173,22 @@ class BhCheckMixinTests(BhIndexTests):
         app.fifaEXE = "default"
         app._refresh_bh_status(app._set_setup_status)
         self.assertEqual(app.statuses[-1][2], "setup.status.not_applicable")
+
+    def test_a_check_asked_for_while_one_runs_is_done_after_it(self) -> None:
+        # Refresh pressed during Regen BH must not swallow the check after it
+        app = FakeApp(self.game)
+        reports = []
+        app.after = lambda _ms, func: reports.append(func)
+        with mock.patch("server16_py.app_bh_check.threading.Thread") as thread:
+            thread.side_effect = lambda target, **_kw: SimpleNamespace(start=target)
+            app._start_bh_check("Refresh")
+            app._start_bh_check("after Regen BH")
+            self.assertEqual(len(reports), 1)
+            reports.pop()()
+            self.assertEqual(len(reports), 1)
+            reports.pop()()
+        self.assertEqual((reports, app._bh_check_running), ([], False))
+        self.assertTrue(any("[after Regen BH]" in str(line) for line in app.logged))
 
     def test_full_check_runs_on_a_worker_and_reports_on_the_tk_thread(self) -> None:
         app = FakeApp(self.game)

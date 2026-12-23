@@ -659,6 +659,33 @@ class OverlayTeamKitsTests(_TeamKitsTestBase):
         self.tick(1.0, f12=True)                       # the next press closes it
         self.assertFalse(self.app._d3d_menu_visible)
 
+    def test_f12_does_not_open_over_the_rich_menu(self) -> None:
+        self.app._d3d_menu_visible = False
+        self.app._rich_menu_on_screen = lambda: True
+        self.app.hotkey_edges.add(VK_F12)
+        self.tick(0.0, f12=True)
+        self.assertFalse(self.app._d3d_menu_visible)
+        self.tick(0.1)
+        self.app._rich_menu_on_screen = lambda: False
+        self.app.hotkey_edges.add(VK_F12)
+        self.tick(0.5, f12=True)
+        self.assertTrue(self.app._d3d_menu_visible)
+        # an already open F12 menu still closes (it must never get stuck open)
+        self.tick(0.6)
+        self.app._rich_menu_on_screen = lambda: True
+        self.app.hotkey_edges.add(VK_F12)
+        self.tick(1.0, f12=True)
+        self.assertFalse(self.app._d3d_menu_visible)
+
+    def test_rich_menu_on_screen_needs_the_page(self) -> None:
+        app = FakeOverlayApp.__new__(FakeOverlayApp)
+        self.assertFalse(app._rich_menu_on_screen())           # no ingame_menu at all
+        menu = SimpleNamespace(menu_on_screen=True)
+        app.ingame_menu = menu
+        self.assertTrue(app._rich_menu_on_screen())
+        menu.menu_on_screen = False
+        self.assertFalse(app._rich_menu_on_screen())
+
     def test_holding_f12_moves_the_new_menu_to_team_kits_and_its_repeats_do_not_close_it(self) -> None:
         self.app._d3d_menu_visible = False
         self.app.hotkey_edges.add(VK_F12)

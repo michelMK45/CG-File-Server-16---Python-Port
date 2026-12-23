@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import sys
@@ -42,6 +43,19 @@ class SingleInstanceTests(unittest.TestCase):
         self.assertIsNone(self.take())
         first.release()
         self.assertIsNotNone(self.take())
+
+    def test_held_name_is_the_live_lock_of_this_process(self) -> None:
+        lock = self.take()
+        name = single_instance.held_name()
+        self.assertEqual(name, f"Local\\CGFS16_Server16_{instance_key(self.folder)}")
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenMutexW.restype = ctypes.c_void_p
+        handle = kernel.OpenMutexW(0x00100000, False, name)   # SYNCHRONIZE, as SERVER16_Menu.asi does
+        self.assertTrue(handle)
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+        lock.release()
+        self.assertEqual(single_instance.held_name(), "")
+        self.assertFalse(kernel.OpenMutexW(0x00100000, False, name))
 
     def test_other_folders_are_independent(self) -> None:
         other = Path(self._tmp.name) / "OtherCopy"

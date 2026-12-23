@@ -653,7 +653,7 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         self.kit_mixer = KitMixRuntime(self)
         self.kit_classic = KitClassicRuntime(self)
         self.substitution_runtime = SubstitutionRuntime(self)
-        # The CGFS16 menu inside FIFA's own UI (cgfs-ingame): data.big for it, its saves read back.
+        # The CGFS16 menu inside FIFA's own UI (cgfs-ingame): menu.txt for it, its saves (menu_out) applied.
         self.ingame_menu = InGameMenuRuntime(self)
         # SERVER 16 Safe Loading: the state files the KickOffHub hook reads while the stadium copies.
         self.safe_loading = SafeLoadingRuntime(self)
@@ -791,6 +791,11 @@ class Server16App(LocalizationMixin, LogMixin, UIMixin, PluginsTabMixin, BhCheck
         # A FIFA theme switched while the app was closed drops the in-game menu's R3 entry: put it back
         # now (worker; Launch FIFA checks again and waits for it).
         self._start_ingame_menu_repair()
+        # menu.txt current before FIFA starts: not a file of an older session (Autorun fires later)
+        try:
+            self.ingame_menu.app_started()
+        except Exception as e:  # noqa: BLE001 -- never block the app's start
+            self.log(f"In-game menu: menu.txt not written at start: {e}")
         if self.module_enabled("Chants"):
             self._start_chants_runtime()
         if self._discord_rpc_enabled:

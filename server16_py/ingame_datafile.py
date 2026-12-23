@@ -1,22 +1,13 @@
-"""data.big for the CGFS16 menu from a template, in plain Python (no Apt toolchain).
+"""The menu's data text, as the CG Server 16 writes it to menu.txt for SERVER16_Menu.asi, and the little BIG4 / Apt
+constant-file reading and writing the app needs (safe_loading.py), in plain Python.
 
-This is the part the CG Server 16 app needs: it only has to put a new data text into the menu's data
-movie. The movie's code never changes (datamovie.py writes it once, with placeholder(0..CHUNKS-1) as its
-data strings); the text goes in CHUNKS strings of its constant file (1.const), so writing a new data.big is:
-
-  template BIG4 -> 0.apt kept as is, 1.const rebuilt with the placeholders replaced -> BIG4
-
-FIFA 16 crashes when one of the movie's strings is too long (2026-11-14, FIFA Infinity 9: a 74 KB data
-string crashed on opening the menu, 52 KB and FIP's 59 KB did not; FIFA's own movies keep 188 KB of
-constants, so the limit is per string). pack() keeps every string under CHUNK_BYTES: it cuts the text at
-line ends into chunks, a longer line into `KEY+=more|values` continuation lines (the menu appends their
-values to KEY's list, never joining them into one string), and writes an image list's shared folder and
-extension once (IMGPRE_<KEY>, IMGSUF_<KEY>). unpack() is the reverse, as the menu reads it.
+pack() keeps every string under a size: it cuts the text at line ends into chunks, a longer line into
+`KEY+=more|values` continuation lines, and writes an image list's shared folder and extension once
+(IMGPRE_<KEY>, IMGSUF_<KEY>). unpack() is the reverse, as the plugin reads it.
 
 64-bit .const ("Apt1"): 24-byte magic, u64 entry (offset of the movie in 0.apt), u64 count, u64 48 (header
 size), then count items of (u64 type, u64 value), then the strings, NUL-terminated, unaligned, each once;
-a string item's value is the offset of its text. Text is UTF-8 (as FIFA 16's movies). The result is
-byte-identical to what the Apt toolchain writes for the same text (tests/test_datafile.py).
+a string item's value is the offset of its text. Text is UTF-8 (as FIFA 16's movies).
 
 Shared by the cgfs-ingame project (tools/datafile.py, the original) and the CG Server 16 app
 (server16_py/ingame_datafile.py, a byte-identical copy: keep them in sync; cgfs-ingame's
@@ -25,13 +16,7 @@ tests/test_repo_copies.py checks it). Self-contained: standard library only, Pyt
 import os
 import struct
 
-PLACEHOLDER = 'CGFS16_DATA_PLACEHOLDER'
-CHUNKS = 16             # strings of data in the movie: 16 x 30 KB, far above any game's lists
-CHUNK_BYTES = 30000     # per string (UTF-8 bytes); a 33 KB string is proven fine in FIFA, 74 KB crashes
-
-
-def placeholder(i):
-    return f'{PLACEHOLDER}_{i}'
+CHUNK_BYTES = 30000     # per string in a FIFA movie (UTF-8 bytes): 33 KB is proven fine, 77 KB crashes
 
 
 # --- BIG4 (as FIFA 16's community UI mods: uncompressed, 64-byte aligned, no trailer) -----------------
@@ -98,33 +83,7 @@ def write_const(entry, items):
     return bytes(buf)
 
 
-def render(template_big, text):
-    """data.big bytes: the template with its placeholder strings replaced by pack(text) (ValueError if it
-    does not fit)."""
-    parts = big_entries(template_big)
-    blobs = dict(parts)
-    entry, items = read_const(blobs['1'])
-    keys = [placeholder(i).encode() for i in range(CHUNKS)]
-    for key in keys:
-        if sum(1 for t, v in items if t == 1 and v == key) != 1:
-            raise ValueError(f'the template does not hold {key.decode()} exactly once')
-    if b'\0' in text.encode('utf-8'):
-        raise ValueError('data text cannot hold NUL')
-    chunks = pack(text)
-    new = dict(zip(keys, [c.encode('utf-8') for c in chunks] + [b''] * (CHUNKS - len(chunks))))
-    items = [(t, new.get(v, v) if t == 1 else v) for t, v in items]
-    return big4([(n, write_const(entry, items) if n == '1' else b) for n, b in parts])
-
-
-def read_text(data_big):
-    """The data text of a data.big written by render (unpack of its chunks, in order)."""
-    entry, items = read_const(dict(big_entries(data_big))['1'])
-    # render keeps the template's order: the chunks are the strings that replaced the placeholders, which
-    # datamovie.source pushes first (items 0..CHUNKS-1)
-    return unpack([v.decode('utf-8') for t, v in items[:CHUNKS]])
-
-
-# --- strings FIFA 16 can hold -------------------------------------------------------------------------
+# --- the data text in chunks -------------------------------------------------------------------------
 
 def _size(s):
     return len(s.encode('utf-8'))
@@ -151,43 +110,90 @@ def _compact_images(line):
     return out if sum(map(_size, out)) < _size(line) else [line]
 
 
-def _split_line(line):
-    """A line over CHUNK_BYTES -> the line and `KEY+=...` continuations, cut between values."""
-    if _size(line) <= CHUNK_BYTES:
+def _split_line(line, chunk_bytes=CHUNK_BYTES):
+    """A line over chunk_bytes -> the line and `KEY+=...` continuations, cut between values."""
+    if _size(line) <= chunk_bytes:
         return [line]
     key, _, value = line.partition('=')
     out, head, cur, size = [], f'{key}=', [], 0   # size: of head + '|'.join(cur)
     for v in value.split('|'):
         n = _size(v)
-        if cur and size + 1 + n > CHUNK_BYTES:
+        if cur and size + 1 + n > chunk_bytes:
             out.append(head + '|'.join(cur))
             head, cur = f'{key}+=', []
         size = (size + 1 + n) if cur else _size(head) + n
         cur.append(v)
-        if size > CHUNK_BYTES:
-            raise ValueError(f'{key}: one value is longer than {CHUNK_BYTES} bytes')
+        if size > chunk_bytes:
+            raise ValueError(f'{key}: one value is longer than {chunk_bytes} bytes')
     out.append(head + '|'.join(cur))
     return out
 
 
-def pack(text):
-    """The data text as at most CHUNKS strings of at most CHUNK_BYTES each (ValueError if it does not fit)."""
+def pack(text, chunk_bytes=CHUNK_BYTES):
+    """The data text as strings of at most chunk_bytes each (ValueError: one value is longer)."""
     lines = []
     for line in text.split('\n'):
         for part in (_compact_images(line) if line.startswith('IMG_') else [line]):
-            lines += _split_line(part)
+            lines += _split_line(part, chunk_bytes)
     chunks, cur, size = [], [], 0   # size: of '\n'.join(cur)
     for line in lines:
         n = _size(line)
-        if cur and size + 1 + n > CHUNK_BYTES:
+        if cur and size + 1 + n > chunk_bytes:
             chunks.append('\n'.join(cur))
             cur = []
         size = (size + 1 + n) if cur else n
         cur.append(line)
     chunks.append('\n'.join(cur))
-    if len(chunks) > CHUNKS:
-        raise ValueError(f'data text of {_size(text)} bytes does not fit in {CHUNKS} strings of {CHUNK_BYTES}')
     return chunks
+
+
+# menu.txt: what the app writes for SERVER16_Menu.asi, the data text in chunks separated by SEP (never in data:
+# values cannot hold control characters)
+SEP = '\x1e'
+MENU_CHUNK_BYTES = 16000
+
+
+def menu_text(text):
+    return SEP.join(pack(text, MENU_CHUNK_BYTES))
+
+
+def menu_chunks(s):
+    return s.split(SEP)
+
+
+# The stadium catalog for the picker follows the data chunks after GROUP_SEP: lines
+# 'G\t<group>\t<label>\t<count>' ('*' first: all) and 'S\t<name>\t<title>\t<group>\t<letter>\t<search>\t<preview>'.
+GROUP_SEP = '\x1d'
+_UNSAFE = ('\t', '\n', '\r', GROUP_SEP, SEP)
+
+
+def first_letter(title):
+    """'A'..'Z' of a title's first character, accents folded (É -> E, Ñ -> N); anything else '#'."""
+    import unicodedata
+    folded = unicodedata.normalize('NFKD', title[:1]).encode('ascii', 'ignore').decode('ascii').upper()
+    return folded if len(folded) == 1 and 'A' <= folded <= 'Z' else '#'
+
+
+def _safe(fields):
+    return not any(u in str(f) for f in fields for u in _UNSAFE)
+
+
+def catalog_text(stadiums, groups):
+    """stadiums: (name, title, group, letter, search, preview); groups: (group, label, count). A row with a tab,
+    newline or separator in a field is left out."""
+    lines = ['G\t' + '\t'.join(str(f) for f in g) for g in groups if _safe(g)]
+    lines += ['S\t' + '\t'.join(s) for s in stadiums if _safe(s)]
+    return '\n'.join(lines)
+
+
+def menu_file(data_text, catalog):
+    return menu_text(data_text) + GROUP_SEP + catalog
+
+
+def split_menu_file(s):
+    """(chunks, catalog) of a menu.txt; without GROUP_SEP there is no catalog."""
+    data, sep, catalog = s.partition(GROUP_SEP)
+    return menu_chunks(data), catalog if sep else ''
 
 
 def unpack(chunks):
@@ -217,7 +223,7 @@ def unpack(chunks):
     return '\n'.join(out)
 
 
-# --- the data text (same format as model.apply_data_body reads) -----------------------------------
+# --- the data text ------------------------------------------------------------------------------
 
 def encode(values, selected=None, source='CG Server 16', stamp='', ack=None):
     """values: {row NAME: [texts]}, selected: {row NAME: index}, ack: the last menu save the app processed

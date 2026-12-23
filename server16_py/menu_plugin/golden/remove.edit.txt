@@ -1,0 +1,9 @@
+#MENU=stadium
+#LANG=spa
+#SEQ=4
+OPEN|1
+SET|STADIUMPOLICE|5
+REMOVE
+ROW|STADIUMENTRY1|Maracanã||Asignado. Pulsa A para cambiar sus assets.\nPolicía: 4. Patrón del césped: 0. Color de la red: Ninguno (el del estadio). \nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/maracana.dds
+ROW|STADIUMMATCH|Estadio del partido|Selector/Al azar|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+RECORD=CGFS16OUT|v1|5|LANG=0:spa|SV1_STADIUMSCOPE=1:Torneo (12)|SV1_STADIUM=0:Anfield|SV1_STADIUMDEL=0:|END

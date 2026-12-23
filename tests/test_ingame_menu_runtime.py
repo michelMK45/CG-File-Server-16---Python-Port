@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import queue
 import tempfile
 import unittest
@@ -77,6 +78,10 @@ class FakeApp:
     def _schedule_worker_poll(self) -> None:
         self.polls += 1
 
+    def tr(self, key: str, **_fields) -> str:
+        return {"overlay.stadiums.all": "Todos", "overlay.stadiums.other": "Otros",
+                "country.ARG": "Argentina", "country.ESP": "España"}.get(key, key)
+
     def _resolve_team_name(self, hid: str) -> str:
         return {"241": "FC Barcelona"}.get(hid, "")
 
@@ -89,17 +94,50 @@ class FakeApp:
 
 
 def read_data(app: FakeApp, lang: str | None = "spa") -> dict[str, str]:
-    """The key=value lines of the data.big the runtime wrote, its keys in `lang` as the menu shows them with FIFA
-    in that language (None: as written)."""
-    data = (app.exedir / ingame_menu_runtime.DATA_MOVIE).read_bytes()
-    text = ingame_datafile.read_text(data)
+    """The key=value lines of the menu.txt the runtime wrote (as SERVER16_Menu.asi hands it to the menu, chunk by
+    chunk), its keys in `lang` as the menu shows them with FIFA in that language (None: as written)."""
+    data = (app.exedir / ingame_menu_runtime.MENU_DATA).read_text(encoding="utf-8")
+    text = ingame_datafile.unpack(ingame_datafile.split_menu_file(data)[0])
     lines = dict(line.split("=", 1) for line in text.split("\n"))
     if lang is None:
         return lines
     return {k: ingame_menu_texts.render(v, lang) for k, v in lines.items()}
 
 
-class InGameMenuRuntimeTests(unittest.TestCase):
+def read_catalog(app: FakeApp) -> list[list[str]]:
+    """The stadium catalog after the data in menu.txt (what SERVER16_Menu.asi answers GROUPS / STADIUMS from)."""
+    data = (app.exedir / ingame_menu_runtime.MENU_DATA).read_text(encoding="utf-8")
+    return [line.split("\t") for line in ingame_datafile.split_menu_file(data)[1].split("\n") if line]
+
+
+def record_text(record) -> str:
+    """A menu save as the menu sends it (CGFS16Call SAVE) and the plugin writes it to menu_out."""
+    seq, fields = record
+    return f"CGFS16OUT|v1|{seq}|" + "".join(f"{k}={i}:{t}|" for k, (i, t) in fields) + "END"
+
+
+class SavesMixin:
+    """menu_out files as SERVER16_Menu.asi writes them; needs self.app and self.rt."""
+    _files = 0
+
+    def drop(self, record, text: str | None = None) -> Path:
+        """The plugin writes a save: menu_out/NNNNNNNN.txt."""
+        folder = self.app.exedir / ingame_menu_runtime.SAVES_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        self._files += 1
+        path = folder / f"{self._files:08d}.txt"
+        path.write_bytes((text if text is not None else record_text(record)).encode("utf-8"))
+        return path
+
+    def save(self, pid: int, *records) -> int:
+        """The menu saved (one file per record) and the app's next poll tick sees them, FIFA `pid` attached."""
+        self.rt.attached(pid)
+        for record in records:
+            self.drop(record)
+        return self.rt.poll_saves()
+
+
+class InGameMenuRuntimeTests(SavesMixin, unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -107,13 +145,21 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.rt = InGameMenuRuntime(self.app)
         self.rt._images_started = True  # no preview thread in the tests (tested directly, it would race the cleanup)
 
+    def test_menu_on_screen_follows_the_page(self) -> None:
+        self.assertFalse(self.rt.menu_on_screen)
+        self.rt.on_page(None, ingame_menu_runtime.MENU_PAGE, 1)
+        self.assertTrue(self.rt.menu_on_screen)
+        self.rt.on_page(ingame_menu_runtime.MENU_PAGE, "game/screens/other/Page", 1)
+        self.assertFalse(self.rt.menu_on_screen)
+
     def test_not_installed_does_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as other:
             app = FakeApp(Path(other), installed=False)
             rt = InGameMenuRuntime(app)
             self.assertFalse(rt.write_data("test"))
             rt.on_page("game/screens/cgfs16/CGFS16Menu", "game/screens/fluxHub/FluxHub", 123)
-            self.assertFalse((Path(other) / ingame_menu_runtime.DATA_MOVIE).exists())
+            self.assertEqual(rt.poll_saves(), 0)
+            self.assertFalse((Path(other) / ingame_menu_runtime.MENU_DATA).exists())
             self.assertEqual(app.polls, 0)
 
     def test_data_carries_the_packs_and_the_default_assignment(self) -> None:
@@ -132,18 +178,15 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.assertFalse(self.rt.write_data("again"))            # nothing changed
         self.assertTrue(self.rt.write_data("again", force=True))
 
-    def test_leaving_the_menu_scans_in_a_worker_and_applies_the_save(self) -> None:
+    def test_a_save_file_is_applied_and_deleted(self) -> None:
         record = (1, (("SCOREBOARD", (1, "Bundesliga")), ("TVLOGO", (2, "ESPN")), ("STADIUM", (0, NOT_YET))))
-        with unittest.mock.patch.object(ingame_menu_runtime.ingame_recordscan, "scan",
-                                        return_value=([record], 3700.0, 3.4)) as scan:
-            self.rt.on_page("game/screens/fluxHub/FluxHub", ingame_menu_runtime.MENU_PAGE, 77)
-            self.rt.on_page(ingame_menu_runtime.MENU_PAGE, "game/screens/fluxHub/FluxHub", 77)
-            event = self.app._worker_queue.get(timeout=5)
-        self.assertEqual(scan.call_args.args[:3], (77, [], 0))
-        self.assertTrue(self.rt.busy)
-        self.assertEqual(event[0], "ingame_menu_scan")
-        self.rt.on_scan_done(*event[1:])
-        self.assertFalse(self.rt.busy)
+        self.rt.on_page("game/screens/fluxHub/FluxHub", ingame_menu_runtime.MENU_PAGE, 77)
+        self.rt.on_page(ingame_menu_runtime.MENU_PAGE, "game/screens/fluxHub/FluxHub", 77)
+        self.assertEqual(self.app.polls, 0)                       # no memory scan, no worker
+        path = self.drop(record)
+        self.assertEqual(self.rt.poll_saves(), 1)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.rt.poll_saves(), 0)
         self.assertEqual(self.app.settings_ini.read("0", "Scoreboard"), "Bundesliga")
         self.assertEqual(self.app.settings_ini.read("0", "TVLogo"), "ESPN")
         self.assertEqual(self.rt.last_seq, 1)
@@ -153,11 +196,59 @@ class InGameMenuRuntimeTests(unittest.TestCase):
     def test_same_or_older_save_is_not_applied_again(self) -> None:
         self.rt.attached(5)
         self.rt.last_seq = 3
-        self.rt.on_scan_done(5, [(3, (("TVLOGO", (1, "DAZN")),))], [], 1.0, 0.1, None)
+        self.assertEqual(self.save(5, (3, (("TVLOGO", (1, "DAZN")),))), 0)
         self.assertEqual(self.app.settings_ini.read("0", "TVLogo"), "")
-        self.assertIn("without a new save", self.app.logs[-1])
-        self.rt.on_scan_done(6, [(4, (("TVLOGO", (1, "DAZN")),))], [], 1.0, 0.1, None)  # another FIFA
+        self.assertIn("already applied", self.app.logs[-1])
+        self.assertEqual(list((self.app.exedir / ingame_menu_runtime.SAVES_DIR).iterdir()), [])
+
+    def test_saves_are_applied_in_file_order(self) -> None:
+        self.assertEqual(self.save(5, (1, (("TVLOGO", (1, "DAZN")),)), (2, (("TVLOGO", (2, "ESPN")),))), 2)
+        self.assertEqual(self.app.settings_ini.read("0", "TVLogo"), "ESPN")
+        self.assertEqual(self.rt.last_seq, 2)
+
+    def test_a_save_made_while_the_app_was_closed_is_dropped(self) -> None:
+        self.rt.attached(5)
+        old = self.drop((1, (("TVLOGO", (1, "DAZN")),)))
+        before = self.rt._started - 3600
+        os.utime(old, (before, before))
+        self.assertEqual(self.rt.poll_saves(), 0)
+        self.assertFalse(old.exists())
         self.assertEqual(self.app.settings_ini.read("0", "TVLogo"), "")
+        self.assertIn("while the app was closed", self.app.logs[-1])
+
+    def test_an_unreadable_save_is_logged_and_the_next_one_applied(self) -> None:
+        self.rt.attached(5)
+        bad = self.drop(None, text="CGFS16OUT|v1|1|TVLOGO=1:DA")   # cut short
+        self.drop((1, (("TVLOGO", (2, "ESPN")),)))
+        self.assertEqual(self.rt.poll_saves(), 1)
+        self.assertFalse(bad.exists())
+        self.assertTrue(any("could not be read" in line for line in self.app.logs))
+        self.assertEqual(self.app.settings_ini.read("0", "TVLogo"), "ESPN")
+
+    def test_saves_wait_until_fifa_is_attached(self) -> None:
+        path = self.drop((1, (("TVLOGO", (1, "DAZN")),)))
+        self.assertEqual(self.rt.poll_saves(), 0)                 # no FIFA: left for later
+        self.assertTrue(path.exists())
+        self.rt.attached(5)
+        self.assertEqual(self.rt.poll_saves(), 1)
+
+    def test_a_save_that_cannot_be_deleted_is_handled_once(self) -> None:
+        """An antivirus or indexer lock on menu_out/NNNNNNNN.txt: applied once, one log line, then left alone
+        (not read and logged again every 500 ms)."""
+        self.rt.attached(5)
+        self.drop((1, (("TVLOGO", (1, "DAZN")),)))
+        with unittest.mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+            self.assertEqual(self.rt.poll_saves(), 1)
+            logged = len(self.app.logs)
+            for _ in range(5):
+                self.assertEqual(self.rt.poll_saves(), 0)
+        self.assertEqual(len(self.app.logs), logged)
+        self.assertEqual(sum("could not delete" in line for line in self.app.logs), 1)
+        self.assertEqual(self.app.settings_ini.read("0", "TVLogo"), "DAZN")
+
+    def test_no_saves_folder_is_fine(self) -> None:
+        self.rt.attached(5)
+        self.assertEqual(self.rt.poll_saves(), 0)
 
     def test_default_resets_and_texts_win_over_moved_indices(self) -> None:
         ini = self.app.settings_ini
@@ -174,11 +265,11 @@ class InGameMenuRuntimeTests(unittest.TestCase):
 
     def test_new_fifa_session_resets_the_sequence(self) -> None:
         self.rt.attached(10)
-        self.rt.last_seq, self.rt.hot = 4, [(1, 2)]
+        self.rt.last_seq = 4
         self.rt.attached(10)
         self.assertEqual(self.rt.last_seq, 4)
         self.rt.attached(11)
-        self.assertEqual((self.rt.last_seq, self.rt.hot), (0, []))
+        self.assertEqual(self.rt.last_seq, 0)
 
     def test_scoreboard_and_tvlogo_scopes_like_the_overlay(self) -> None:
         ini = self.app.settings_ini
@@ -204,7 +295,7 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.rt.attached(5)
         record = (1, (("SCOREBOARDSCOPE", (1, "Derbi (FC Barcelona - 73)")), ("SCOREBOARD", (3, "UCL")),
                       ("TVLOGOSCOPE", (1, "Derbi (FC Barcelona - 73)")), ("TVLOGO", (0, DEFAULT_LABEL))))
-        self.rt.on_scan_done(5, [record], [], 1.0, 0.1, None)
+        self.save(5, record)
         saved = SessionIniFile(self.app.exedir / "FSW" / "settings.ini")
         self.assertEqual(saved.read("241vs73", "DerbyScoreBoard"), "UCL")
         self.assertFalse(saved.key_exists("241vs73", "DerbyTvLogo"))
@@ -241,30 +332,91 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.assertEqual(d["IMG_TVLOGO"].split("|"), ["", ingame_images.TVLOGO_PLACEHOLDER_REL,
                                                       ingame_images.TVLOGO_PLACEHOLDER_REL])
 
-    def test_a_big_stadium_list_goes_in_strings_fifa_can_hold(self) -> None:
+    def test_country_flags_for_the_rich_picker(self) -> None:
+        """FLAGS names only the catalog's countries, once their picture is in the game folder; Other has none."""
+        self.app.HID = "241"
+        self.rt.write_data("test", force=True)
+        self.assertNotIn("FLAGS", read_data(self.app))
+        self.rt._images_started = False
+        self.rt.start_images()
+        event = self.app._worker_queue.get(timeout=30)
+        self.rt.on_images_done(*event[1:])
+        self.assertEqual(sorted(read_data(self.app)["FLAGS"].split("|")), ["ARG:ar", "ESP:es"])
+        dds = self.app.exedir / "data" / "ui" / ingame_images.flag_image_rel("es")
+        self.assertEqual(ingame_images.flag_image_rel("es"), "cgfs16/img/flag/es.dds")
+        data = dds.read_bytes()
+        height, width = (int.from_bytes(data[at:at + 4], "little") for at in (12, 16))
+        self.assertEqual(len(data), 128 + width * height * 4)
+        source = self.app.exedir / "es.png"
+        Image.new("RGB", (40, 27)).save(source)
+        os.utime(source, (1, 1))
+        self.assertEqual(ingame_images.ensure_flag_images(self.app.exedir, [("es", source)]), (0, 1))   # up to date
+        self.assertEqual(ingame_images.ensure_flag_images(self.app.exedir, [("xx", source.with_name("no.png"))]), (0, 0))
+
+    def test_previews_made_like_the_apps_for_packs_without_a_thumbnail(self) -> None:
+        """Most scoreboard / TV logo packs have no render/thumbnail picture: the menu gets the preview the app and
+        the F12 show (scoreboard_preview / tvlogo_preview decode it from the pack's .big), and each movie a still
+        (movie_still) under its video."""
+        from unittest import mock
+        made = self.app.exedir / "made.png"
+        Image.new("RGB", (400, 100), (200, 0, 0)).save(made)
+        calls = []
+
+        def board(folder, cache_dir):
+            calls.append(("sb", Path(folder).name, Path(cache_dir).name))
+            return made if Path(folder).name == "LaLiga" else None
+
+        def logo(folder, cache_dir):
+            calls.append(("tv", Path(folder).name, Path(cache_dir).name))
+            return made if Path(folder).name == "ESPN" else None
+
+        def still(movie, cache_dir):
+            calls.append(("mov", Path(movie).parent.name, Path(cache_dir).name))
+            return made
+
+        self.app.HID = "241"
+        with mock.patch("server16_py.scoreboard_preview.resolve_scoreboard_preview_path", board), \
+                mock.patch("server16_py.tvlogo_preview.resolve_tvlogo_preview_path", logo), \
+                mock.patch("server16_py.movie_still.render_movie_still", still):
+            self.rt._images_started = False
+            self.rt.start_images()
+            event = self.app._worker_queue.get(timeout=30)
+        self.rt.on_images_done(*event[1:])
+        self.assertIn(("sb", "LaLiga", "scoreboard_previews"), calls)       # the app's own caches
+        self.assertIn(("tv", "ESPN", "tvlogo_previews"), calls)
+        self.assertIn(("mov", "UCL", "movie_previews"), calls)
+        self.rt.write_data("test", force=True)
+        d = read_data(self.app)
+        self.assertEqual(d["IMG_SCOREBOARD"].split("|")[2], ingame_images.asset_image_rel("scoreboard", "LaLiga"))
+        self.assertEqual(d["IMG_TVLOGO"].split("|")[2], ingame_images.asset_image_rel("tvlogo", "ESPN"))
+        self.assertEqual(d["IMG_MOVIES"].split("|")[-1], ingame_images.asset_image_rel("movie", "UCL"))
+        self.assertTrue(d["VID_MOVIES"].split("|")[-1])                     # the video still plays over it
+
+    def test_a_big_stadium_list_goes_in_chunks_the_plugin_can_answer(self) -> None:
         """FIFA Infinity 9 (2026-11-14): 949 stadiums made one 86 KB data string and FIFA crashed opening the
-        menu. Now no string of data.big is over ingame_datafile.CHUNK_BYTES and the lists read back whole."""
+        menu. Now no chunk of menu.txt is over ingame_datafile.MENU_CHUNK_BYTES (one CGFS16Call answer) and the
+        lists read back whole, with no limit on the number of chunks."""
         for i in range(1600):
             (self.app.targetpath / f"ESP - Estadio de prueba número {i:04d} (Liga)").mkdir()
         self.app.settings_ini.write("241", "ESP - Camp Nou,4,0,0", "stadium")
         self.app.settings_ini.save()
         self.app.HID = "241"
         self.rt.context_changed()
-        data = (self.app.exedir / ingame_menu_runtime.DATA_MOVIE).read_bytes()
-        _entry, items = ingame_datafile.read_const(dict(ingame_datafile.big_entries(data))["1"])
-        self.assertGreater(len(ingame_datafile.read_text(data).encode("utf-8")), 65536)   # as the menu reads it
-        self.assertLessEqual(max(len(v) for t, v in items if t == 1), ingame_datafile.CHUNK_BYTES)
+        data = (self.app.exedir / ingame_menu_runtime.MENU_DATA).read_text(encoding="utf-8")
+        chunks = ingame_datafile.split_menu_file(data)[0]
+        self.assertGreater(len(data.encode("utf-8")), 65536)
+        self.assertLessEqual(max(len(c.encode("utf-8")) for c in chunks), ingame_datafile.MENU_CHUNK_BYTES)
         d = read_data(self.app)
-        names = d["STADIUM"].split("|")
-        self.assertEqual(len(names), 1604)
-        self.assertEqual([names[int(i)] for i in d["STADIUM_LIST"].split("|")], ["ESP - Camp Nou"])
+        self.assertNotIn("STADIUM", d)                                   # the stadiums are in the catalog now
+        self.assertEqual(d["STADIUM_LIST"], "ESP - Camp Nou")
+        self.assertEqual(sum(1 for row in read_catalog(self.app) if row[0] == "S"), 1604)
 
-    def test_data_that_does_not_fit_is_not_written(self) -> None:
-        with unittest.mock.patch.object(ingame_datafile, "render", side_effect=ValueError("too big")):
+    def test_menu_txt_that_cannot_be_written_is_retried(self) -> None:
+        with unittest.mock.patch.object(ingame_menu_runtime.os, "replace", side_effect=PermissionError("in use")):
             self.assertFalse(self.rt.write_data("test"))
-            self.assertFalse(self.rt.write_data("test again"))      # same content: logged once
-        self.assertFalse((self.app.exedir / ingame_menu_runtime.DATA_MOVIE).exists())
-        self.assertEqual(sum("data.big not written" in line for line in self.app.logs), 1)
+        self.assertTrue(any("menu.txt not written" in line for line in self.app.logs))
+        self.assertTrue(self.rt.write_data("test"))                # same content, written now
+        self.assertFalse(list((self.app.exedir / ingame_menu_runtime.MENU_DATA).parent.glob("*.tmp")))
 
     def test_stadium_list_per_scope(self) -> None:
         ini = self.app.settings_ini
@@ -278,10 +430,9 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.assertEqual((d["PARENT_STADIUM"], d["LIST_STADIUM"]), ("STADIUMSCOPE", "STADIUM"))   # a list tab
         self.assertEqual(d["STADIUMSCOPE"].split("|"), ["Equipo local (FC Barcelona)", "Torneo (12)"])
         self.assertEqual(d["STADIUMSCOPE_SEL"], "1")                     # the app's default scope: tournament
-        names = d["STADIUM"].split("|")
-        self.assertEqual(names, ["ARG - Bombonera", "ARG - Monumental", "ESP - Camp Nou", "Wembley"])  # no "Por defecto"
-        self.assertEqual([names[int(i)] for i in d["STADIUM_LIST@0"].split("|")], ["ESP - Camp Nou"])
-        self.assertEqual([names[int(i)] for i in d["STADIUM_LIST@1"].split("|")], ["Wembley", "ARG - Bombonera"])
+        self.assertNotIn("STADIUM", d)
+        self.assertEqual(d["STADIUM_LIST@0"], "ESP - Camp Nou")                 # names, never positions
+        self.assertEqual(d["STADIUM_LIST@1"], "Wembley|ARG - Bombonera")
         self.assertEqual(d["TITLE_STADIUMADD"], "+ Agregar estadio")
         self.assertNotIn("STADIUMMATCH_SEL@1", d)                        # nothing chosen: "Selector/Al azar"
         self.app.settings_ini.write("comp_12", "ARG - Bombonera", "ForcedStadium")
@@ -301,11 +452,14 @@ class InGameMenuRuntimeTests(unittest.TestCase):
             self.assertNotIn(key, d)                                     # FIFA greys out a one-value row
         self.assertEqual((d["TITLE_STADIUM"], d["STADIUM_LIST"]), ("Estadio · Equipo local (FC Barcelona)", ""))
         self.rt.attached(5)
-        self.rt.on_scan_done(5, [(1, (("SV1_STADIUM", (3, "Wembley")),))], [], 1.0, 0.1, None)
+        self.save(5, (1, (("SV1_STADIUM", (0, "Wembley")),)))           # the menu sends 0: the name counts
         self.assertEqual(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").read("241", "stadium"),
                          "Wembley,4,0,0")
         self.assertEqual(self.app.runtime_applied, 1)
-        self.assertEqual(read_data(self.app)["STADIUM_LIST"], "3")      # the list the menu shows next time
+        d = read_data(self.app)
+        self.assertEqual(d["STADIUM_LIST"], "Wembley")                  # the list the menu shows next time
+        self.assertNotIn("IMG_STADIUMLIST@0", d)
+        self.assertIn("STADIUMPOLICE_SEL@Wembley", d)                   # one scope: "@<name>", not "@0.<name>"
 
     def test_stadium_options_rows_and_current_values(self) -> None:
         ini = self.app.settings_ini
@@ -321,14 +475,60 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.assertEqual(d["STADIUMPITCH"], "0|1|10")
         self.assertEqual(d["STADIUMGOALPOST"].split("|"), ["Ninguno (el del estadio)", "1", "2"])
         self.assertEqual(d["PARENT_STADIUMNET"], "STADIUM")
-        names = d["STADIUM"].split("|")
-        camp, wembley = names.index("ESP - Camp Nou"), names.index("Wembley")
+        camp, wembley = "ESP - Camp Nou", "Wembley"
         self.assertEqual(d[f"STADIUMPOLICE_SEL@0.{camp}"], "6")             # police 7 in the home team's entry
         self.assertEqual(d[f"STADIUMPITCH_SEL@0.{camp}"], "2")              # pitch "10"
         self.assertEqual(d[f"STADIUMPOLICE_SEL@1.{wembley}"], "1")          # police 2 in the tournament's entry
         self.assertNotIn(f"STADIUMPOLICE_SEL@1.{camp}", d)                  # not in that scope: the default
         self.assertEqual(d[f"STADIUMGOALPOST_SEL@0.{camp}"], "2")           # packs: by stadium, every scope
         self.assertEqual(d[f"STADIUMGOALPOST_SEL@1.{camp}"], "2")
+
+    def test_the_catalog_for_the_picker(self) -> None:
+        """menu.txt ends with the catalog SERVER16_Menu.asi pages through: groups ('*' first, labels as the F12's
+        chips) and every stadium with its group, first letter and search text; assigned ones no longer in
+        StadiumGBD are not listed; a stadium name with accents keys its option values by name."""
+        (self.app.targetpath / "ESP - Estadio de la Cerámica").mkdir()
+        ini = self.app.settings_ini
+        ini.write("241", "ESP - Estadio de la Cerámica,7,0,0,ESP - Gone,4,0,0", "stadium")
+        ini.save()
+        self.app.HID = "241"
+        self.rt.context_changed()
+        catalog = read_catalog(self.app)
+        groups = [row for row in catalog if row[0] == "G"]
+        self.assertEqual(groups[0], ["G", "*", "Todos", "5"])
+        self.assertEqual({(g[1], g[2], g[3]) for g in groups[1:]},
+                         {("ARG", "Argentina", "2"), ("ESP", "España", "2"), ("", "Otros", "1")})
+        stadiums = {row[1]: row for row in catalog if row[0] == "S"}
+        self.assertEqual(sorted(stadiums), ["ARG - Bombonera", "ARG - Monumental", "ESP - Camp Nou",
+                                            "ESP - Estadio de la Cerámica", "Wembley"])
+        ceramica = stadiums["ESP - Estadio de la Cerámica"]
+        self.assertEqual(ceramica[2:5], ["Estadio de la Cerámica", "ESP", "E"])
+        self.assertIn("ceramica", ceramica[5])                                # search text: accents folded
+        self.assertEqual(len(ceramica), 7)
+        d = read_data(self.app)
+        self.assertEqual(d["STADIUM_LIST"], "ESP - Estadio de la Cerámica")   # "ESP - Gone": not on disk
+        self.assertEqual(d["STADIUMPOLICE_SEL@ESP - Estadio de la Cerámica"], "6")
+        self.assertEqual((d["TITLE_STADIUMGROUP"], d["TITLE_STADIUMSEARCH"], d["TITLE_STADIUMPAGE"],
+                          d["STADIUMSEARCH_EMPTY"]), ("País", "Buscar", "Página", "(pulsa A)"))
+        self.assertFalse([k for k in d if "STADIUMLETTER" in k])           # no Letra row since prueba 23
+        for key in ("DESC_STADIUMGROUP", "DESC_STADIUMSEARCH", "DESC_STADIUMPAGE",
+                    "DESC_STADIUMPICK", "STADIUMPICK_NONE"):
+            self.assertTrue(d[key])
+
+    def test_the_catalog_again_once_the_team_db_loaded(self) -> None:
+        """The team DB loads in a worker after the app starts: a catalog written before it has no clubs, and the
+        first write after it must rebuild it, so Buscar finds a stadium by its club (final review #1)."""
+        from types import SimpleNamespace
+        (self.app.targetpath / "ESP - Santiago Bernabeu").mkdir()
+        self.app.HID = "241"
+        self.rt.context_changed()
+        bernabeu = lambda: next(r for r in read_catalog(self.app) if r[0] == "S" and r[1] == "ESP - Santiago Bernabeu")  # noqa: E731
+        self.assertNotIn("real madrid", bernabeu()[5])
+        self.app.settings_ini.write("243", "ESP - Santiago Bernabeu,7,0,0", "stadium")
+        self.app.settings_ini.save()
+        self.app.team_db = SimpleNamespace(team_cache={"243": "Real Madrid"})
+        self.rt.write_data("teams loaded")
+        self.assertIn("real madrid", bernabeu()[5])
 
     def test_stadium_options_saved_like_the_wizard(self) -> None:
         ini = self.app.settings_ini
@@ -342,7 +542,7 @@ class InGameMenuRuntimeTests(unittest.TestCase):
                   ("SV1_STADIUMNET", (1, "1")), ("SV1_STADIUMGOALPOST", (0, "Ninguno (el del estadio)")),
                   ("SV1_STADIUMGOALPOSTTEX", (2, "Black")), ("SV1_STADIUMNETMESH", (0, "Ninguno (el del estadio)")),
                   ("SV1_STADIUMENTRANCECAM", (1, "Aerial")))
-        self.rt.on_scan_done(5, [(1, fields)], [], 1.0, 0.1, None)
+        self.save(5, (1, fields))
         saved = SessionIniFile(self.app.exedir / "FSW" / "settings.ini")
         self.assertEqual(saved.read("241", "stadium"), "ESP - Camp Nou,9,0,1")      # same stadium, new triple
         self.assertFalse(saved.key_exists("ESP - Camp Nou", "stadiumgoalpost"))    # "Ninguno": no override
@@ -352,7 +552,7 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.assertEqual(self.app.runtime_applied, 1)
         # only a pack changes: the packs are written, the entry stays, the runtime is applied again
         fields2 = fields[:6] + (("SV1_STADIUMENTRANCECAM", (2, "Classic")),)
-        self.rt.on_scan_done(5, [(2, fields2)], [], 1.0, 0.1, None)
+        self.save(5, (2, fields2))
         saved = SessionIniFile(self.app.exedir / "FSW" / "settings.ini")
         self.assertEqual(saved.read("ESP - Camp Nou", "stadiumentrancecam"), "Classic")
         self.assertEqual(saved.read("241", "stadium"), "ESP - Camp Nou,9,0,1")
@@ -411,12 +611,12 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.rt.write_data("test")
         self.rt.attached(5)
         record = (1, (("MOVIESCOPE", (1, "Derbi (FC Barcelona - 73)")), ("MOVIES", (2, "LaLiga"))))
-        self.rt.on_scan_done(5, [record], [], 1.0, 0.1, None)
+        self.save(5, record)
         saved = SessionIniFile(self.app.exedir / "FSW" / "settings.ini")
         self.assertEqual(saved.read("241vs73", "DerbyMatch"), "LaLiga")
         self.assertEqual(self.app.runtime_applied, 1)
-        self.rt.on_scan_done(5, [(2, (("MOVIESCOPE", (1, "Derbi (FC Barcelona - 73)")),
-                                      ("MOVIES", (0, DEFAULT_LABEL))))], [], 1.0, 0.1, None)
+        self.save(5, (2, (("MOVIESCOPE", (1, "Derbi (FC Barcelona - 73)")),
+                                      ("MOVIES", (0, DEFAULT_LABEL)))))
         self.assertFalse(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").key_exists("241vs73", "DerbyMatch"))
         self.assertEqual(self.app.runtime_applied, 2)
 
@@ -424,13 +624,34 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         started = []
         self.rt.start_images = lambda: started.append(self.rt._images_started)
         self.rt.write_data("test")
-        target = self.app.exedir / ingame_menu_runtime.DATA_MOVIE
+        target = self.app.exedir / ingame_menu_runtime.MENU_DATA
         target.unlink()
         self.rt.write_data("test")
         self.assertFalse(target.exists())          # same data: not written again
         self.rt.install_changed()                  # Setup installed / updated the menu
         self.assertTrue(target.exists())
         self.assertEqual(started[-1], False)       # the previews are made again too
+
+    def test_app_start_writes_the_data_before_fifa_starts(self) -> None:
+        # current before FIFA, not only after the app first sees a page or a match (prueba 24)
+        self.rt.start_images = lambda: None
+        fresh = InGameMenuRuntime(self.app)
+        fresh.start_images = lambda: None
+        fresh.app_started()
+
+    def test_the_data_names_the_apps_lock_only_while_it_holds_one(self) -> None:
+        # SERVER16_Menu.asi shows a notice instead of the menu when that lock is gone
+        self.rt.write_data("test", force=True)
+        self.assertNotIn("APP", read_data(self.app, lang=None))
+        with unittest.mock.patch.object(ingame_menu_runtime.single_instance, "held_name", lambda: "Local\\S16_x"):
+            self.rt.write_data("test", force=True)
+        self.assertEqual(read_data(self.app, lang=None)["APP"], "Local\\S16_x")
+
+    def test_app_start_writes_nothing_without_the_menu(self) -> None:
+        app = FakeApp(Path(self._tmp.name) / "bare", installed=False)
+        rt = InGameMenuRuntime(app)
+        rt.app_started()
+        self.assertFalse((app.exedir / ingame_menu_runtime.MENU_DATA).exists())
 
     def test_one_movie_scope_has_no_scope_row(self) -> None:
         self.app.HID = "241"
@@ -439,7 +660,7 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.assertNotIn("ROWS_MOVIES", d)
         self.assertEqual(d["TITLE_MOVIES"], "Vídeos · Equipo local (FC Barcelona)")
         self.rt.attached(5)
-        self.rt.on_scan_done(5, [(1, (("MOVIES", (3, "UCL")),))], [], 1.0, 0.1, None)
+        self.save(5, (1, (("MOVIES", (3, "UCL")),)))
         self.assertEqual(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").read("241", "TeamMovies"), "UCL")
 
     def test_stadium_previews_become_dds_and_go_in_the_data(self) -> None:
@@ -450,16 +671,21 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         dds = ingame_images.stadium_image_file(self.app.exedir, "ESP - Camp Nou")
         self.assertEqual(dds.read_bytes()[:4], b"DDS ")
         self.assertEqual(len(dds.read_bytes()), 128 + 320 * 180 * 4)
+        self.app.settings_ini.write("241", "ARG - Bombonera,4,0,0,ESP - Camp Nou,4,0,0", "stadium")
+        self.app.settings_ini.save()
         self.rt.write_data("test", force=True)
-        images = read_data(self.app)["IMG_STADIUM"].split("|")
-        self.assertEqual(images[2], ingame_images.stadium_image_rel("ESP - Camp Nou"))
-        self.assertEqual(images[:2], ["", ""])
+        images = read_data(self.app)["IMG_STADIUMLIST"].split("|")      # the assigned ones, in their order
+        self.assertEqual(images, ["", ingame_images.stadium_image_rel("ESP - Camp Nou")])
+        previews = {row[1]: row[6] for row in read_catalog(self.app) if row[0] == "S"}
+        self.assertEqual(previews["ESP - Camp Nou"], ingame_images.stadium_image_rel("ESP - Camp Nou"))
+        self.assertEqual(previews["Wembley"], "")
         # the placeholder (made by the images worker): stadiums without a preview get it
         ingame_images.ensure_placeholder(self.app.exedir, Path(self.tmp_placeholder()))
         self.rt.write_data("test", force=True)
-        images = read_data(self.app)["IMG_STADIUM"].split("|")
-        self.assertEqual(images[0], ingame_images.PLACEHOLDER_REL)
-        self.assertEqual(images[2], ingame_images.stadium_image_rel("ESP - Camp Nou"))
+        images = read_data(self.app)["IMG_STADIUMLIST"].split("|")
+        self.assertEqual(images, [ingame_images.PLACEHOLDER_REL, ingame_images.stadium_image_rel("ESP - Camp Nou")])
+        previews = {row[1]: row[6] for row in read_catalog(self.app) if row[0] == "S"}
+        self.assertEqual(previews["Wembley"], ingame_images.PLACEHOLDER_REL)
         self.assertEqual(ingame_images.ensure_stadium_images(
             self.app.exedir, self.rt.stadium_names(), self.app._resolve_stadium_preview_path), (0, 1))  # cached
 
@@ -473,21 +699,21 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         record = (1, (("SV1_STADIUM", (1, "ARG - Monumental")),                 # + Agregar: appended
                       ("SV2_STADIUM", (2, "ESP - Camp Nou")), ("SV2_STADIUMPOLICE", (6, "7")),   # edited: in place
                       ("M_STADIUMMATCH", (2, "ARG - Monumental"))))
-        self.rt.on_scan_done(5, [record], [], 1.0, 0.1, None)
+        self.save(5, record)
         value = SessionIniFile(self.app.exedir / "FSW" / "settings.ini").read("241", "stadium")
         self.assertEqual(value, "ESP - Camp Nou,7,2,3,ARG - Monumental,4,0,0")
         self.assertEqual(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").read("stadium_241", "ForcedStadium"),
                          "ARG - Monumental")                             # saved: kept across matches and restarts
         self.assertEqual(self.app.runtime_applied, 1)
         d = read_data(self.app)
-        self.assertEqual((d["STADIUM_LIST"], d["STADIUMMATCH_SEL"]), ("2|1", "2"))
+        self.assertEqual((d["STADIUM_LIST"], d["STADIUMMATCH_SEL"]), ("ESP - Camp Nou|ARG - Monumental", "2"))
         # only the match row changes: still applied again (another stadium)
-        self.rt.on_scan_done(5, [(2, (("M_STADIUMMATCH", (0, "Selector/Al azar")),))], [], 1.0, 0.1, None)
+        self.save(5, (2, (("M_STADIUMMATCH", (0, "Selector/Al azar")),)))
         saved = SessionIniFile(self.app.exedir / "FSW" / "settings.ini")
         self.assertFalse(saved.key_exists("stadium_241", "ForcedStadium"))
         self.assertEqual(saved.read("241", "stadium"), "ESP - Camp Nou,7,2,3,ARG - Monumental,4,0,0")   # untouched
         self.assertEqual(self.app.runtime_applied, 2)
-        self.rt.on_scan_done(5, [(3, (("M_STADIUMMATCH", (1, "Wembley")),))], [], 1.0, 0.1, None)   # not assigned
+        self.save(5, (3, (("M_STADIUMMATCH", (1, "Wembley")),)))   # not assigned
         self.assertFalse(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").items("ForcedStadium"))
 
     def test_quitar_removes_the_entry_and_its_match_choice(self) -> None:
@@ -501,14 +727,13 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.rt.write_data("test")
         self.rt.attached(5)
         record = (1, (("SV1_STADIUM", (2, "ESP - Camp Nou")), ("SV1_STADIUMDEL", (0, ""))))
-        self.rt.on_scan_done(5, [record], [], 1.0, 0.1, None)
+        self.save(5, record)
         saved = SessionIniFile(self.app.exedir / "FSW" / "settings.ini")
         self.assertEqual(saved.read("241", "stadium"), "Wembley,4,0,0")
         self.assertEqual(saved.read("ESP - Camp Nou", "stadiumgoalpost"), "2")      # its packs stay
         self.assertFalse(saved.key_exists("stadium_241", "ForcedStadium"))           # nor is it forced any more
         self.assertEqual(self.app.runtime_applied, 1)
-        self.rt.on_scan_done(5, [(2, (("SV1_STADIUM", (3, "Wembley")), ("SV1_STADIUMDEL", (0, ""))))],
-                             [], 1.0, 0.1, None)
+        self.save(5, (2, (("SV1_STADIUM", (3, "Wembley")), ("SV1_STADIUMDEL", (0, "")))))
         self.assertFalse(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").key_exists("241", "stadium"))
         self.assertEqual(read_data(self.app)["STADIUM_LIST"], "")
         self.assertEqual(self.app.runtime_applied, 2)
@@ -521,7 +746,7 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.app.HID, self.app.TOURNAME = "241", "12"
         self.rt.write_data("test")
         self.rt.attached(5)
-        self.rt.on_scan_done(5, [(1, (("M1_STADIUMMATCH", (2, "ARG - Bombonera")),))], [], 1.0, 0.1, None)
+        self.save(5, (1, (("M1_STADIUMMATCH", (2, "ARG - Bombonera")),)))
         self.assertEqual(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").read("comp_12", "ForcedStadium"),
                          "ARG - Bombonera")
         runtime = StadiumRuntime(self.app)
@@ -543,18 +768,20 @@ class InGameMenuRuntimeTests(unittest.TestCase):
         self.assertFalse(self.app.settings_ini.key_exists("241", "stadium"))
         self.assertEqual(self.app.runtime_applied, 0)
 
-    def test_scan_error_is_logged(self) -> None:
-        self.rt.busy = True
-        self.rt.on_scan_done(1, [], [], 0.0, 0.0, "OpenProcess failed (5)")
-        self.assertFalse(self.rt.busy)
-        self.assertIn("scan failed", self.app.logs[-1])
+    def test_a_save_that_fails_to_apply_is_logged_and_deleted(self) -> None:
+        self.rt.attached(5)
+        path = self.drop((1, (("TVLOGO", (1, "DAZN")),)))
+        with unittest.mock.patch.object(self.rt, "apply", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.rt.poll_saves(), 0)
+        self.assertFalse(path.exists())
+        self.assertTrue(any("applying the menu's save failed" in line for line in self.app.logs))
 
 
 if __name__ == "__main__":
     unittest.main()
 
 
-class InGameMenuLanguageTests(unittest.TestCase):
+class InGameMenuLanguageTests(SavesMixin, unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -613,18 +840,18 @@ class InGameMenuLanguageTests(unittest.TestCase):
         record = (1, (("LANG", (0, "eng")), ("SCOREBOARDSCOPE", (1, "Default / Friendly")),
                       ("SCOREBOARD", (3, "UCL")), ("TVLOGOSCOPE", (1, "Default / Friendly")),
                       ("TVLOGO", (0, "Default (FIFA 16)"))))
-        self.rt.on_scan_done(5, [record], [], 1.0, 0.1, None)
+        self.save(5, record)
         saved = SessionIniFile(self.app.exedir / "FSW" / "settings.ini")
         self.assertEqual(saved.read("0", "Scoreboard"), "UCL")
         self.assertEqual(self.rt.record_lang, "eng")
         self.assertTrue(any("FIFA is in 'eng'" in line for line in self.app.logs))
         # FIFA switched to German in the game: the next save is read in German
-        self.rt.on_scan_done(5, [(2, (("LANG", (0, "ger")), ("SCOREBOARDSCOPE", (1, "Standard / Freundschaftsspiel")),
-                                      ("SCOREBOARD", (2, "LaLiga"))))], [], 1.0, 0.1, None)
+        self.save(5, (2, (("LANG", (0, "ger")), ("SCOREBOARDSCOPE", (1, "Standard / Freundschaftsspiel")),
+                                      ("SCOREBOARD", (2, "LaLiga")))))
         self.assertEqual(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").read("0", "Scoreboard"), "LaLiga")
         # a scope label in another language than the record's is not this scope: ignored
-        self.rt.on_scan_done(5, [(3, (("LANG", (0, "ger")), ("SCOREBOARDSCOPE", (1, "Default / Friendly")),
-                                      ("SCOREBOARD", (1, "Bundesliga"))))], [], 1.0, 0.1, None)
+        self.save(5, (3, (("LANG", (0, "ger")), ("SCOREBOARDSCOPE", (1, "Default / Friendly")),
+                                      ("SCOREBOARD", (1, "Bundesliga")))))
         self.assertEqual(SessionIniFile(self.app.exedir / "FSW" / "settings.ini").read("0", "Scoreboard"), "LaLiga")
 
     def test_rna_ini_language(self) -> None:

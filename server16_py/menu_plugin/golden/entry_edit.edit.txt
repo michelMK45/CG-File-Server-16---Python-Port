@@ -1,0 +1,14 @@
+#MENU=stadium
+#LANG=spa
+#SEQ=4
+OPEN|0
+ROW|STADIUM|Estadio|San Siro|El estadio que se añade a la lista al guardar.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+SET|STADIUMPOLICE|2
+SET|STADIUMNET|0
+ROW|STADIUMPOLICE|Policía|3|Nivel de policía del estadio (1-10).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+SAVE
+ROW|STADIUMENTRY0|San Siro||Asignado. Pulsa A para cambiar sus assets.\nPolicía: 3. Patrón del césped: 2. Color de la red: Ninguno (el del estadio). \nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+OPEN|0
+ROW|STADIUMPOLICE|Policía|3|Nivel de policía del estadio (1-10).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+BACK
+RECORD=CGFS16OUT|v1|5|LANG=0:spa|SV1_STADIUMSCOPE=1:Torneo (12)|SV1_STADIUM=0:San Siro|SV1_STADIUMPOLICE=2:3|SV1_STADIUMPITCH=2:2|SV1_STADIUMNET=0:Ninguno (el del estadio)|END

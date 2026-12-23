@@ -1,6 +1,6 @@
 """BH index check glue (bh_index.py) — part of Server16App via multiple inheritance.
 
-Runs the full read-only check at startup and after Regen BH (worker thread,
+Runs the full read-only check at startup, after Regen BH and on Setup's Refresh (worker thread,
 ~2 s on a full FIP install), a per-slot check after each stadium copy (worker
 thread, ~15 ms), and feeds the Setup tab's "BH index" row.
 """
@@ -18,6 +18,7 @@ class BhCheckMixin:
     _bh_report: BhReport | None = None
     _bh_slot_shadowed: dict[str, list[tuple[str, str]]] | None = None
     _bh_check_running = False
+    _bh_check_again: str | None = None   # asked for while one was running
 
     def _bh_index_for_game(self) -> BhIndex | None:
         """BhIndex of the linked FIFA folder (recreated if the folder changes)."""
@@ -33,7 +34,10 @@ class BhCheckMixin:
     def _start_bh_check(self, reason: str) -> None:
         """Tk thread: full check on a worker; result logged and shown in Setup."""
         index = self._bh_index_for_game()
-        if index is None or self._bh_check_running:
+        if index is None:
+            return
+        if self._bh_check_running:
+            self._bh_check_again = reason   # the running one may have read the files before they changed
             return
         self._bh_check_running = True
         self._refresh_bh_row()
@@ -65,6 +69,9 @@ class BhCheckMixin:
                     self.log("BH check: FIFA ignores the loose files above until Regen BH (Setup) is run "
                              "while they are present")
             self._refresh_bh_row()
+            again, self._bh_check_again = self._bh_check_again, None
+            if again:
+                self._start_bh_check(again)
 
         threading.Thread(target=work, name="BhCheck", daemon=True).start()
         self.after(250, report)

@@ -5,10 +5,10 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from server16_py import ingame_images, ingame_kits, ingame_menu_texts
+from server16_py import ingame_images, ingame_kits, ingame_menu_runtime, ingame_menu_texts
 from server16_py import kit_classic as kc
 from server16_py.ingame_menu_runtime import MENU_PAGE, NO_MATCH, InGameMenuRuntime
-from tests.test_ingame_menu_runtime import FakeApp, read_data
+from tests.test_ingame_menu_runtime import FakeApp, read_data, record_text
 
 SUPPORTED_PLAYER_LUA = "\n".join(f"function {name}(a,b,c)\nend" for name in kc.REQUIRED_PLAYER_LUA_FUNCTIONS) + "\n"
 
@@ -186,7 +186,7 @@ class InGameKitsPictureTests(KitsFixture):
         self.assertGreaterEqual(self.app.polls, 1)
         self.rt.kits.on_pictures_done(*event[1:])
         self.assertFalse(self.rt.kits.pictures_busy)
-        self.assertTrue(any("data.big written (kit previews)" in line for line in self.app.logs))
+        self.assertTrue(any("menu.txt written (kit previews)" in line for line in self.app.logs))
         images = read_data(self.app)["IMG_KITS"].split("|")
         self.assertTrue(all(rel.startswith("cgfs16/img/kit/") and rel != ingame_kits.PLACEHOLDER_REL
                             for rel in images), images)
@@ -196,7 +196,7 @@ class InGameKitsPictureTests(KitsFixture):
         self.rt.kits.on_pictures_done(0, "boom")
         self.assertFalse(self.rt.kits.pictures_busy)
         self.assertTrue(any("boom" in line for line in self.app.logs))
-        self.assertFalse(any("data.big written (kit previews)" in line for line in self.app.logs))
+        self.assertFalse(any("menu.txt written (kit previews)" in line for line in self.app.logs))
 
     def test_app_poll_keeps_waiting_for_the_kit_pictures(self) -> None:
         """The app's worker-queue poll only re-arms while a worker it knows of is busy: the kit pictures' too."""
@@ -257,13 +257,18 @@ class InGameKitsSaveTests(KitsFixture):
         self.seq = 0
 
     def leave_menu(self, *fields) -> None:
-        """The menu's record of a BACK, read back from FIFA (the data written first, as when the menu opened)."""
+        """The menu's record of a BACK, as SERVER16_Menu.asi writes it to menu_out, applied by the next poll tick
+        (the data written first, as when the menu opened)."""
         self.seq += 1
-        self.rt.on_scan_done(5, [(self.seq, tuple(fields))], [], 1.0, 0.1, None)
+        folder = self.app.exedir / ingame_menu_runtime.SAVES_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{self.seq:08d}.txt").write_text(record_text((self.seq, tuple(fields))), encoding="utf-8")
+        self.rt.attached(5)
+        self.rt.poll_saves()
 
     def open_menu(self) -> None:
         self.rt.write_data("test", force=True)
-        self.rt.on_page("game/screens/playNow/KickOffHub", MENU_PAGE, 5)   # FIFA reads data.big now
+        self.rt.on_page("game/screens/playNow/KickOffHub", MENU_PAGE, 5)   # the menu reads menu.txt now
 
     def test_both_sides_saved(self) -> None:
         self.open_menu()

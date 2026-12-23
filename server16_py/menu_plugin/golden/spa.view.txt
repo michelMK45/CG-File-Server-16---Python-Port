@@ -1,0 +1,25 @@
+#LANG=spa
+#TAB=1
+TABS=Estadio|Marcador|Logo TV|Vídeos|Equipaciones
+TAB=1
+ROW|0|STADIUMSCOPE|Asignar a|Torneo (12)|A quién se asignan los estadios, como en el overlay (F12): equipo local, ronda o torneo.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMADD|+ Agregar estadio||Pulsa A para elegir un estadio y sus assets y añadirlo a la lista.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMMATCH|Estadio del partido|Anfield|Cuál de la lista se usa en todos los partidos de esta asignación (se guarda hasta que lo cambies). Selector/Al azar: como siempre, el selector del overlay o uno al azar según el ajuste de la app.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY0|San Siro||Asignado. Pulsa A para cambiar sus assets.\nPolicía: 9. Patrón del césped: 2. Color de la red: Red. \nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+ROW|0|STADIUMENTRY1|Anfield||Asignado. Pulsa A para cambiar sus assets.\nPolicía: 2. Patrón del césped: 0. Color de la red: Ninguno (el del estadio). \nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY2|Maracanã||Asignado. Pulsa A para cambiar sus assets.\nPolicía: 4. Patrón del césped: 0. Color de la red: Ninguno (el del estadio). \nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/maracana.dds
+ROW|1|SCOREBOARDSCOPE|Asignar a|Torneo (12)|A quién se asigna, como en el overlay (F12): equipo local, derbi, por defecto / amistoso, ronda o torneo.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/placeholder.dds
+ROW|1|SCOREBOARD|Marcador|UCL 2016|El marcador de esa asignación. Por defecto: quita la asignación.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/scoreboard/placeholder.dds
+ROW|2|TVLOGO|Logo TV · Por defecto / Amistoso|DAZN|El logo de TV de esa asignación. Por defecto: quita la asignación.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+ROW|3|MOVIES|Vídeos · Equipo local (FC Barcelona)|Pack A|Las entradas y salidas de vídeo (MoviesGBD) de esa asignación; la vista previa se reproduce sin sonido. Por defecto: quita la asignación.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/movie/Pack A.dds
+ROW|4|KITS|Local · FC Barcelona|Classic 1999|Combinaciones guardadas en la app (Kits > Equipo). El cambio se aplica al cargar el partido.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/kit/241_1.dds
+ROW|4|KITSAWAY|Visitante · Real Madrid|Equipaciones originales|Este equipo aún no tiene combinaciones: créalas en la app (Kits > Equipo).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/kit/placeholder.dds
+ENTRY|0|0|San Siro
+ENTRY|0|1|Anfield
+ENTRY|0|2|Maracanã
+EROW|0|STADIUM|Estadio|San Siro|El estadio que se añade a la lista al guardar.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+EROW|0|STADIUMPOLICE|Policía|9|Nivel de policía del estadio (1-10).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+EROW|0|STADIUMPITCH|Patrón del césped|2|Dibujo del corte del césped (FSW/PitchMowPattern).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/pitch/2.dds
+EROW|0|STADIUMNET|Color de la red|Red|Color de la red de las porterías (FSW/Nets).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/std/san_siro.dds
+EROW|0|STADIUMDEL|Quitar||Pulsa A para quitarlo de la lista de esta asignación (sus assets se quedan).\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|
+EROW|0|STADIUMSAVE|Guardar||Pulsa A para guardarlo en la lista. Atrás: volver sin guardar.\nDatos de la app (CG Server 16, 2026-11-10 22:00:00)|

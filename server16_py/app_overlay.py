@@ -432,6 +432,10 @@ class OverlayMixin:
             (menu_input_fg or self._d3d_menu_visible)
             and now >= self._overlay_toggle_ready_at
             and not self.stadium_picker_awaiting_selection()
+            # The Rich in-game menu draws its own panel over the R3 screen and reads the same
+            # keys: F12 must not open the overlay on top of it. Opening only: a menu that is
+            # already open still closes.
+            and (self._d3d_menu_visible or not self._rich_menu_on_screen())
         )
 
         # Each key edge below is OR'd with its hook-latched counterpart
@@ -2770,6 +2774,12 @@ class OverlayMixin:
         if wheel_steps:
             self._overlay_mouse_wheel_steps = 0
             self._dashboard_scroll(-wheel_steps)
+
+    def _rich_menu_on_screen(self) -> bool:
+        """True while FIFA shows the CGFS16 in-game menu (SERVER16_Menu.asi draws its own panel
+        there, so the F12 overlay must not open over it)."""
+        menu = getattr(self, "ingame_menu", None)
+        return bool(menu is not None and menu.menu_on_screen)
 
     def _overlay_open_on_dashboard(self) -> bool:
         settings = getattr(self, "settings", None)

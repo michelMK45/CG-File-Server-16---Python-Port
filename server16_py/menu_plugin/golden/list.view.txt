@@ -1,0 +1,16 @@
+#LANG=eng
+#TAB=0
+TABS=Stadium
+TAB=0
+ROW|0|STADIUMADD|+ Add stadium||Press A to choose a stadium and its assets and add it to the list.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMMATCH|Match stadium|Camp Nou|Which one of the list is used in every match of this assignment (kept until you change it). Picker/Random: as usual, the overlay's picker or a random one, depending on the app's setting.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY0|Camp Nou||Assigned. Press A to change its assets.\nPolice: 4. Pitch pattern: 0. Net colour: None (the stadium's own). \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ROW|0|STADIUMENTRY1|Wembley||Assigned. Press A to change its assets.\nPolice: 7. Pitch pattern: 0. Net colour: None (the stadium's own). \nApp data (CG Server 16, 2026-11-10 22:00:00)|
+ENTRY|0|0|Camp Nou
+ENTRY|0|1|Wembley
+EROW|0|STADIUM|Stadium|Camp Nou|The stadium added to the list when you save.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+EROW|0|STADIUMPOLICE|Police|4|Police level of the stadium (1-10).\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+EROW|0|STADIUMPITCH|Pitch pattern|0|Pitch mowing pattern (FSW/PitchMowPattern).\nApp data (CG Server 16, 2026-11-10 22:00:00)|cgfs16/img/pitch/0.dds
+EROW|0|STADIUMNET|Net colour|None (the stadium's own)|Colour of the goal nets (FSW/Nets).\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+EROW|0|STADIUMDEL|Remove||Press A to remove it from this assignment's list (its assets stay).\nApp data (CG Server 16, 2026-11-10 22:00:00)|
+EROW|0|STADIUMSAVE|Save||Press A to save it in the list. Back: return without saving.\nApp data (CG Server 16, 2026-11-10 22:00:00)|
