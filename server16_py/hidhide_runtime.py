@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import winreg
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +32,10 @@ _CLI_CANDIDATE_DIRS = (
     r"C:\Program Files\Nefarius Software Solutions e.U\HidHide",
     r"C:\Program Files\Nefarius\HidHide",
 )
+
+# How often ensure_hidden_for_slot() re-reads HidHide's device list while it
+# waits for a pad that was only just plugged in.
+DEVICE_LIST_POLL_SECONDS = 0.5
 
 _INSTALL_PATH_REGISTRY_KEY = r"SOFTWARE\Nefarius Software Solutions e.U.\Nefarius Software Solutions e.U. HidHide"
 
@@ -66,6 +71,9 @@ class HidHideDevice:
     product: int
     description: str
     gaming_device: bool
+    # False for a pad HidHide remembers but that isn't plugged in right now
+    # (e.g. the same pad's entry from another USB port).
+    present: bool = True
 
 
 _VID_RE = re.compile(r"VID[_&]([0-9A-F]{4,8})", re.IGNORECASE)
@@ -149,6 +157,7 @@ def parse_dev_gaming_json(text: str) -> list[HidHideDevice]:
                 product=product,
                 description=group_name or str(entry.get("description", "") or ""),
                 gaming_device=bool(entry.get("gamingDevice", True)),
+                present=bool(entry.get("present", True)),
             )
         )
     return devices
@@ -639,12 +648,17 @@ class HidHideRuntime:
     # High-level actions -- the only entry points GamepadBridgeRuntime calls
     # ------------------------------------------------------------------
 
-    def ensure_hidden_for_slot(self, sdl_guid: str, own_exe: str | None = None) -> bool:
-        """Startup counterpart of hide_device_for_slot(): makes HidHide's
-        real state match a slot whose Hide from FIFA was already checked in
-        a previous session, WITHOUT ever elevating (no UAC prompt at app
-        launch). Does nothing -- not even the device restart -- when the
-        pad is already hidden and cloaking is on.
+    def ensure_hidden_for_slot(
+        self, sdl_guid: str, own_exe: str | None = None, wait_seconds: float = 0.0
+    ) -> bool:
+        """Automatic counterpart of hide_device_for_slot(), used at startup
+        and whenever a pad is plugged in: makes HidHide's real state match a
+        slot whose Hide from FIFA is already checked, WITHOUT ever elevating
+        (no UAC prompt nobody asked for). Does nothing -- not even the
+        device restart -- when the pad is already hidden and cloaking is on.
+
+        wait_seconds: how long to wait for the pad to be listed as present,
+        for one that was only just plugged in (SDL can see it first).
 
         Reported live 2026-09-23: the checkbox showed checked, but HidHide
         had nothing hidden (the device had been unhidden outside that
@@ -655,7 +669,11 @@ class HidHideRuntime:
         if not self.is_hidhide_installed():
             return False
         devices = self.resolve_devices_for_guid(sdl_guid)
-        if not devices:
+        deadline = time.monotonic() + wait_seconds
+        while not any(d.present for d in devices) and time.monotonic() < deadline:
+            time.sleep(DEVICE_LIST_POLL_SECONDS)
+            devices = self.resolve_devices_for_guid(sdl_guid)
+        if not any(d.present for d in devices):
             self.app.log(f"HidHide: Hide from FIFA is on but the controller (guid {sdl_guid}) isn't connected yet")
             return False
         hidden_paths, cloak_on = self._hidden_instance_paths()

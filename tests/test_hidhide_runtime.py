@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest import mock
 
 from server16_py import hidhide_runtime as hh
 
@@ -478,6 +479,36 @@ class EnsureHiddenForSlotTests(unittest.TestCase):
         runtime, _device = self._runtime([r"HID\VID_057E&PID_2009\8&1&0"], False)
         runtime.ensure_hidden_for_slot("030056fb7e0500000920000010026803")
         self.assertEqual(self.hide_calls, [False])
+
+
+class EnsureHiddenWaitsForDeviceTests(unittest.TestCase):
+    """A pad just plugged in can reach SDL before HidHide lists it."""
+
+    def _runtime(self, listings):
+        runtime = _make_runtime(Path("."))
+        runtime.is_hidhide_installed = lambda: True
+        runtime.resolve_devices_for_guid = lambda guid: listings.pop(0) if len(listings) > 1 else listings[0]
+        runtime._hidden_instance_paths = lambda: ([], False)
+        self.hide_calls = []
+        runtime.hide_device_for_slot = lambda guid, **k: (self.hide_calls.append(guid), True)[1]
+        return runtime
+
+    @staticmethod
+    def _device(present):
+        return hh.HidHideDevice(r"HID\VID_057E&PID_2009\8&1&0", "", 0x057E, 0x2009, "Pro Controller", present, present)
+
+    def test_waits_until_the_pad_is_listed_as_present(self) -> None:
+        # A stale entry from another USB port is listed as absent.
+        runtime = self._runtime([[], [self._device(False)], [self._device(True)]])
+        with mock.patch.object(hh.time, "sleep"):
+            self.assertTrue(runtime.ensure_hidden_for_slot("guid", wait_seconds=5.0))
+        self.assertEqual(self.hide_calls, ["guid"])
+
+    def test_gives_up_after_the_wait(self) -> None:
+        runtime = self._runtime([[]])
+        with mock.patch.object(hh, "DEVICE_LIST_POLL_SECONDS", 0.01):
+            self.assertFalse(runtime.ensure_hidden_for_slot("guid", wait_seconds=0.03))
+        self.assertEqual(self.hide_calls, [])
 
 
 class HideWithoutElevationTests(unittest.TestCase):

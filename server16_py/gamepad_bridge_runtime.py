@@ -131,6 +131,13 @@ POLL_INTERVAL_SECONDS = 0.008  # ~125Hz, same "cheap read on a dedicated thread"
 # JOYDEVICEADDED/REMOVED event triggers -- a safety net in case a backend
 # ever hot-plugs without SDL posting an event.
 RESCAN_INTERVAL_SECONDS = 1.0
+# Hiding a pad that was just plugged in (_hide_arrived_devices): how long
+# HidHide gets to list it, and the pause after a failed attempt (doubled on
+# each further failure). The pause matters: an attempt restarts the device,
+# which then arrives again, so without it a hide that never works would
+# restart the pad in a loop.
+HIDE_DEVICE_WAIT_SECONDS = 5.0
+HIDE_RETRY_SECONDS = 10.0
 # How long to wait before retrying a failed open. Confirmed live 2026-09-23:
 # with Steam running, Steam keeps the Switch Pro Controller's HID device open
 # (shared, not exclusive) and talks to it constantly, so SDL's own USB
@@ -601,8 +608,20 @@ class GamepadBridgeRuntime:
     indices and make a slot open a different device -- its own virtual
     pad, as server16.log showed ("bridging 'Xbox 360 Controller'")."""
 
+    # One HidHide change at a time: startup, hot-plug, the checkbox and
+    # Remove each run on their own background thread, and their
+    # read-change-verify sequences must not interleave. Class-level because
+    # there is a single HidHide per machine.
+    _hidhide_lock = threading.Lock()
+    # Set once the cloaks were lifted on exit, so nothing hides a pad again.
+    _hidhide_closing = False
+
     def __init__(self, app: "Server16App") -> None:
         self.app = app
+        # SDL-thread-only: instance ids _hide_arrived_devices() already saw.
+        self._hide_seen: set[int] = set()
+        # Under _hidhide_lock: GUID -> (no retry before, last pause).
+        self._hide_backoff: dict[str, tuple[float, float]] = {}
         self._slots: list[SlotState] = [SlotState() for _ in range(SLOT_COUNT)]
         self._lock = threading.Lock()
         self._devices: list[DeviceInfo] = []
@@ -1033,7 +1052,8 @@ class GamepadBridgeRuntime:
         """hide_from_fifa=None leaves the slot's current HidHide preference
         untouched (callers that only change enabled/device/profile, e.g.
         the bridge Enabled checkbox or the device combo) -- pass an
-        explicit bool to change it (the Hide from FIFA checkbox).
+        explicit bool to change it (the Hide from FIFA checkbox). If it is
+        on and the device changes, the cloak follows (_move_cloak).
 
         Only records the new config; the SDL thread picks it up on its next
         tick (woken immediately) and opens/closes/creates/destroys whatever
@@ -1042,6 +1062,7 @@ class GamepadBridgeRuntime:
             return
         slot = self._slots[index]
         with self._lock:
+            previous_guid = slot.device_guid
             slot.enabled = enabled
             if device_guid != slot.device_guid:
                 slot.preferred_instance = None
@@ -1056,6 +1077,34 @@ class GamepadBridgeRuntime:
         self._wake_event.set()
         if hide_from_fifa is not None and hide_from_fifa != previous_hide:
             self._apply_hidhide_preference(index)
+        elif previous_hide and device_guid != previous_guid:
+            self._move_cloak(previous_guid, device_guid)
+
+    def _move_cloak(self, old_guid: str, new_guid: str) -> None:
+        """A slot with Hide from FIFA checked got another device: releases
+        the old pad (unless some slot still hides that model -- HidHide
+        matches by VID/PID) and hides the new one, never elevated. What to do
+        is decided when the worker runs, so quick successive picks settle on
+        the last one."""
+        hidhide = getattr(self.app, "hidhide", None)
+        if hidhide is None:
+            return
+
+        def _worker() -> None:
+            try:
+                with self._hidhide_lock:
+                    with self._lock:
+                        old_still_hidden = any(
+                            s.hide_from_fifa and _same_model(s.device_guid, old_guid) for s in self._slots
+                        )
+                    if old_guid and not old_still_hidden:
+                        hidhide.unhide_device_for_slot(old_guid)
+                    if new_guid and self._wants_hidden(new_guid):
+                        hidhide.ensure_hidden_for_slot(new_guid, own_exe=sys.executable)
+            except Exception as exc:
+                self.app.log(f"HidHide: could not move Hide from FIFA to the newly picked controller ({exc})")
+
+        threading.Thread(target=_worker, name="gamepad-hidhide-move", daemon=True).start()
 
     def clear_slot(self, index: int) -> None:
         """Forgets one slot entirely: turns its bridge off (the SDL thread
@@ -1096,7 +1145,8 @@ class GamepadBridgeRuntime:
 
         def _worker() -> None:
             try:
-                hidhide.unhide_device_for_slot(device_guid)
+                with self._hidhide_lock:
+                    hidhide.unhide_device_for_slot(device_guid)
             except Exception as exc:
                 self.app.log(f"Gamepad slot {index + 1}: could not lift the HidHide cloak ({exc})")
 
@@ -1111,10 +1161,9 @@ class GamepadBridgeRuntime:
         device selected yet.
 
         Only ever called from set_slot_config() when hide_from_fifa is
-        explicitly toggled by the user this session -- never automatically
-        re-applied at app startup for a slot whose preference was already
-        True from a previous session (see start()'s own docstring for why:
-        a UAC prompt on every single app launch, reported live 2026-09-24)."""
+        explicitly toggled by the user this session, because it may show a
+        UAC prompt. Startup and hot-plug re-apply an already checked box
+        through ensure_hidden_for_slot() instead, which never elevates."""
         slot = self._slots[index]
         hidhide = getattr(self.app, "hidhide", None)
         if hidhide is None or not slot.device_guid:
@@ -1123,13 +1172,14 @@ class GamepadBridgeRuntime:
         device_guid = slot.device_guid
 
         def _worker() -> None:
-            if hide:
-                # Hide + cloak-on + app-reg <this app's own exe> + a device
-                # restart -- tried unelevated first (usually needs no UAC
-                # prompt at all, see hidhide_runtime.hide_device_for_slot()).
-                hidhide.hide_device_for_slot(device_guid, own_exe=sys.executable)
-            else:
-                hidhide.unhide_device_for_slot(device_guid)
+            with self._hidhide_lock:
+                if hide:
+                    # Hide + cloak-on + app-reg <this app's own exe> + a device
+                    # restart -- tried unelevated first (usually needs no UAC
+                    # prompt at all, see hidhide_runtime.hide_device_for_slot()).
+                    hidhide.hide_device_for_slot(device_guid, own_exe=sys.executable)
+                else:
+                    hidhide.unhide_device_for_slot(device_guid)
 
         threading.Thread(target=_worker, name=f"gamepad-hidhide-slot-{index}", daemon=True).start()
 
@@ -1188,11 +1238,57 @@ class GamepadBridgeRuntime:
         def _worker() -> None:
             for guid in guids:
                 try:
-                    ensure(guid, own_exe=sys.executable)
+                    with self._hidhide_lock:
+                        if not self._wants_hidden(guid):
+                            continue
+                        ensure(guid, own_exe=sys.executable)
                 except Exception as exc:
                     self.app.log(f"HidHide: could not re-apply Hide from FIFA at startup ({exc})")
 
         threading.Thread(target=_worker, name="gamepad-hidhide-startup", daemon=True).start()
+
+    def _wants_hidden(self, guid: str) -> bool:
+        with self._lock:
+            return not self._hidhide_closing and any(
+                s.hide_from_fifa and s.device_guid == guid for s in self._slots
+            )
+
+    def _hide_arrived_devices(self, present: dict[int, DeviceInfo]) -> threading.Thread | None:
+        """Hides pads that were plugged in since the last scan and whose slot
+        has Hide from FIFA checked. Called on the SDL thread; the HidHide
+        work runs on the returned background thread.
+
+        Reported live 2026-12-23: with the app already open, connecting the
+        pad created its virtual pad but nothing ever hid the physical one
+        (startup had tried 16 s earlier, with no pad connected), so every
+        program saw both until the slot was removed and set up again. A
+        replug goes through here too: on another USB port the pad has a new
+        instance path, which HidHide isn't hiding yet."""
+        arrived = {d.guid for iid, d in present.items() if iid not in self._hide_seen}
+        self._hide_seen = set(present)
+        guids = sorted(guid for guid in arrived if self._wants_hidden(guid))
+        ensure = getattr(getattr(self.app, "hidhide", None), "ensure_hidden_for_slot", None)
+        if not guids or ensure is None:
+            return None
+
+        def _worker() -> None:
+            for guid in guids:
+                try:
+                    with self._hidhide_lock:
+                        retry_at, pause = self._hide_backoff.get(guid, (0.0, 0.0))
+                        if time.monotonic() < retry_at or not self._wants_hidden(guid):
+                            continue
+                        if ensure(guid, own_exe=sys.executable, wait_seconds=HIDE_DEVICE_WAIT_SECONDS):
+                            self._hide_backoff.pop(guid, None)
+                        else:
+                            pause = pause * 2 or HIDE_RETRY_SECONDS
+                            self._hide_backoff[guid] = (time.monotonic() + pause, pause)
+                except Exception as exc:
+                    self.app.log(f"HidHide: could not hide a controller that was just connected ({exc})")
+
+        thread = threading.Thread(target=_worker, name="gamepad-hidhide-hotplug", daemon=True)
+        thread.start()
+        return thread
 
     def stop(self) -> None:
         """Stops the SDL thread, which releases every virtual pad and closes
@@ -1238,12 +1334,22 @@ class GamepadBridgeRuntime:
         if hidhide is None:
             return
         with self._lock:
+            self._hidhide_closing = True
             guids = sorted({s.device_guid for s in self._slots if s.hide_from_fifa and s.device_guid})
-        for guid in guids:
-            try:
-                hidhide.unhide_device_for_slot(guid)
-            except Exception as exc:
-                self.app.log(f"HidHide: could not lift the cloak on shutdown ({exc})")
+        if not guids:
+            return
+        # Let a hide already in progress finish, or it would land after the
+        # unhide below. Bounded: it may be sitting on a UAC prompt.
+        locked = self._hidhide_lock.acquire(timeout=5.0)
+        try:
+            for guid in guids:
+                try:
+                    hidhide.unhide_device_for_slot(guid)
+                except Exception as exc:
+                    self.app.log(f"HidHide: could not lift the cloak on shutdown ({exc})")
+        finally:
+            if locked:
+                self._hidhide_lock.release()
 
     def _ensure_thread(self) -> bool:
         if not PYGAME_AVAILABLE:
@@ -1317,6 +1423,7 @@ class GamepadBridgeRuntime:
                         next_rescan = now + RESCAN_INTERVAL_SECONDS
                         first_scan_done.set()
                         self._drop_departed_devices(present, opened)
+                        self._hide_arrived_devices(present)
                         self._refresh_virtual_driver_indices()
                     self._sync_devices(present, opened, now)
                     self._drive_slots(opened)

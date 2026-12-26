@@ -1153,6 +1153,165 @@ class StartReappliesHideFromFifaTests(unittest.TestCase):
         runtime.start()
 
 
+class ChangeDeviceOfHiddenSlotTests(unittest.TestCase):
+    """Picking another device in a slot that already has Hide from FIFA
+    checked moves the cloak: the new pad is hidden, the old one released."""
+
+    PRO = "030056fb7e0500000920000010026803"
+    PRO_BT = "050056fb7e0500000920000001806803"
+    DS4 = "030000004c050000cc09000000006800"
+
+    def setUp(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.finished = threading.Event()
+
+        def ensure(guid, own_exe=None, wait_seconds=0.0):
+            self.calls.append(("hide", guid))
+            self.finished.set()
+            return True
+
+        def unhide(guid):
+            self.calls.append(("unhide", guid))
+            return True
+
+        runtime = gbr.GamepadBridgeRuntime.__new__(gbr.GamepadBridgeRuntime)
+        runtime.app = SimpleNamespace(
+            settings=SimpleNamespace(data={}, save=lambda: None),
+            hidhide=SimpleNamespace(
+                ensure_hidden_for_slot=ensure,
+                unhide_device_for_slot=unhide,
+                hide_device_for_slot=lambda *a, **k: self.calls.append(("elevating hide", a[0])),
+            ),
+            log=lambda *a, **k: None,
+        )
+        runtime._lock = threading.Lock()
+        runtime._hidhide_lock = threading.Lock()
+        runtime._wake_event = threading.Event()
+        runtime._ensure_thread = lambda: True
+        runtime._slots = [gbr.SlotState() for _ in range(gbr.SLOT_COUNT)]
+        runtime._slots[0].device_guid = self.PRO
+        runtime._slots[0].hide_from_fifa = True
+        self.runtime = runtime
+
+    def _pick(self, guid: str) -> None:
+        self.runtime.set_slot_config(0, enabled=True, device_guid=guid)
+
+    def test_new_device_is_hidden_and_the_old_one_released(self) -> None:
+        self._pick(self.DS4)
+        self.assertTrue(self.finished.wait(timeout=2.0))
+        self.assertEqual(self.calls, [("unhide", self.PRO), ("hide", self.DS4)])
+
+    def test_old_device_stays_hidden_while_another_slot_hides_that_model(self) -> None:
+        self.runtime._slots[1].device_guid = self.PRO
+        self.runtime._slots[1].hide_from_fifa = True
+        self._pick(self.DS4)
+        self.assertTrue(self.finished.wait(timeout=2.0))
+        self.assertEqual(self.calls, [("hide", self.DS4)])
+
+    def test_same_model_over_another_bus_is_not_released(self) -> None:
+        # HidHide is matched by VID/PID, which both share.
+        self._pick(self.PRO_BT)
+        self.assertTrue(self.finished.wait(timeout=2.0))
+        self.assertEqual(self.calls, [("hide", self.PRO_BT)])
+
+    def test_picking_the_same_device_does_nothing(self) -> None:
+        self._pick(self.PRO)
+        self.assertFalse(self.finished.wait(timeout=0.2))
+        self.assertEqual(self.calls, [])
+
+
+class HideOnHotplugTests(unittest.TestCase):
+    """Reported live 2026-12-23: a pad connected while the app was already
+    open got its virtual pad but was never hidden (HidHide's --dev-list was
+    empty with the box checked), so every program saw both."""
+
+    GUID = "030056fb7e0500000920000010026803"
+    OTHER = "030000004c050000cc09000000006800"
+    VIRTUAL = "030000005e0400008e02000000007801"
+
+    def setUp(self) -> None:
+        self.calls: list[tuple[str, str | None]] = []
+        self.result = True
+        self.now = 100.0
+        clock = mock.patch.object(gbr.time, "monotonic", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+        def ensure(guid, own_exe=None, wait_seconds=0.0):
+            self.calls.append((guid, own_exe))
+            return self.result
+
+        runtime = gbr.GamepadBridgeRuntime.__new__(gbr.GamepadBridgeRuntime)
+        runtime.app = SimpleNamespace(
+            hidhide=SimpleNamespace(ensure_hidden_for_slot=ensure, unhide_device_for_slot=lambda guid: True),
+            log=lambda *a, **k: None,
+        )
+        runtime._lock = threading.Lock()
+        runtime._hidhide_lock = threading.Lock()
+        runtime._hidhide_closing = False
+        runtime._hide_seen = set()
+        runtime._hide_backoff = {}
+        runtime._slots = [gbr.SlotState() for _ in range(gbr.SLOT_COUNT)]
+        runtime._slots[0].device_guid = self.GUID
+        runtime._slots[0].hide_from_fifa = True
+        self.runtime = runtime
+
+    def _scan(self, *pads: tuple[int, str]) -> None:
+        worker = self.runtime._hide_arrived_devices(
+            {iid: gbr.DeviceInfo(index=0, name="Pad", guid=guid, instance_id=iid) for iid, guid in pads}
+        )
+        if worker is not None:
+            worker.join(timeout=2.0)
+
+    def test_pad_connected_after_startup_is_hidden_once(self) -> None:
+        self._scan()
+        self.assertEqual(self.calls, [])
+        self._scan((1, self.GUID))
+        self._scan((1, self.GUID))
+        self.assertEqual(self.calls, [(self.GUID, sys.executable)])
+
+    def test_replug_is_checked_again(self) -> None:
+        self._scan((1, self.GUID))
+        self._scan()
+        self._scan((2, self.GUID))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_other_pads_and_slots_not_hiding_are_left_alone(self) -> None:
+        self.runtime._slots[1].device_guid = self.OTHER
+        self._scan((1, self.OTHER), (2, self.VIRTUAL))
+        self.assertEqual(self.calls, [])
+
+    def test_failed_hide_does_not_loop_on_its_own_device_restart(self) -> None:
+        # Hiding restarts the device, which comes back as a new arrival.
+        self.result = False
+        self._scan((1, self.GUID))
+        self.now += 2
+        self._scan((2, self.GUID))
+        self.assertEqual(len(self.calls), 1)
+        self.now += gbr.HIDE_RETRY_SECONDS
+        self._scan((3, self.GUID))
+        self.assertEqual(len(self.calls), 2)
+        # Second failure in a row waits longer.
+        self.now += gbr.HIDE_RETRY_SECONDS
+        self._scan((4, self.GUID))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_box_unchecked_before_the_worker_runs_wins(self) -> None:
+        self.runtime._hidhide_lock.acquire()
+        worker = self.runtime._hide_arrived_devices(
+            {1: gbr.DeviceInfo(index=0, name="Pad", guid=self.GUID, instance_id=1)}
+        )
+        self.runtime._slots[0].hide_from_fifa = False
+        self.runtime._hidhide_lock.release()
+        worker.join(timeout=2.0)
+        self.assertEqual(self.calls, [])
+
+    def test_nothing_is_hidden_again_after_shutdown_lifted_the_cloaks(self) -> None:
+        self.runtime.release_hidhide_cloaks_on_shutdown()
+        self._scan((1, self.GUID))
+        self.assertEqual(self.calls, [])
+
+
 class ReleaseHidhideCloaksOnShutdownTests(unittest.TestCase):
     """Reported live 2026-09-25: closing the app (or restarting the PC)
     with a slot's Hide from FIFA left on kept the physical pad hidden from
