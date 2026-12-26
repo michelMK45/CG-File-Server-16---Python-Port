@@ -13,7 +13,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 from PIL import Image, ImageTk
 
 from .camera_runtime import CameraPreset
-from .dialogs import AboutDialog, ImgbbApiKeyDialog, KeyCaptureDialog, PadCaptureDialog
+from .dialogs import AboutDialog, ImgbbApiKeyDialog, KeyCaptureDialog, PadCaptureDialog, UpdateAvailableDialog
 from .gamepad_bridge_runtime import GamepadBridgeRuntime, XINPUT_USER_COUNT, xinput_gamepad_has_input
 from .file_tools import (
     clear_generated_cache,
@@ -7172,19 +7172,13 @@ class UIMixin:
             self.log(f"Update available: v{result.latest_version} (current v{result.current_version})")
             if silent:
                 return
-            should_open = messagebox.askyesno(
-                self.tr("message.update_check_title"),
-                self.tr(
-                    "message.update_available",
-                    latest=result.latest_version,
-                    current=result.current_version,
-                ),
+            github_url = result.release_url or (
+                f"https://github.com/{self.UPDATE_REPO_OWNER}/{self.UPDATE_REPO_NAME}/releases/latest"
             )
-            if should_open:
-                url = result.release_url or (
-                    f"https://github.com/{self.UPDATE_REPO_OWNER}/{self.UPDATE_REPO_NAME}/releases/latest"
-                )
-                webbrowser.open(url)
+            dialog = UpdateAvailableDialog(self, result.latest_version, result.current_version, github_url)
+            self._window().wait_window(dialog)
+            if dialog.result:
+                webbrowser.open(dialog.result)
             return
 
         self.log(f"No updates found. Current version is v{result.current_version}")

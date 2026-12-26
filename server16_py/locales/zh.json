@@ -789,7 +789,7 @@
   "message.chants_fix_none": "没有需要修复的内容——所有助威音频文件都能正常打开。",
   "message.kit_numbers": "球衣号码",
   "message.update_check_title": "检查更新",
-  "message.update_available": "有新版本可用。\n\n当前版本：v{current}\n最新版本：v{latest}\n\n是否打开发布页面？",
+  "message.update_available": "有新版本可用。\n\n当前版本：v{current}\n最新版本：v{latest}\n\n您想从哪里下载？",
   "message.update_none": "已是最新版本（v{current}）。",
   "message.update_check_error": "无法检查更新。\n\n{error}",
   "message.already_running": "此文件夹的 Server 16 已经打开：\n{folder}\n\n同一时间只能有一个副本管理游戏。请使用已经打开的窗口（它可能仍在启动中）。",

@@ -742,7 +742,7 @@
   "dialog.plugins.ini.error_value": "El valor de \"{name}\" no se puede guardar tal como está escrito: se volvería a leer distinto (por ejemplo, vacío antes de un comentario ; o con \" ;\" o \" #\" dentro). Cámbialo aquí o edita la línea en la pestaña Texto.",
   "message.warning.foreign_general_lua": "general.lua no fue instalado por CGFS (pertenece a un mod, p.ej. un FIP de conversión total). Para no sobrescribirlo, no se cambió el esquema de números de dorsal — edítalo manualmente en el Lua de tu mod si lo necesitas.",
   "message.update_check_title": "Buscar update",
-  "message.update_available": "Hay una nueva versión disponible.\n\nActual: v{current}\nNueva: v{latest}\n\n¿Abrir la release en GitHub?",
+  "message.update_available": "Hay una nueva versión disponible.\n\nActual: v{current}\nNueva: v{latest}\n\n¿Desde dónde quieres descargarla?",
   "message.update_none": "Ya estás en la última versión (v{current}).",
   "message.update_check_error": "No se pudo comprobar updates.\n\n{error}",
   "message.already_running": "Server 16 ya está abierto para esta carpeta:\n{folder}\n\nSolo una copia puede gestionar el juego a la vez. Usa la ventana que ya está abierta (puede que aún se esté iniciando).",

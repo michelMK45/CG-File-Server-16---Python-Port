@@ -789,7 +789,7 @@
   "message.chants_fix_none": "Nothing to fix -- every chant audio file already opens cleanly.",
   "message.kit_numbers": "Kit Numbers",
   "message.update_check_title": "Check Update",
-  "message.update_available": "A new version is available.\n\nCurrent: v{current}\nLatest: v{latest}\n\nOpen the release page?",
+  "message.update_available": "A new version is available.\n\nCurrent: v{current}\nLatest: v{latest}\n\nWhere do you want to download it from?",
   "message.update_none": "You are up to date (v{current}).",
   "message.update_check_error": "Could not check updates.\n\n{error}",
   "message.already_running": "Server 16 is already open for this folder:\n{folder}\n\nOnly one copy can manage the game at a time. Use the window that is already open (it may still be starting).",

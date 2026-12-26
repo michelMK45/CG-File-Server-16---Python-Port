@@ -1985,6 +1985,41 @@ class AboutDialog(BaseDialog):
                    command=self.destroy).pack(side="right", padx=14)
 
 
+class UpdateAvailableDialog(BaseDialog):
+    """Offers the download sites for a new version. `result` is the chosen URL, or None
+    when the user cancels or closes the window."""
+
+    SOCCERGAMING_URL = "https://soccergaming.com/mods/en/fifa-16/cgfs-16-python"
+
+    def __init__(self, master: tk.Misc, latest: str, current: str, github_url: str) -> None:
+        super().__init__(master, "message.update_check_title")
+        self.resizable(False, False)
+
+        body = tk.Frame(self, bg=self.bg, padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+        tk.Label(
+            body,
+            text=self.tr("message.update_available", latest=latest, current=current),
+            bg=self.bg,
+            fg=self.fg,
+            font=("Bahnschrift", 11),
+            justify="left",
+            anchor="w",
+            wraplength=420,
+        ).pack(anchor="w", fill="x")
+
+        foot = tk.Frame(self, bg=self.panel, padx=14, pady=10)
+        foot.pack(fill="x")
+        self.github_button = ttk.Button(foot, text="GitHub", command=lambda: self.close_ok(github_url))
+        self.github_button.pack(side="left")
+        self.soccergaming_button = ttk.Button(
+            foot, text="SoccerGaming", command=lambda: self.close_ok(self.SOCCERGAMING_URL)
+        )
+        self.soccergaming_button.pack(side="left", padx=(8, 24))
+        ttk.Button(foot, text=self.tr("button.cancel"), command=self.destroy).pack(side="right")
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+
 class FifaLocationWarningDialog(BaseDialog):
     """Shown by app_settings.py's _check_fifa_location -- both at startup (app.py's __init__,
     right after setuppaths()) and right after a user manually links a FIFA exe via

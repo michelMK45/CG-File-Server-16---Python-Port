@@ -738,7 +738,7 @@
   "dialog.scope.team_movies": "Vídeos por time",
   "dialog.scope.home_team": "Time mandante",
   "message.update_check_title": "Verificar update",
-  "message.update_available": "Uma nova versão está disponível.\n\nAtual: v{current}\nNova: v{latest}\n\nAbrir a release no GitHub?",
+  "message.update_available": "Uma nova versão está disponível.\n\nAtual: v{current}\nNova: v{latest}\n\nDe onde você quer baixá-la?",
   "message.update_none": "Você já está na versão mais recente (v{current}).",
   "message.update_check_error": "Não foi possível verificar updates.\n\n{error}",
   "message.already_running": "O Server 16 já está aberto para esta pasta:\n{folder}\n\nApenas uma cópia pode gerenciar o jogo de cada vez. Use a janela que já está aberta (ela ainda pode estar iniciando).",
