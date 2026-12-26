@@ -200,3 +200,14 @@ def test_viewer_console_is_utf8_even_on_a_cp1252_pipe(monkeypatch):
     print("preview saved: Kad\u0131k\u00f6y.jpg")
     sys.stdout.flush()
     assert "Kad\u0131k\u00f6y" in raw.getvalue().decode("utf-8")
+
+
+def test_viewer_command_passes_the_picks_and_the_language(tmp_path: Path):
+    app = SimpleNamespace(stadium_runtime=SimpleNamespace(_resolve_stadium_source=lambda name: (name, tmp_path / "A.zip", "archive")), exedir=tmp_path)
+    picks = rx3_preview.Picks("3", "5", "-Box", "Red", "None")
+    cmd = rx3_preview.viewer_command(rx3_preview.stadium_target(app, "A", picks), tmp_path, "es")
+    assert cmd[cmd.index("--game-dir") + 1] == str(tmp_path) and cmd[cmd.index("--lang") + 1] == "es"
+    assert {"--pitch-pattern=3", "--net-color=5", "--goal-model=-Box", "--goal-color=Red", "--net-mesh=None"} <= set(cmd)
+    # nothing chosen on screen: left to the viewer, which reads settings.ini
+    cmd = rx3_preview.viewer_command(rx3_preview.stadium_target(app, "A"), tmp_path)
+    assert "--game-dir" in cmd and not [a for a in cmd if a.startswith(("--goal-", "--net-", "--pitch-", "--lang"))]

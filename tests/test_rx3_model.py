@@ -226,7 +226,7 @@ def test_server16_pack_names(tmp_path: Path):
         assert opened.temp_dir.parent == tmp_path / "runtime_tmp"
         assert opened.temp_dir is not None and opened.models[0][0] == "stadium"
         got = sorted(f.name for f in opened.temp_dir.rglob("*") if f.is_file())
-        assert got == ["model.rx3", "specificgoalpost_0_0.rx3", "specificnetsupportpost_0_0_textures.rx3",
+        assert got == ["model.rx3", "specificgoalnet_0_0.rx3", "specificgoalpost_0_0.rx3", "specificnetsupportpost_0_0_textures.rx3",
                        "texture_day.rx3", "texture_night.rx3"]
     finally:
         temp = opened.temp_dir

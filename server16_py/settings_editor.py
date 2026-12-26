@@ -1903,13 +1903,19 @@ class SettingsSectionFrame(tk.Frame):
         self._open_preview_3d(rx3_preview.goalpost_target(self.app.exedir, self.goalpost_var.get(), self.goalpost_texture_var.get()))
 
     def _preview_stadium_3d(self) -> None:
-        name = ""
+        name, picks = "", None
         for listbox in (self.assigned_stadium_list, self.available_stadium_list):
             selection = listbox.curselection()
             if selection:
                 name = listbox.get(selection[0])
+                if listbox is self.assigned_stadium_list:
+                    # what this editor holds for it, saved or not; an Available one
+                    # has nothing here, the viewer reads its saved goal and net
+                    _police, pitch, net = self._stadium_params.get(name, self._stadium_default_triple())
+                    picks = rx3_preview.Picks(pitch, net, self._stadium_goalpost.get(name, "None"),
+                                              self._stadium_goalpost_texture.get(name, "None"), self._stadium_net_mesh.get(name, "None"))
                 break
-        self._open_preview_3d(rx3_preview.stadium_target(self.app, name))
+        self._open_preview_3d(rx3_preview.stadium_target(self.app, name, picks))
 
     def _pick_match_asset(self) -> None:
         """Opens the preview grid for this Match Assets tab and writes the choice

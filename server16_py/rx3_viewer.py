@@ -8,14 +8,17 @@ single-instance lock and the splash). From source:
     python main.py --rx3-viewer [model.rx3|pack folder|pack.zip/.rar] [--textures X_textures.rx3]
     python -m server16_py.rx3_viewer model.rx3 --snapshot out.png [--size 1280x720] [--view iso|top|...]
 
-Interactive controls (also listed in the on-screen panel):
+Everything is a button in the on-screen menu (rx3_panel.py); the hotkeys do the same:
     left drag  orbit          right/middle drag  pan         wheel  zoom
-    W A S D Q E  fly (Shift = faster)                        F / R  frame all
-    1 broadcast  2 top  3 side  4 end  5 iso views
-    L  lightmaps on/off        [ ]  lightmap strength        T  wireframe
-    V  next texture variant (day / night)                    H  hide panel
+    W A S D Q E  fly (Shift = faster)   - +  fly speed        F / R  frame all
+    1 TV  2 top  3 touchline  4 behind the goal  5 outside  6 goal
+    L  lightmaps on/off        [ ]  light                    T  wireframe
+    V  next texture variant (day / night)   N  next mow pattern   H  hide menu
+    G  next model   B  net supports   U  save as the stadium's preview
     O  open file               P  screenshot (--screenshot-dir)  Esc  quit
-    click a layer in the panel to show / hide it; drop a .rx3 on the window to open it
+    drop a .rx3 on the window to open it
+
+Stadiums also get the grass, goals and net the game would add (rx3_pitch.py).
 
 Rendering is a preview, not FIFA's look: diffuse texture x lightmap (or a simple
 directional light where a mesh has no lightmap), alpha-tested cut-outs, no
@@ -35,6 +38,7 @@ import struct
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
@@ -42,6 +46,9 @@ import pygame  # noqa: E402
 
 from . import rx3_gl as gl  # noqa: E402
 from . import rx3_packs as packs  # noqa: E402
+from . import rx3_pitch  # noqa: E402
+from .localization import LocalizationManager  # noqa: E402
+from .rx3_panel import FLY_SPEEDS, LIGHT_MAX, LIGHT_MIN, Item, Panel, PanelState, build_rows  # noqa: E402
 from .rx3_model import (  # noqa: E402
     TEX_ARGB8888, TEX_BC5, TEX_DXT1, TEX_DXT3, TEX_DXT5, Rx3Error, Rx3File,
     PRIM_TRIANGLE_STRIP, geometry_for_textures, goalpost_texture_files, is_goalpost_model, texture_candidates,
@@ -79,6 +86,7 @@ out vec2 vUV0;
 out vec2 vUV1;
 out vec3 vN;
 out vec4 vCol;
+out vec3 vW;
 vec3 unpackN(uint p) {
     // "3s10n": three signed 10-bit normalized ints, x in the low bits
     int x = int(p << 22u) >> 22;
@@ -88,6 +96,7 @@ vec3 unpackN(uint p) {
 }
 void main() {
     gl_Position = uMVP * vec4(aPos, 1.0);
+    vW = (uModel * vec4(aPos, 1.0)).xyz;
     vUV0 = aUV0;
     vUV1 = aUV1;
     vN = uHasNrm == 1 ? mat3(uModel) * unpackN(aNrm) : vec3(0.0);
@@ -111,9 +120,42 @@ uniform int uHasNrm;
 uniform vec3 uTint;
 uniform float uLmScale;
 uniform vec3 uLightDir;
+in vec3 vW;
+uniform int uMode;        // 0 model, 1 pitch with lines, 2 pitch surround, 3 goal net
+uniform sampler2D uGrass;
+uniform sampler2D uMow;
+uniform sampler2D uLines;
+uniform sampler2D uNoise;
+uniform sampler2D uWear;
+uniform vec4 uHasPitch;   // grass, mow, lines + noise, wear
 out vec4 oColor;
+vec3 pitchColor() {
+    // by position, not by mesh UVs: the measured mapping of the packs' pitch UVs
+    vec2 uv = clamp(vec2(0.5 + vW.z * 1.3697e-4, 0.5 - vW.x * 8.8e-5), 0.002, 0.998);
+    vec3 c = uTint;
+    if (uHasPitch.x > 0.5) c = texture(uGrass, vW.xz / 400.0).rgb * vec3(0.42, 0.52, 0.50);
+    if (uHasPitch.y > 0.5) {
+        // the mow pattern is a normal map: which way the grass leans = light or dark stripe
+        vec2 lean = texture(uMow, uv).rg * 2.0 - 1.0;
+        c *= 1.0 + 0.30 * lean.x + 0.30 * lean.y;
+    }
+    if (uHasPitch.w > 0.5) c *= mix(vec3(1.0), texture(uWear, uv).rgb, 0.7);
+    if (uHasPitch.z > 0.5) {
+        c *= 0.35 + 0.8 * texture(uNoise, vW.xz / 3000.0).r;
+        // the lines texture holds one quarter of the pitch
+        float line = texture(uLines, 1.0 - abs(2.0 * uv - 1.0)).r;
+        if (uMode == 1) c = mix(c, vec3(0.62), smoothstep(0.05, 0.22, line));
+    }
+    return c;
+}
 void main() {
-    vec4 base = uHasDiffuse == 1 ? texture(uDiffuse, vUV0) : vec4(uTint, 1.0);
+    if (uMode == 3) {
+        vec4 net = texture(uDiffuse, vUV0);
+        if (net.a < 0.02) discard;
+        oColor = vec4(net.rgb * (uHasLight == 1 ? texture(uLight, vUV1).rgb : vec3(1.0)), net.a);
+        return;
+    }
+    vec4 base = uMode > 0 ? vec4(pitchColor(), 1.0) : uHasDiffuse == 1 ? texture(uDiffuse, vUV0) : vec4(uTint, 1.0);
     if (uAlphaTest == 1 && base.a < 0.35) discard;   // cut-out (diffusealpha)
     vec3 light;
     if (uUseLight == 1 && uHasLight == 1) {
@@ -231,6 +273,22 @@ class Camera:
         stadium: the broadcast view then sits INSIDE the bowl, like FIFA's TV
         camera (stadium exteriors are untextured/black, they are never seen)."""
         self.frame(lo, hi)
+        if pitch and name == "top":
+            self.look((0.0, 10500.0, 1.0), (0.0, 0.0, 0.0))   # the pitch and the stands around it
+            return
+        if pitch and name == "iso":
+            # framed on the bowl, not on the scenery some packs put around it
+            self.look((15000.0, 13500.0, 21500.0), (0.0, 0.0, 0.0))
+            return
+        if pitch and name in ("side", "end", "goal"):
+            # from inside the bowl, like a player or a photographer sees it (the
+            # outside of a stadium is untextured); pitches always lie along x
+            goal, touch = rx3_pitch.GOAL_LINE_X, pitch[1][2]
+            eye, target = {"side": ((0.0, 190.0, touch - 80.0), (0.0, 260.0, 0.0)),
+                           "end": ((goal + 480.0, 270.0, 0.0), (goal - 1700.0, 60.0, 0.0)),
+                           "goal": ((-goal + 1050.0, 330.0, 620.0), (-goal - 60.0, 110.0, 0.0))}[name]
+            self.look(eye, target)
+            return
         box_lo, box_hi = pitch if pitch else (lo, hi)
         ext_x, ext_z = box_hi[0] - box_lo[0], box_hi[2] - box_lo[2]
         long_axis_x = ext_x >= ext_z
@@ -239,7 +297,8 @@ class Camera:
             self.distance = self.radius * 1.7
         elif name in ("broadcast", "thumbnail") and pitch:
             self.target = [(box_lo[i] + box_hi[i]) / 2 for i in range(3)]
-            self.yaw = 0.0 if long_axis_x else math.pi / 2
+            # the game films from the -z touchline, looking towards +z
+            self.yaw = math.pi if long_axis_x else -math.pi / 2
             # straight above the touchline: stands start beyond it in every
             # stadium, so the camera never ends up inside a stand or a TV
             # gantry (Bombonera, Sardinero did with a fixed distance)
@@ -269,6 +328,14 @@ class Camera:
         else:  # iso
             self.yaw, self.pitch = math.radians(35), math.radians(28)
 
+    def look(self, eye, target) -> None:
+        """Orbit parameters for a camera at `eye` looking at `target`."""
+        d = _sub(eye, target)
+        self.target = [float(v) for v in target]
+        self.distance = math.sqrt(_dot(d, d)) or 1.0
+        self.yaw = math.atan2(d[0], d[2])
+        self.pitch = math.asin(max(-1.0, min(1.0, d[1] / self.distance)))
+
     def eye(self):
         cp = math.cos(self.pitch)
         return [self.target[0] + self.distance * cp * math.sin(self.yaw),
@@ -297,9 +364,9 @@ class Camera:
     def zoom(self, steps: float) -> None:
         self.distance = max(self.radius * 0.002, min(self.radius * 20, self.distance * (0.88 ** steps)))
 
-    def fly(self, forward: float, right: float, up: float, dt: float, fast: bool) -> None:
+    def fly(self, forward: float, right: float, up: float, dt: float, fast: bool, factor: float = 1.0) -> None:
         f, s, _u = self.basis()
-        speed = self.radius * (0.9 if fast else 0.3) * dt
+        speed = self.radius * (0.9 if fast else 0.3) * factor * dt
         for i in range(3):
             self.target[i] += (f[i] * forward + s[i] * right) * speed
         self.target[1] += up * speed
@@ -343,6 +410,7 @@ class Scene:
             self.layers.append([name, items, not name.lower().startswith(HIDDEN_BY_DEFAULT)])
         self.lo, self.hi = self._framing_bounds()
         self.pitch_box = self.rx3.pitch_box()
+        self.extras: StadiumExtras | None = None   # grass, goals and net (stadiums only)
         self.triangles = sum(m.triangle_count for m in self.rx3.meshes)
         self.load_seconds = time.perf_counter() - t0
 
@@ -505,7 +573,18 @@ class Scene:
             or next(iter(pool.values()), 0)
         return (diffuse, 0, 0, (0.85, 0.85, 0.85))
 
+    def pitch_mode(self, material_index: int) -> int:
+        """Shader mode of a material: 1 pitch, 2 its surround (pitchnoline), 0 the rest
+        (also when the game's grass files are missing: flat green, as a fallback)."""
+        if self.extras is None or not self.extras.pitch or not 0 <= material_index < len(self.rx3.materials):
+            return 0
+        shader = self.rx3.materials[material_index].shader.lower()
+        return 0 if not shader.startswith("pitch") else 2 if shader.startswith("pitchnoline") else 1
+
     def release(self) -> None:
+        if self.extras is not None:
+            self.extras.release()
+            self.extras = None
         for g in self.gpu_meshes:
             gl.delete(gl.glDeleteBuffers, g.vbo)
             gl.delete(gl.glDeleteBuffers, g.ibo)
@@ -518,12 +597,135 @@ class Scene:
 
 
 # ---------------------------------------------------------------------------
+class StadiumExtras:
+    """What the game adds to a stadium: grass, both goals and their net, uploaded
+    to the GPU. Any part whose file is missing or broken is left out (`notes`)."""
+
+    PITCH_TEXTURES = {"grass": ("color", "grass_color"), "mow": ("mow", "grass_normal"), "lines": ("common", "grass_pitchlines"),
+                      "noise": ("common", "multifreq_noise"), "wear": ("wear", "grass_wear")}
+
+    def __init__(self, game_dir: Path | None, picks: rx3_pitch.Picks, pack_models: list[Path]) -> None:
+        self.game_dir = game_dir
+        self.notes: list[str] = []
+        self.patterns = rx3_pitch.pitch_patterns(game_dir)
+        self.pattern = int(picks.pitch) if str(picks.pitch).isdigit() else 0
+        self.pitch: dict[str, int] = {}
+        self.goal: Scene | None = None
+        self.show_goals = True
+        self.net_vao = self.net_vbo = self.net_count = self.net_mesh = self.net_color = 0
+        self.load_pitch()
+        try:
+            self._load_goal(rx3_pitch.goal_files(game_dir, picks, pack_models))
+        except (OSError, ValueError, struct.error) as exc:
+            self.notes.append(f"goal: {exc}")
+
+    def _textures(self, path: Path, names: set) -> dict[str, int]:
+        try:
+            return Scene._upload_file(Rx3File.load(path), names)[0]
+        except (OSError, ValueError, struct.error) as exc:
+            self.notes.append(f"{path.name}: {exc}")
+            return {}
+
+    def load_pitch(self, only_mow: bool = False) -> None:
+        files = rx3_pitch.pitch_files(self.game_dir, self.pattern)
+        wanted = {key: spec for key, spec in self.PITCH_TEXTURES.items() if not only_mow or key == "mow"}
+        for key in wanted:
+            if key in self.pitch:
+                gl.delete(gl.glDeleteTextures, self.pitch.pop(key))
+        for role in {role for role, _n in wanted.values()} & set(files):
+            loaded = self._textures(files[role], {name for r, name in wanted.values() if r == role})
+            self.pitch.update({key: loaded[name] for key, (r, name) in wanted.items() if r == role and name in loaded})
+
+    def step_pattern(self, step: int) -> None:
+        if self.patterns:
+            at = self.patterns.index(self.pattern) if self.pattern in self.patterns else 0
+            self.pattern = self.patterns[(at + step) % len(self.patterns)]
+            self.load_pitch(only_mow=True)
+
+    def _load_goal(self, files: rx3_pitch.GoalFiles | None) -> None:
+        if files is None:
+            self.notes.append("goal: no model found")
+            return
+        self.goal = Scene(files.model, files.posts, [], files.support)
+        self.notes.append(f"goal: {files.model.parent.name}/{files.model.name}")
+        for path in dict.fromkeys((files.net_mesh, files.game_net_mesh)):
+            if path is not None and not self.net_mesh:
+                self.net_mesh = self._net_mesh(path)
+        if not self.net_mesh:
+            return
+        if files.net_color is not None:
+            self.net_color = next(iter(self._textures(files.net_color, set()).values()), 0)
+        data = rx3_pitch.net_vertices(*rx3_pitch.goal_frame(self.goal.rx3))
+        stride = rx3_pitch.NET_VERTEX.size
+        self.net_count = len(data) // stride
+        self.net_vao = gl.gen(gl.glGenVertexArrays)
+        gl.glBindVertexArray(self.net_vao)
+        self.net_vbo = gl.gen(gl.glGenBuffers)
+        gl.glBindBuffer(gl.ARRAY_BUFFER, self.net_vbo)
+        gl.glBufferData(gl.ARRAY_BUFFER, len(data), gl.buffer_address(data), gl.STATIC_DRAW)
+        for loc, size, offset in ((0, 3, 0), (2, 2, 12), (3, 2, 20)):
+            gl.glEnableVertexAttribArray(loc)
+            gl.glVertexAttribPointer(loc, size, gl.FLOAT, 0, stride, offset)
+        gl.glBindVertexArray(0)
+
+    def _net_mesh(self, path: Path) -> int:
+        if path.suffix.lower() == ".rx3":
+            return self._textures(path, {"goalnet_cm"}).get("goalnet_cm", 0)
+        try:
+            return upload_image(path)
+        except (OSError, ValueError) as exc:
+            self.notes.append(f"{path.name}: {exc}")
+            return 0
+
+    @staticmethod
+    def goal_matrices() -> list[list[float]]:
+        """One goal per end; the model's net lies towards -x."""
+        x = rx3_pitch.GOAL_LINE_X
+        return [[1, 0, 0, -x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                [-1, 0, 0, x, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1]]
+
+    def release(self) -> None:
+        for tex_id in [*self.pitch.values(), self.net_mesh, self.net_color]:
+            if tex_id:
+                gl.delete(gl.glDeleteTextures, tex_id)
+        if self.net_vao:
+            gl.delete(gl.glDeleteBuffers, self.net_vbo)
+            gl.delete(gl.glDeleteVertexArrays, self.net_vao)
+        if self.goal is not None:
+            self.goal.release()
+        self.pitch, self.goal = {}, None
+        self.net_vao = self.net_vbo = self.net_count = self.net_mesh = self.net_color = 0
+
+
+def upload_image(path: Path) -> int:
+    """A loose image (NetMesh packs ship net.png) as a repeating, mipmapped texture."""
+    from PIL import Image
+    with Image.open(path) as img:
+        img = img.convert("RGBA")
+        raw, (w, h) = img.tobytes(), img.size
+    tex_id = gl.gen(gl.glGenTextures)
+    gl.glBindTexture(gl.TEXTURE_2D, tex_id)
+    gl.glPixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.glTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, raw)
+    gl.glGenerateMipmap(gl.TEXTURE_2D)
+    gl.glTexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.glTexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.glTexParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_ANISOTROPY, 8.0)
+    gl.glGetError()   # anisotropy is an extension: ignore if refused
+    gl.glBindTexture(gl.TEXTURE_2D, 0)
+    return tex_id
+
+
+# ---------------------------------------------------------------------------
 class Renderer:
+    PITCH_SAMPLERS = {"uGrass": "grass", "uMow": "mow", "uLines": "lines", "uNoise": "noise", "uWear": "wear"}   # units 2-6
+
     def __init__(self) -> None:
         self.prog = gl.compile_program(VERTEX_SHADER, FRAGMENT_SHADER, ATTRIB_LOCATIONS)
         self.u = {name: gl.glGetUniformLocation(self.prog, name.encode()) for name in (
             "uMVP", "uModel", "uHasNrm", "uHasCol", "uDiffuse", "uLight", "uHasDiffuse", "uHasLight",
-            "uUseLight", "uAlphaTest", "uTint", "uLmScale", "uLightDir")}
+            "uUseLight", "uAlphaTest", "uTint", "uLmScale", "uLightDir", "uMode", "uHasPitch",
+            *self.PITCH_SAMPLERS)}
         self.hud_prog = gl.compile_program(HUD_VERTEX_SHADER, HUD_FRAGMENT_SHADER, {})
         self.hud_rect = gl.glGetUniformLocation(self.hud_prog, b"uRect")
         self.hud_tex_u = gl.glGetUniformLocation(self.hud_prog, b"uTex")
@@ -535,7 +737,8 @@ class Renderer:
         # stadium 41's "NUR DER HSV"); M toggles it for debugging.
         self.mirror = False
 
-    def draw_scene(self, scene: Scene, camera: Camera, width: int, height: int) -> int:
+    def draw_scene(self, scene: Scene, camera: Camera, width: int, height: int, shift: float = 0.0) -> int:
+        """`shift` (0..1 of the half width) moves the picture right, clear of the menu."""
         gl.glViewport(0, 0, width, height)
         gl.glClearColor(0.11, 0.12, 0.14, 1.0)
         gl.glClear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
@@ -551,7 +754,10 @@ class Renderer:
         far = camera.distance + r * 25
         model = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] if self.mirror else \
                 [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
-        mvp = mat_mul(perspective(50, width / max(1, height), near, far), mat_mul(camera.view(), model))
+        projection = perspective(50, width / max(1, height), near, far)
+        projection[2] = -shift
+        mvp_view = mat_mul(projection, camera.view())
+        mvp = mat_mul(mvp_view, model)
         u = self.u
         gl.glUseProgram(self.prog)
         gl.glUniformMatrix4fv(u["uMVP"], 1, 1, gl.mat4(mvp))
@@ -562,6 +768,13 @@ class Renderer:
         gl.glUniform1f(u["uLmScale"], self.lm_scale)
         ld = _norm([0.35, 0.85, 0.4])
         gl.glUniform3f(u["uLightDir"], *ld)
+        extras = scene.extras
+        textures = extras.pitch if extras else {}
+        for unit, (sampler, key) in enumerate(self.PITCH_SAMPLERS.items(), start=2):
+            gl.glUniform1i(u[sampler], unit)
+            gl.glActiveTexture(gl.TEXTURE0 + unit)
+            gl.glBindTexture(gl.TEXTURE_2D, textures.get(key, 0))
+        gl.glUniform4f(u["uHasPitch"], *(float(all(k in textures for k in keys)) for keys in (("grass",), ("mow",), ("lines", "noise"), ("wear",))))
         drawn = 0
         # pass 0: opaque and cut-out; pass 1: glass, blended over it without depth writes
         for see_through in (False, True):
@@ -570,11 +783,36 @@ class Renderer:
                 gl.glBlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
                 gl.glDepthMask(0)
             drawn += self._draw_pass(scene, see_through)
+            if extras is not None and extras.goal is not None and extras.show_goals:
+                for place in extras.goal_matrices():
+                    world = mat_mul(model, place)
+                    gl.glUniformMatrix4fv(u["uModel"], 1, 1, gl.mat4(world))
+                    gl.glUniformMatrix4fv(u["uMVP"], 1, 1, gl.mat4(mat_mul(mvp_view, world)))
+                    drawn += self._draw_pass(extras.goal, see_through)
+                    if see_through:
+                        self._draw_net(extras)
+                gl.glUniformMatrix4fv(u["uModel"], 1, 1, gl.mat4(model))
+                gl.glUniformMatrix4fv(u["uMVP"], 1, 1, gl.mat4(mvp))
         gl.glDepthMask(1)
         gl.glDisable(gl.BLEND)
         gl.glBindVertexArray(0)
         gl.glPolygonMode(gl.FRONT_AND_BACK, gl.FILL)
         return drawn
+
+    def _draw_net(self, extras: StadiumExtras) -> None:
+        if not extras.net_count or not extras.net_mesh:
+            return
+        u = self.u
+        gl.glActiveTexture(gl.TEXTURE0)
+        gl.glBindTexture(gl.TEXTURE_2D, extras.net_mesh)
+        gl.glActiveTexture(gl.TEXTURE0 + 1)
+        gl.glBindTexture(gl.TEXTURE_2D, extras.net_color)
+        gl.glUniform1i(u["uHasLight"], 1 if extras.net_color else 0)
+        gl.glUniform1i(u["uMode"], 3)
+        gl.glUniform1i(u["uHasNrm"], 0)
+        gl.glUniform1i(u["uHasCol"], 0)
+        gl.glBindVertexArray(extras.net_vao)
+        gl.glDrawArrays(gl.TRIANGLES, 0, extras.net_count)
 
     def _draw_pass(self, scene: Scene, see_through: bool) -> int:
         u = self.u
@@ -594,6 +832,7 @@ class Renderer:
                 gl.glUniform1i(u["uHasDiffuse"], 1 if diffuse else 0)
                 gl.glUniform1i(u["uHasLight"], 1 if lightmap else 0)
                 gl.glUniform1i(u["uAlphaTest"], alpha)
+                gl.glUniform1i(u["uMode"], scene.pitch_mode(material_index))
                 gl.glUniform1i(u["uHasNrm"], 1 if g.has_nrm else 0)
                 gl.glUniform1i(u["uHasCol"], 1 if g.has_col else 0)
                 gl.glUniform3f(u["uTint"], *tint)
@@ -623,55 +862,68 @@ class Renderer:
 
 # ---------------------------------------------------------------------------
 class Hud:
-    """Left-side text panel drawn with pygame.font into a GL texture; rows of
-    layers are clickable."""
+    """The menu, its tooltips and the hint line, drawn by rx3_panel into one
+    window-sized GL texture (redrawn only when something on it changes)."""
 
-    def __init__(self) -> None:
-        pygame.font.init()
-        self.font = pygame.font.SysFont("consolas,couriernew,monospace", 15)
-        self.line_h = self.font.get_linesize()
+    def __init__(self, language: str = "en") -> None:
+        self.panel = Panel(language)
         self.tex = gl.gen(gl.glGenTextures)
         self.size = (0, 0)
-        self.layer_rows: list[tuple[int, int]] = []   # (y top, layer index)
         self.visible = True
 
-    def build(self, lines: list[tuple[str, tuple[int, int, int]]], layer_line_start: int) -> None:
-        width = max(self.font.size(text)[0] for text, _c in lines) + 24 if lines else 10
-        height = self.line_h * len(lines) + 16
-        surf = pygame.Surface((width, height), pygame.SRCALPHA)
-        surf.fill((14, 16, 20, 205))
-        self.layer_rows = []
-        for i, (text, color) in enumerate(lines):
-            y = 8 + i * self.line_h
-            surf.blit(self.font.render(text, True, color), (12, y))
-        self.layer_line_start = layer_line_start
+    def build(self, rows: list[list[Item]], size: tuple[int, int], mouse=(-1, -1), hint: str = "") -> None:
+        surf = pygame.Surface(size, pygame.SRCALPHA)
+        self.panel.layout(rows, size)
+        self.panel.draw(surf, self.panel.hit(mouse), mouse)
+        if hint:
+            self.panel.draw_hint(surf, hint)
         raw = pygame.image.tostring(surf, "RGBA", True)
         gl.glBindTexture(gl.TEXTURE_2D, self.tex)
         gl.glPixelStorei(gl.UNPACK_ALIGNMENT, 1)
-        gl.glTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, raw)
+        gl.glTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, *size, 0, gl.RGBA, gl.UNSIGNED_BYTE, raw)
         gl.glTexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
         gl.glTexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
         gl.glTexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 0)
         gl.glBindTexture(gl.TEXTURE_2D, 0)
-        self.size = (width, height)
-
-    def line_at(self, x: int, y: int) -> int | None:
-        if not self.visible or x > self.size[0] or y > self.size[1]:
-            return None
-        line = (y - 8) // self.line_h
-        return line if line >= 0 else None
+        self.size = size
 
 
 # ---------------------------------------------------------------------------
+def same_file(a: Path, b: Path) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def args_for_other_model(launch: argparse.Namespace, path: Path) -> argparse.Namespace:
+    """The options for a model the user opened from the window. The name, the
+    goal/grass picks and above all the preview image the server passed belong to
+    the stadium it launched the viewer with: kept, "Use as preview" would
+    overwrite that stadium's image with a picture of this one."""
+    args = argparse.Namespace(**vars(launch))
+    if path.name.lower() == "model.rx3":
+        args.title = path.parent.name
+    else:
+        args.title = path.stem if path.suffix.lower() in (".rx3", *packs.ARCHIVE_SUFFIXES) else path.name
+    for name in ("preview_out", "support_textures", "pitch_pattern", "net_color", "goal_model", "goal_color", "net_mesh"):
+        setattr(args, name, None)
+    args.game_dir = rx3_pitch.find_game_dir(path) or launch.game_dir
+    return args
+
+
 class App:
     def __init__(self, args) -> None:
         self.args = args
         self.scene: Scene | None = None
         self.error = ""
         self.variant_index = 0
-        self.preview_note = ""
+        self.message = ""               # last screenshot / preview saved, shown in the menu
+        self.view = ""                  # camera preset shown as active, "" once the user moves
+        self.fly_speed = 1.0
+        self.open_sections: set[str] = set()
+        self.hover = ""
+        self.tr = LocalizationManager(Path(__file__).resolve().parent / "locales", args.lang).translate
         self.pack: packs.Pack | None = None
         atexit.register(self.cleanup)   # temp folders of archives, even after a crash
+        self.launch_args, self.launch_path = args, None   # what the server opened the viewer with
         self.model_index = 0
         self.camera = Camera()
         self.dirty_hud = True
@@ -682,6 +934,7 @@ class App:
     def open(self, path: Path, textures: Path | None = None) -> None:
         """Open a loose .rx3, a stadium pack folder or a pack .zip/.rar."""
         path = Path(path)
+        launched = bool(self.launch_args.model) and same_file(path, Path(self.launch_args.model))
         if path.is_dir() or path.suffix.lower() in packs.ARCHIVE_SUFFIXES:
             try:
                 pack = packs.open_path(path, progress=self.show_progress,
@@ -704,6 +957,11 @@ class App:
         if self.pack is not None:
             self.pack.cleanup()
         self.pack = pack
+        if launched:
+            self.launch_path = path   # the model itself when a textures file was given
+        launched = self.launch_path is not None and same_file(path, self.launch_path)
+        self.args = self.launch_args if launched else args_for_other_model(self.launch_args, path)
+        self.message = ""
         self.model_index = next((i for i, (_l, m) in enumerate(pack.models) if m == path), 0)
         self.load_model(textures)
 
@@ -732,7 +990,9 @@ class App:
         try:
             self.scene = Scene(path, textures, variants, support)
             self.error = ""
-            if self.args.preview_out and self.model_index == 0 and self.scene.pitch_box:
+            if self.scene.pitch_box:
+                self.scene.extras = self.stadium_extras()
+            if self.launch_args.preview_out and self.model_index == 0 and self.scene.pitch_box:
                 # a stadium opened from the server: start like its preview image
                 # (TV camera inside the bowl, sky as background), so U saves what
                 # the batch would; the Sky layer can still be toggled off
@@ -742,6 +1002,20 @@ class App:
             self.error = f"{path.name}: {exc}"
         self.dirty_hud = True
         self._caption()
+
+    def stadium_extras(self) -> "StadiumExtras":
+        """Grass and goals: what the server passed (the dialog's picks); anything it
+        did not pass comes from settings.ini, by stadium name."""
+        args = self.args
+        source = self.pack.source
+        game_dir = Path(args.game_dir) if args.game_dir else rx3_pitch.find_game_dir(source, args.temp_dir)
+        saved = rx3_pitch.saved_picks(game_dir, args.title or (source.name if source.is_dir() else source.stem))
+        passed = {"pitch": args.pitch_pattern, "net_color": args.net_color, "goal_model": args.goal_model,
+                  "goal_color": args.goal_color, "net_mesh": args.net_mesh}
+        picks = replace(saved, **{k: v for k, v in passed.items() if v is not None})
+        extras = StadiumExtras(game_dir, picks, [p for _l, p in self.pack.models])
+        print("game folder:", game_dir, "|", picks, "|", "; ".join(extras.notes))
+        return extras
 
     def default_view(self) -> str:
         return "broadcast" if self.scene and self.scene.pitch_box else "iso"
@@ -761,6 +1035,7 @@ class App:
 
         lo, hi = box((s.lo, s.hi))
         self.camera.preset(name, lo, hi, box(s.pitch_box))
+        self.view = name
 
     def cleanup(self) -> None:
         if self.pack is not None:
@@ -776,23 +1051,22 @@ class App:
         if getattr(self, "hud", None) is None or not hasattr(self, "size"):
             print(text)
             return
-        self.hud.build([("RX3 Viewer", (240, 210, 120)), (text[:110], (235, 235, 235))], 99)
+        self.hud.build([[Item("", self.title(), "title")], [Item("", text, "note")]], self.size)
         w, h = self.size
         self.renderer.draw_scene(None, self.camera, w, h)
         self.renderer.draw_hud(self.hud.tex, *self.hud.size, w, h)
         pygame.display.flip()
         pygame.event.pump()
 
-    def next_variant(self) -> None:
-        if not self.scene or len(self.scene.variants) < 2:
+    def set_variant(self, index: int) -> None:
+        if not self.scene or not 0 <= index < len(self.scene.variants) or index == self.variant_index:
             return
-        self.variant_index = (self.variant_index + 1) % len(self.scene.variants)
-        self.scene.load_textures(self.scene.variants[self.variant_index][1])
-        self.dirty_hud = True
+        self.variant_index = index
+        self.scene.load_textures(self.scene.variants[index][1])
         self._caption()
 
     def _caption(self) -> None:
-        head = f"Server 16 3D preview - {self.args.title}" if self.args.title else "RX3 Viewer"
+        head = f"Server 16 3D preview - {self.args.title}" if self.args.title else "Server 16 3D preview"
         if self.scene:
             src = f"{self.pack.source.name} > " if self.pack and self.pack.source != self.scene.geometry_path else ""
             pygame.display.set_caption(f"{head} - {src}{self.scene.geometry_path.name}"
@@ -801,68 +1075,110 @@ class App:
             pygame.display.set_caption(head)
 
     # -- HUD -----------------------------------------------------------------
-    def hud_lines(self):
-        white, grey, dim, green, red, yellow = (235, 235, 235), (170, 175, 185), (110, 115, 125), (120, 220, 130), (255, 120, 110), (240, 210, 120)
-        lines = [("RX3 Viewer", yellow)]
-        if self.error:
-            lines.append((self.error[:110], red))
+    def title(self) -> str:
+        return self.args.title or (self.scene.geometry_path.stem if self.scene else self.tr("viewer3d.title"))
+
+    def panel_state(self) -> PanelState:
+        state = PanelState(title=self.title(), error=self.error, message=self.message, speed=self.fly_speed,
+                           light=self.renderer.lm_scale, lightmaps=self.renderer.use_lightmaps,
+                           wireframe=self.renderer.wireframe, open_sections=self.open_sections)
         s = self.scene
-        if s:
-            if self.pack and self.pack.source != s.geometry_path:
-                lines.append((f"pack: {self.pack.source.name}"[:110], white))
-                if len(self.pack.models) > 1:
-                    lines.append((f"model {self.model_index + 1}/{len(self.pack.models)}: "
-                                  f"{self.pack.models[self.model_index][0]}  (G = next)"[:110], yellow))
-            lines.append((s.geometry_path.name, white))
-            lines.append((f"{len(s.rx3.meshes)} meshes  {s.triangles:,} tris  loaded in {s.load_seconds:.1f}s", grey))
-            lines.append((s.texture_note[:100], grey))
-            if s.posed:
-                lines.append(("net supports: " + ("behind the goal (approx.)" if s.supports_behind else "as stored, on the goal line")
-                              + "  (B)", grey))
-            if len(s.variants) > 1:
-                lines.append((f"texture variant: {s.variants[self.variant_index][0]}  (V = next)", grey))
-            if self.args.preview_out and self.model_index == 0:
-                lines.append(("U = use this view as the stadium's preview", yellow))
-                if self.preview_note:
-                    lines.append((self.preview_note[:110], green))
-            lines.append(("", grey))
-            lines.append(("Layers (click to toggle):", white))
-        layer_start = len(lines)
-        if s:
-            for name, items, visible in s.layers:
-                lines.append((f" [{'x' if visible else ' '}] {name}  ({len(items)})", green if visible else dim))
-        lines += [("", grey),
-                  ("drag L orbit  R/M pan  wheel zoom  WASDQE fly", dim),
-                  ("1 broadcast 2 top 3 side 4 end 5 iso  F frame", dim),
-                  (f"L lightmaps {'on' if self.renderer.use_lightmaps else 'off'}  [ ] x{self.renderer.lm_scale:.1f}"
-                   f"  T wire{' on' if self.renderer.wireframe else ''}", dim),
-                  ("O open  P screenshot  H hide panel  Esc quit", dim),
-                  ("drop a .rx3, a pack folder or a pack .zip/.rar to open it", dim)]
-        return lines, layer_start
+        if s is None:
+            return state
+
+        def layers_on(prefix: str) -> bool | None:
+            shown = [visible for name, _items, visible in s.layers if name.lower().startswith(prefix)]
+            return any(shown) if shown else None
+
+        state.loaded, state.stadium, state.view = True, bool(s.pitch_box), self.view
+        state.models, state.model_index = [label for label, _p in self.pack.models], self.model_index
+        state.variants, state.variant_index = [label for label, _p in s.variants], self.variant_index
+        state.layers = [(name, len(items), visible) for name, items, visible in s.layers]
+        state.supports_behind = s.supports_behind if s.posed else None
+        state.can_save_preview = bool(self.args.preview_out) and self.model_index == 0
+        if s.pitch_box:
+            state.pitch_on, state.sky_on = layers_on("pitch"), layers_on("sky")
+            if s.extras is not None:
+                state.goals_on = s.extras.show_goals if s.extras.goal else None
+                state.patterns, state.pattern = (s.extras.patterns if "mow" in s.extras.pitch else []), s.extras.pattern
+        state.details = [s.geometry_path.name,
+                         self.tr("viewer3d.details", meshes=len(s.rx3.meshes), triangles=f"{s.triangles:,}"),
+                         s.textures_path.name if s.textures_path else self.tr("viewer3d.no_textures"),
+                         *(s.extras.notes if s.extras else [])]
+        return state
 
     def refresh_hud(self) -> None:
-        lines, start = self.hud_lines()
-        self.hud.build(lines, start)
+        """Redraw the menu; hidden, only the button that brings it back is left."""
+        if self.hud.visible:
+            rows, hint = build_rows(self.panel_state(), self.tr), self.tr("viewer3d.hint")
+        else:
+            rows, hint = [[Item("hide", self.tr("viewer3d.show_menu"), tip=self.tr("viewer3d.hotkey", key="H"))]], ""
+        mouse = pygame.mouse.get_pos() if pygame.display.get_init() and pygame.mouse.get_focused() else (-1, -1)
+        self.hud.build(rows, self.size, mouse, hint)
         self.dirty_hud = False
 
-    def click_hud(self, x: int, y: int) -> bool:
-        line = self.hud.line_at(x, y)
-        if line is None or not self.scene:
-            return line is not None
-        idx = line - self.hud.layer_line_start
-        if 0 <= idx < len(self.scene.layers):
-            self.scene.layers[idx][2] = not self.scene.layers[idx][2]
-            self.dirty_hud = True
-        return True
-
     # -- actions ---------------------------------------------------------------
+    def do(self, action: str) -> None:
+        """Runs a menu action (an rx3_panel Item id); the hotkeys come through here too."""
+        s = self.scene
+        name, _, arg = action.partition(":")
+        step = -1 if arg == "-" else 1
+        self.dirty_hud = True
+        if name == "hide":
+            self.hud.visible = not self.hud.visible
+            self.hud.panel.scroll = 0
+        elif name == "section":
+            self.open_sections ^= {arg}
+        elif name == "open":
+            self.ask_open()
+        elif name == "speed":
+            at = FLY_SPEEDS.index(self.fly_speed) + step
+            self.fly_speed = FLY_SPEEDS[max(0, min(len(FLY_SPEEDS) - 1, at))]
+        elif name == "light":
+            self.renderer.lm_scale = round(max(LIGHT_MIN, min(LIGHT_MAX, self.renderer.lm_scale + 0.2 * step)), 1)
+        elif action == "toggle:lightmaps":
+            self.renderer.use_lightmaps = not self.renderer.use_lightmaps
+        elif action == "toggle:wireframe":
+            self.renderer.wireframe = not self.renderer.wireframe
+        elif s is None:
+            return
+        elif name == "view":
+            self.apply_preset(arg)
+        elif name == "model":
+            self.next_model()
+        elif name == "variant":
+            self.set_variant((self.variant_index + 1) % max(1, len(s.variants)) if arg == "next" else int(arg))
+        elif name == "pattern" and s.extras is not None:
+            s.extras.step_pattern(step)
+        elif name == "layer":
+            s.layers[int(arg)][2] = not s.layers[int(arg)][2]
+        elif action in ("toggle:pitch", "toggle:sky"):
+            layers = [layer for layer in s.layers if layer[0].lower().startswith(arg)]
+            shown = not any(layer[2] for layer in layers)
+            for layer in layers:
+                layer[2] = shown
+        elif action == "toggle:goals" and s.extras is not None:
+            s.extras.show_goals = not s.extras.show_goals
+        elif action == "toggle:supports":
+            s.toggle_supports()
+        elif action == "shot":
+            self.renderer.draw_scene(s, self.camera, *self.size)   # without the menu
+            try:
+                path = self.screenshot(*self.size)
+                self.message = self.tr("viewer3d.shot_saved", name=path.name)
+                print("screenshot:", path)
+            except (OSError, ValueError) as exc:
+                self.message, self.error = "", self.tr("viewer3d.save_failed", error=exc)
+        elif action == "save_preview" and self.args.preview_out and self.model_index == 0:
+            self.save_preview()
+
     def ask_open(self) -> None:
         try:
             import tkinter as tk
             from tkinter import filedialog
             root = tk.Tk()
             root.withdraw()
-            name = filedialog.askopenfilename(title="Open RX3 model", filetypes=[("RX3 models and stadium packs", "*.rx3 *.zip *.rar"), ("All files", "*.*")])
+            name = filedialog.askopenfilename(title=self.tr("viewer3d.open"), filetypes=[("RX3 / ZIP / RAR", "*.rx3 *.zip *.rar"), ("*.*", "*.*")])
             root.destroy()
         except Exception as exc:  # tkinter missing or failing should not kill the viewer
             self.error = f"open dialog failed: {exc}"
@@ -879,10 +1195,10 @@ class App:
         try:
             image = render_offscreen(self.renderer, self.scene, self.camera, *PREVIEW_SIZE)
             save_preview_image(image, out)
-            self.preview_note = f"saved {out.name}"
+            self.message, self.error = self.tr("viewer3d.preview_saved", name=out.name), ""
             print("preview saved:", out)
         except Exception as exc:   # a failed save must not close the viewer
-            self.preview_note = f"preview not saved: {exc}"
+            self.message, self.error = "", self.tr("viewer3d.save_failed", error=exc)
         gl.glBindFramebuffer(gl.FRAMEBUFFER, 0)
         self.dirty_hud = True
 
@@ -905,8 +1221,8 @@ class App:
         self.size = size
         gl.load()
         self.renderer = Renderer()
-        self.hud = Hud()
-        pygame.display.set_caption("RX3 Viewer")
+        self.hud = Hud(self.args.lang)
+        pygame.display.set_caption("Server 16 3D preview")
         print("OpenGL:", gl.glGetString(gl.RENDERER).decode(errors="replace"), gl.glGetString(gl.VERSION).decode(errors="replace"))
         if self.args.model:
             self.draw_loading(Path(self.args.model).name)
@@ -922,7 +1238,7 @@ class App:
         while running:
             frame += 1
             if self.args.selftest:
-                for ev in script.pop(0) if script else []:
+                for ev in self.selftest_events(script.pop(0)) if script else []:
                     pygame.event.post(ev)
                 if not script and frame > 3:
                     running = False
@@ -932,20 +1248,27 @@ class App:
                     running = False
                 elif ev.type == pygame.VIDEORESIZE:
                     self.size = (max(200, ev.w), max(150, ev.h))
+                    self.dirty_hud = True
                 elif ev.type == pygame.DROPFILE:
                     self.draw_loading(Path(ev.file).name)
                     self.open(Path(ev.file))
                 elif ev.type == pygame.MOUSEBUTTONDOWN:
-                    if ev.button == 1 and self.click_hud(*ev.pos):
-                        continue
-                    if ev.button in (1, 2, 3):
+                    if self.hud.panel.contains(ev.pos):
+                        item = self.hud.panel.hit(ev.pos) if ev.button == 1 else None
+                        if item is not None:
+                            self.do(item.id)
+                    elif ev.button in (1, 2, 3):
                         dragging = ev.button
                         last = ev.pos
                 elif ev.type == pygame.MOUSEBUTTONUP:
                     if ev.button == dragging:
                         dragging = None
                 elif ev.type == pygame.MOUSEWHEEL:
-                    self.camera.zoom(ev.y)
+                    if self.hud.panel.contains(pygame.mouse.get_pos()):
+                        self.dirty_hud |= self.hud.panel.scroll_by(ev.y)
+                    else:
+                        self.camera.zoom(ev.y)
+                        self.moved()
                 elif ev.type == pygame.MOUSEMOTION and dragging:
                     dx, dy = ev.pos[0] - last[0], ev.pos[1] - last[1]
                     last = ev.pos
@@ -953,15 +1276,20 @@ class App:
                         self.camera.orbit(dx, dy)
                     else:
                         self.camera.pan(dx, dy)
+                    self.moved()
+                elif ev.type == pygame.MOUSEMOTION:
+                    item = self.hud.panel.hit(ev.pos)
+                    if (item.id if item else "") != self.hover:
+                        self.hover = item.id if item else ""
+                        self.dirty_hud = True
                 elif ev.type == pygame.KEYDOWN:
                     running = self.on_key(ev.key) and running
             self.fly(dt)
             if self.dirty_hud:
                 self.refresh_hud()
             w, h = self.size
-            self.drawn = self.renderer.draw_scene(self.scene, self.camera, w, h)
-            if self.hud.visible:
-                self.renderer.draw_hud(self.hud.tex, *self.hud.size, w, h)
+            self.drawn = self.renderer.draw_scene(self.scene, self.camera, w, h, self.menu_shift())
+            self.renderer.draw_hud(self.hud.tex, *self.hud.size, w, h)
             pygame.display.flip()
         if self.args.selftest:
             s = self.scene
@@ -970,39 +1298,60 @@ class App:
                   "| lm x%.1f wire %s mirror %s" % (self.renderer.lm_scale, self.renderer.wireframe, self.renderer.mirror),
                   "| pack models:", [l for l, _p in self.pack.models] if self.pack else None, "model", self.model_index,
                   "| supports behind:", s.supports_behind if s else None,
-                  "| preview:", self.preview_note or None)
+                  "| message:", self.message or None, "| speed", self.fly_speed,
+                  "| pattern", s.extras.pattern if s and s.extras else None, "| goals:", bool(s and s.extras and s.extras.goal))
         if self.pack is not None:
             self.pack.cleanup()
         pygame.quit()
 
+    def selftest_events(self, step):
+        """One selftest step as events: a list of them, or a menu action id to click."""
+        if not isinstance(step, str):
+            return step
+        rect = next((r for item, r in self.hud.panel.placed if item.id == step), None)
+        if rect is None:
+            print("selftest: no button", step)
+            return []
+        return [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center),
+                pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=rect.center)]
+
     def selftest_script(self):
-        """Synthetic input for --selftest: one list of events per frame, run
-        through the real event loop in a hidden window."""
+        """Synthetic input for --selftest: one step per frame, run through the
+        real event loop in a hidden window."""
         E = pygame.event.Event
         key = lambda k: [E(pygame.KEYDOWN, key=k, mod=0, unicode="", scancode=0)]
-        row_y = 8 + self.hud.line_h * (self.hud.layer_line_start + 1) + 4 if self.scene else 40
-        steps = [key(k) for k in (pygame.K_2, pygame.K_1, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_l, pygame.K_l,
-                                  pygame.K_RIGHTBRACKET, pygame.K_LEFTBRACKET, pygame.K_t, pygame.K_t, pygame.K_v,
-                                  pygame.K_m, pygame.K_m, pygame.K_h, pygame.K_h, pygame.K_f, pygame.K_b, pygame.K_b, pygame.K_u, pygame.K_g)]
-        steps += [[E(pygame.MOUSEBUTTONDOWN, button=1, pos=(30, row_y))], [E(pygame.MOUSEBUTTONUP, button=1, pos=(30, row_y))],
-                  [E(pygame.MOUSEBUTTONDOWN, button=1, pos=(700, 400))], [E(pygame.MOUSEMOTION, pos=(760, 420), rel=(60, 20), buttons=(1, 0, 0))],
+        steps = [key(k) for k in (pygame.K_2, pygame.K_1, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6, pygame.K_l, pygame.K_l,
+                                  pygame.K_RIGHTBRACKET, pygame.K_LEFTBRACKET, pygame.K_t, pygame.K_t, pygame.K_v, pygame.K_n,
+                                  pygame.K_m, pygame.K_m, pygame.K_h, pygame.K_h, pygame.K_f, pygame.K_b, pygame.K_b, pygame.K_PLUS,
+                                  pygame.K_MINUS)]
+        rows = build_rows(self.panel_state(), self.tr)
+        steps += [item.id for row in rows for item in row if item.kind in ("button", "check") and item.enabled
+                  and item.id not in ("open", "hide", "shot", "model:next")]
+        steps += ["section:layers", "layer:1", "section:layers", "section:advanced", "section:controls", "hide", "hide"]
+        steps += [[E(pygame.MOUSEBUTTONDOWN, button=1, pos=(700, 400))], [E(pygame.MOUSEMOTION, pos=(760, 420), rel=(60, 20), buttons=(1, 0, 0))],
                   [E(pygame.MOUSEBUTTONUP, button=1, pos=(760, 420))],
                   [E(pygame.MOUSEBUTTONDOWN, button=3, pos=(700, 400))], [E(pygame.MOUSEMOTION, pos=(680, 380), rel=(-20, -20), buttons=(0, 0, 1))],
                   [E(pygame.MOUSEBUTTONUP, button=3, pos=(680, 380))],
                   [E(pygame.MOUSEWHEEL, x=0, y=2, flipped=False)], [E(pygame.MOUSEWHEEL, x=0, y=-1, flipped=False)],
-                  [E(pygame.VIDEORESIZE, w=1000, h=700, size=(1000, 700))]]
+                  [E(pygame.VIDEORESIZE, w=1000, h=700, size=(1000, 700))], key(pygame.K_g)]
         if self.args.selftest_drop:
             steps.append([E(pygame.DROPFILE, file=self.args.selftest_drop)])
         steps.append([])
         return steps
 
+    def menu_shift(self) -> float:
+        """Centre the picture in the part of the window the menu leaves free."""
+        return min(0.5, self.hud.panel.rect.w / max(1, self.size[0])) if self.hud.visible else 0.0
+
+    def moved(self) -> None:
+        """The user moved the camera: no preset is the active one any more."""
+        if self.view:
+            self.view = ""
+            self.dirty_hud = True
+
     def draw_loading(self, name: str) -> None:
-        self.error = ""
-        self.hud.build([("RX3 Viewer", (240, 210, 120)), (f"loading {name} ...", (235, 235, 235))], 99)
-        w, h = self.size
-        self.renderer.draw_scene(None, self.camera, w, h)
-        self.renderer.draw_hud(self.hud.tex, *self.hud.size, w, h)
-        pygame.display.flip()
+        self.error = self.message = ""
+        self.show_progress(self.tr("viewer3d.loading", name=name))
 
     def fly(self, dt: float) -> None:
         keys = pygame.key.get_pressed()
@@ -1010,45 +1359,27 @@ class App:
         right = (keys[pygame.K_d] - keys[pygame.K_a])
         up = (keys[pygame.K_e] - keys[pygame.K_q])
         if fwd or right or up:
-            self.camera.fly(fwd, right, up, dt, bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]))
+            self.camera.fly(fwd, right, up, dt, bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]), self.fly_speed)
+            self.moved()
+
+    HOTKEYS = {
+        pygame.K_1: "view:broadcast", pygame.K_2: "view:top", pygame.K_3: "view:side", pygame.K_4: "view:end", pygame.K_5: "view:iso",
+        pygame.K_6: "view:goal", pygame.K_l: "toggle:lightmaps", pygame.K_LEFTBRACKET: "light:-", pygame.K_RIGHTBRACKET: "light:+",
+        pygame.K_t: "toggle:wireframe", pygame.K_g: "model:next", pygame.K_u: "save_preview", pygame.K_b: "toggle:supports",
+        pygame.K_v: "variant:next", pygame.K_n: "pattern:+", pygame.K_h: "hide", pygame.K_o: "open", pygame.K_p: "shot",
+        pygame.K_MINUS: "speed:-", pygame.K_KP_MINUS: "speed:-", pygame.K_PLUS: "speed:+", pygame.K_EQUALS: "speed:+", pygame.K_KP_PLUS: "speed:+",
+    }
 
     def on_key(self, key: int) -> bool:
-        s = self.scene
         if key == pygame.K_ESCAPE:
             return False
-        presets = {pygame.K_1: "broadcast", pygame.K_2: "top", pygame.K_3: "side", pygame.K_4: "end", pygame.K_5: "iso"}
-        if key in presets and s:
-            self.apply_preset(presets[key])
-        elif key in (pygame.K_f, pygame.K_r) and s:
-            self.apply_preset(self.default_view())
-        elif key == pygame.K_l:
-            self.renderer.use_lightmaps = not self.renderer.use_lightmaps
-        elif key == pygame.K_LEFTBRACKET:
-            self.renderer.lm_scale = max(0.2, self.renderer.lm_scale - 0.2)
-        elif key == pygame.K_RIGHTBRACKET:
-            self.renderer.lm_scale = min(6.0, self.renderer.lm_scale + 0.2)
-        elif key == pygame.K_t:
-            self.renderer.wireframe = not self.renderer.wireframe
-        elif key == pygame.K_m:
+        if key in self.HOTKEYS:
+            self.do(self.HOTKEYS[key])
+        elif key in (pygame.K_f, pygame.K_r):
+            self.do(f"view:{self.default_view()}")
+        elif key == pygame.K_m:   # debugging aid, not in the menu
             self.renderer.mirror = not self.renderer.mirror
-            if s:
-                self.apply_preset(self.default_view())
-        elif key == pygame.K_g:
-            self.next_model()
-        elif key == pygame.K_u and s and self.args.preview_out and self.model_index == 0:
-            self.save_preview()
-        elif key == pygame.K_b and s:
-            s.toggle_supports()
-        elif key == pygame.K_v:
-            self.next_variant()
-        elif key == pygame.K_h:
-            self.hud.visible = not self.hud.visible
-        elif key == pygame.K_o:
-            self.ask_open()
-        elif key == pygame.K_p:
-            path = self.screenshot(*self.size)
-            print("screenshot:", path)
-        self.dirty_hud = True
+            self.do(f"view:{self.default_view()}")
         return True
 
 
@@ -1181,6 +1512,7 @@ def batch_previews(args) -> int:
         names = [n for n in names if n.casefold() in wanted]
     out_dir = stadium_preview_dir(root)
     temp_root = Path(args.temp_dir) if args.temp_dir else None
+    game_dir = Path(args.game_dir) if args.game_dir else rx3_pitch.find_game_dir(root)
     _emit(t="start", total=len(names), out_dir=str(out_dir))
     pygame.init()
     create_gl_window((64, 64), pygame.OPENGL | pygame.HIDDEN, multisample=False)
@@ -1208,6 +1540,8 @@ def batch_previews(args) -> int:
             if day is None:
                 raise packs.NoModelError("no texture_day.rx3")
             scene = Scene(model, day, variants)
+            if scene.pitch_box:
+                scene.extras = StadiumExtras(game_dir, rx3_pitch.saved_picks(game_dir, name), [p for _l, p in pack.models])
             show_sky(scene)
             camera = Camera()
             camera.preset("thumbnail" if scene.pitch_box else "iso", scene.lo, scene.hi, scene.pitch_box)
@@ -1323,10 +1657,13 @@ def snapshot(args) -> int:
         app.camera.pitch = math.radians(args.pitch)
     if args.zoom:
         app.camera.distance /= args.zoom
-    app.renderer.draw_scene(app.scene, app.camera, width, height)
     if args.hud:
-        app.hud = Hud()
+        app.hud = Hud(args.lang)
+        app.size = (width, height)
+        app.open_sections = set(filter(None, args.hud_sections.split(",")))
         app.refresh_hud()
+    app.renderer.draw_scene(app.scene, app.camera, width, height, app.menu_shift() if args.hud else 0.0)
+    if args.hud:
         app.renderer.draw_hud(app.hud.tex, *app.hud.size, width, height)
     gl.glFinish()
     save_framebuffer(Path(args.snapshot), width, height)
@@ -1363,7 +1700,7 @@ def main(argv=None) -> int:
     p.add_argument("--model-index", type=int, default=0, help="which model of a pack to show (0 = stadium)")
     p.add_argument("--snapshot", help="render once off-screen into this PNG and exit")
     p.add_argument("--size", default="1280x720")
-    p.add_argument("--view", choices=["iso", "top", "broadcast", "side", "end"], help="default: broadcast for stadiums, iso otherwise")
+    p.add_argument("--view", choices=["iso", "top", "broadcast", "side", "end", "goal"], help="default: broadcast for stadiums, iso otherwise")
     p.add_argument("--yaw", type=float)
     p.add_argument("--pitch", type=float)
     p.add_argument("--zoom", type=float)
@@ -1374,7 +1711,15 @@ def main(argv=None) -> int:
     p.add_argument("--supports-on-line", action="store_true", help="goalposts: keep the net supports as stored (bind pose)")
     p.add_argument("--mesh", type=int, help="snapshot: show only this mesh index, framed on it")
     p.add_argument("--only", help="snapshot: comma-separated layer name fragments to show")
-    p.add_argument("--hud", action="store_true", help="snapshot: draw the side panel too")
+    p.add_argument("--hud", action="store_true", help="snapshot: draw the menu too")
+    p.add_argument("--hud-sections", default="", help=argparse.SUPPRESS)
+    p.add_argument("--lang", default="en", help="menu language (en, es, pt, zh)")
+    p.add_argument("--game-dir", help="FIFA folder (grass, goals); default: found upwards of the model")
+    p.add_argument("--pitch-pattern", help="stadiums: mow pattern number")
+    p.add_argument("--net-color", help="stadiums: net colour number")
+    p.add_argument("--goal-model", help="stadiums: GoalpostModel pack name, None for no override (default: settings.ini)")
+    p.add_argument("--goal-color", help="stadiums: GoalpostColor pack name (same)")
+    p.add_argument("--net-mesh", help="stadiums: NetMesh pack name (same)")
     p.add_argument("--support-textures", help="goalposts: net support textures (a GoalpostColor pack's .rx3)")
     p.add_argument("--title", help="window title")
     p.add_argument("--temp-dir", help="where pack archives are extracted (deleted afterwards)")

@@ -39,6 +39,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from .rx3_pitch import Picks
 from .file_tools import (
     match_asset_rx3_files,
     resolve_goalpost_texture_rx3_path,
@@ -62,6 +63,8 @@ class PreviewTarget:
     title: str
     support_textures: Path | None = None
     preview_out: Path | None = None   # stadiums: the preview image U in the viewer writes
+    picks: Picks | None = None        # stadiums: the dialog's pitch / net / goal choices; None = settings.ini
+    game_dir: Path | None = None      # stadiums: the FIFA folder the grass and goals come from
 
 
 # --------------------------------------------------------------------------- targets
@@ -71,9 +74,11 @@ def _geometry_files(folder: Path) -> list[Path]:
             if not p.name.lower().endswith("_textures.rx3")]
 
 
-def stadium_target(app, stadium_name: str) -> PreviewTarget | None:
+def stadium_target(app, stadium_name: str, picks: Picks | None = None) -> PreviewTarget | None:
     """The pack the stadium runtime would install for `stadium_name` (same lookup:
-    folder, then .zip/.rar, Unicode-normalised), or None for "None"/unknown."""
+    folder, then .zip/.rar, Unicode-normalised), or None for "None"/unknown.
+    `picks`: the choices on screen, saved or not; without them the viewer reads the
+    stadium's saved goal and net from settings.ini."""
     name = (stadium_name or "").strip()
     if not name or name == "None":
         return None
@@ -81,7 +86,8 @@ def stadium_target(app, stadium_name: str) -> PreviewTarget | None:
         _label, path, _kind = app.stadium_runtime._resolve_stadium_source(name)
     except Exception:
         return None
-    return PreviewTarget(Path(path), name, preview_out=stadium_preview_target(Path(path).parent, name))
+    return PreviewTarget(Path(path), name, preview_out=stadium_preview_target(Path(path).parent, name),
+                         picks=picks, game_dir=getattr(app, "exedir", None))
 
 
 def stadium_preview_target(stadium_gbd: Path, name: str) -> Path:
@@ -138,8 +144,8 @@ def _child_env() -> dict[str, str]:
     return env
 
 
-def viewer_command(target: PreviewTarget, runtime_dir: Path) -> list[str]:
-    """Command line of the viewer process for `target`."""
+def viewer_command(target: PreviewTarget, runtime_dir: Path, language: str = "") -> list[str]:
+    """Command line of the viewer process for `target`; `language`: its menu's."""
     cmd = _self_command()
     cmd += [str(target.model), "--title", target.title,
             "--temp-dir", str(Path(runtime_dir) / TEMP_DIR),
@@ -148,6 +154,15 @@ def viewer_command(target: PreviewTarget, runtime_dir: Path) -> list[str]:
         cmd += ["--support-textures", str(target.support_textures)]
     if target.preview_out is not None:
         cmd += ["--preview-out", str(target.preview_out)]
+    if target.game_dir is not None:
+        cmd += ["--game-dir", str(target.game_dir)]
+    if target.picks is not None:
+        # --option=value: a pack name may start with a dash
+        picks = target.picks
+        cmd += [f"--pitch-pattern={picks.pitch}", f"--net-color={picks.net_color}", f"--goal-model={picks.goal_model}",
+                f"--goal-color={picks.goal_color}", f"--net-mesh={picks.net_mesh}"]
+    if language:
+        cmd += ["--lang", language]
     return cmd
 
 
@@ -170,7 +185,7 @@ def launch(app, target: PreviewTarget | None) -> bool:
         return False
     runtime_dir = Path(app.base_dir) / "runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    cmd = viewer_command(target, runtime_dir)
+    cmd = viewer_command(target, runtime_dir, getattr(getattr(app, "localization", None), "language", ""))
     env = _child_env()
     try:
         with open(runtime_dir / VIEWER_LOG, "w", encoding="utf-8", errors="replace") as out:

@@ -66,7 +66,8 @@ def _is_model_name(name: str) -> bool:
 def _wanted_member(name: str) -> bool:
     """Members to pull out of an archive: the models plus every texture file."""
     n = PurePosixPath(name.replace("\\", "/")).name.lower()
-    return _is_model_name(n) or n in ("texture_day.rx3", "texture_night.rx3") or (n.endswith("_textures.rx3") and "netsupportpost" in n)
+    return _is_model_name(n) or "goalnet" in n and n.endswith(".rx3") or n in ("texture_day.rx3", "texture_night.rx3") or (
+        n.endswith("_textures.rx3") and ("netsupportpost" in n or "goalpost" in n))
 
 
 def find_models(folder: Path) -> list[tuple[str, Path]]:
@@ -78,8 +79,9 @@ def find_models(folder: Path) -> list[tuple[str, Path]]:
 
 def preview_member(name: str) -> bool:
     """Members a stadium preview render needs: the stadium model and its day
-    textures only (no night set, goalposts, crowd, movies...)."""
-    return PurePosixPath(name.replace("\\", "/")).name.lower() in ("model.rx3", "texture_day.rx3")
+    textures, and its own goalposts (no night set, crowd, movies...)."""
+    n = PurePosixPath(name.replace("\\", "/")).name.lower()
+    return n in ("model.rx3", "texture_day.rx3") or (n.endswith(".rx3") and ("goalpost" in n or "netsupportpost" in n or "goalnet" in n))
 
 
 def open_path(path: Path, progress=None, temp_root: Path | None = None,

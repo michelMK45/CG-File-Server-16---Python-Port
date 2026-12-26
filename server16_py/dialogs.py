@@ -1052,7 +1052,10 @@ class StadiumDialog(BaseDialog):
     def _preview_stadium_3d(self) -> None:
         selected = [self.stadiums.get(i) for i in self.stadiums.curselection()]
         name = next((n for n in selected if n and n != "None"), "")
-        self._open_preview_3d(rx3_preview.stadium_target(self.app, name))
+        # The grass, net and goals chosen in this dialog, assigned already or not.
+        picks = rx3_preview.Picks(self.selectedpitch.get().strip(), self.selectednet.get().strip(), self.selectedgoalpost.get().strip(),
+                                  self.selectedgoalposttexture.get().strip(), self.selectednetmesh.get().strip())
+        self._open_preview_3d(rx3_preview.stadium_target(self.app, name, picks))
 
     def _preview_goalpost_3d(self) -> None:
         # Model and color are previewed together, as they are installed together.
